@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -79,6 +80,55 @@ func TestStartEnvironmentRejectsLimaSocketPathBeforeProxy(t *testing.T) {
 	}
 	if err := s.startEnvironment(false); err == nil || errors.Is(err, cage.ErrLimaSocketPathTooLong) {
 		t.Fatalf("container should report its own invalid config without checking Lima: %v", err)
+	}
+}
+
+// Reading the machine identity initializes Lima in the workbench process.
+// The next CLI process (including the stop used by settings and quit) must
+// see the user's original Lima home. Run the workbench side in a subprocess
+// so its process-wide Lima initialization cannot affect other tests.
+func TestRunCageAfterLimaInitialization(t *testing.T) {
+	const role = "CAGE_TEST_LIMA_PROCESS"
+	const wantHome = "CAGE_TEST_EXPECTED_LIMA_HOME"
+	const testArg = "-test.run=^TestRunCageAfterLimaInitialization$"
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	switch os.Getenv(role) {
+	case "child":
+		if got, want := os.Getenv("LIMA_HOME"), os.Getenv(wantHome); want == "" || got != want {
+			t.Fatalf("child LIMA_HOME = %q, want %q", got, want)
+		}
+	case "workbench":
+		s := testServer(t)
+		s.exe = exe
+		if err := writePrivate(filepath.Join(s.profile, "environment.json"), cage.EnvironmentRecord{Directory: t.TempDir()}); err != nil {
+			t.Fatal(err)
+		}
+		home := t.TempDir()
+		t.Setenv("LIMA_HOME", home)
+		t.Setenv(wantHome, home)
+		if _, err := s.limaBackend(); err != nil {
+			t.Fatal(err)
+		}
+		if got := os.Getenv("LIMA_HOME"); got != s.deviceResetLimaHome() {
+			t.Fatalf("workbench LIMA_HOME = %q, want %q", got, s.deviceResetLimaHome())
+		}
+		t.Setenv(role, "child")
+		if _, err := s.submitJob("stop", func() error { return s.runCage(testArg) }); err != nil {
+			t.Fatal(err)
+		}
+		s.jobs.workers.Wait()
+		if job := s.jobs.snapshot(); job.Error != "" {
+			t.Fatalf("runCage: %s\n%s", job.Error, job.Log)
+		}
+	default:
+		t.Setenv(role, "workbench")
+		cmd := exec.CommandContext(t.Context(), exe, testArg)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("workbench subprocess: %v\n%s", err, out)
+		}
 	}
 }
 
