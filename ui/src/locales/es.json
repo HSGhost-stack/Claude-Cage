@@ -3854,5 +3854,11 @@
   "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。": "Una directiva WDAC o AppLocker del sistema limita Windows PowerShell al modo de lenguaje restringido (ConstrainedLanguage), por lo que no se puede instalar la actualización. Se ha conservado la aplicación actual. Pida al administrador del dispositivo que ajuste la directiva y vuelva a intentarlo.",
   "环境目录已不存在": "La carpeta del entorno ya no existe",
   "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "La sesión de esta computadora sigue activa. Elige una carpeta local que todavía exista y Cage creará el entorno de nuevo allí. Los datos anteriores del entorno no se pueden recuperar.",
-  "请在代理链中为此节点配置中转": "Configura un relé para este nodo en la cadena de proxies"
+  "请在代理链中为此节点配置中转": "Configura un relé para este nodo en la cadena de proxies",
+  "向左拆分": "Dividir a la izquierda",
+  "向右拆分": "Dividir a la derecha",
+  "向上拆分": "Dividir hacia arriba",
+  "向下拆分": "Dividir hacia abajo",
+  "调整终端窗格宽度": "Ajustar el ancho de los terminales",
+  "调整终端窗格高度": "Ajustar la altura de los terminales"
 }
