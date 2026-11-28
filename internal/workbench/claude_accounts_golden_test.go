@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sylvinus/agent-vm/internal/host"
 )
 
 // The golden baseline for item 7 (the generic account framework). It was
@@ -92,12 +94,18 @@ func writeClaudeGoldenFixture(t *testing.T, profile string) {
 		"host-cli-account.json":                                  `{"id":"666666666666666666666666"}` + "\n",
 		"mobile-cli-sessions/" + claudeGoldenSessionID + ".json": session,
 	}
+	// Private the way writePrivate leaves them, so that readers checking the
+	// records (CheckPrivateFile) accept them on Windows too, where the mode
+	// bits are no protection; the bytes are written as they are.
 	for name, data := range files {
 		path := filepath.Join(profile, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		if err := host.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := host.ProtectFile(path); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -181,7 +181,8 @@ func runProbeScript(t *testing.T, home string, request map[string]any) map[strin
 	}
 	data, _ := json.Marshal(request)
 	cmd := exec.Command(python, "-")
-	cmd.Env = append(os.Environ(), "HOME="+home)
+	// Python finds the home folder through USERPROFILE on Windows.
+	cmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home)
 	cmd.Stdin = strings.NewReader(hostToolsProbeInput(data))
 	out, err := cmd.CombinedOutput()
 	if err != nil {

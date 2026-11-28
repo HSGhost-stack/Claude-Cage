@@ -307,10 +307,26 @@ func TestHostToolsConfigInstallsTheRoutingHook(t *testing.T) {
 	}
 	run("add")
 	hook, err := os.ReadFile(filepath.Join(managed, "50-project-search.json"))
-	if err != nil || !strings.Contains(string(hook), "Grep|Glob|Bash") || !strings.Contains(string(hook), filepath.Join(home, ".local/share/mcp-relay/search_route.py")) {
+	// The command is read from the JSON: a Windows path in it is escaped.
+	var settings struct {
+		Hooks struct {
+			PreToolUse []struct {
+				Matcher string `json:"matcher"`
+				Hooks   []struct {
+					Command string `json:"command"`
+				} `json:"hooks"`
+			} `json:"PreToolUse"`
+		} `json:"hooks"`
+	}
+	if err == nil {
+		err = json.Unmarshal(hook, &settings)
+	}
+	if err != nil || len(settings.Hooks.PreToolUse) != 1 || settings.Hooks.PreToolUse[0].Matcher != "Grep|Glob|Bash" ||
+		len(settings.Hooks.PreToolUse[0].Hooks) != 1 ||
+		!strings.Contains(settings.Hooks.PreToolUse[0].Hooks[0].Command, filepath.Join(home, ".local/share/mcp-relay/search_route.py")) {
 		t.Fatalf("hook settings: %s %v", hook, err)
 	}
-	if program, _ := os.ReadFile(filepath.Join(home, ".local/share/mcp-relay/search_route.py")); string(program) != hostSearchRouteScript {
+	if program, _ := os.ReadFile(filepath.Join(home, ".local/share/mcp-relay/search_route.py")); guestText(program) != hostSearchRouteScript {
 		t.Fatal("hook program not installed")
 	}
 	if _, err := os.Stat(filepath.Join(home, ".local/share/mcp-relay/search.status.json")); err != nil {

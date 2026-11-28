@@ -110,7 +110,7 @@ func TestHostToolsConfigInputWritesTheEntry(t *testing.T) {
 			t.Fatalf("%s is missing from %s", want, settings)
 		}
 	}
-	if program, err := os.ReadFile(relay); err != nil || string(program) != hostToolsRelayScript {
+	if program, err := os.ReadFile(relay); err != nil || guestText(program) != hostToolsRelayScript {
 		t.Fatalf("relay program: %v", err)
 	}
 	run("remove")
@@ -121,6 +121,14 @@ func TestHostToolsConfigInputWritesTheEntry(t *testing.T) {
 	if _, err := os.Stat(endpoint); !os.IsNotExist(err) {
 		t.Fatalf("the endpoint holding the token was kept: %v", err)
 	}
+}
+
+// guestText is a text file the environment's configuration program wrote,
+// with the line endings it has in the environment. The program runs in the
+// Linux environment, where Python writes LF; the tests that run it on a
+// Windows host get CRLF from Python's text mode.
+func guestText(data []byte) string {
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
 }
 
 // The relay is what the desktop app starts: messages written to its stdin

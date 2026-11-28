@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -162,6 +163,10 @@ func TestForwardedPluginIsGivenToEachProjectsClient(t *testing.T) {
 	}
 
 	// In the environment the entry lands at the project's local scope.
+	if runtime.GOOS == "windows" {
+		// It tells its own entries apart by their POSIX relay paths.
+		t.Skip("the configuration program runs in the Linux environment")
+	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 is unavailable")

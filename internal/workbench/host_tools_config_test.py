@@ -1,6 +1,7 @@
 """Temporary fixtures only; never inspect the actual user's home."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -16,11 +17,21 @@ def ours(current):
     return isinstance(current, dict) and current.get("url") == ENTRY["url"]
 
 
+# The program runs in the Linux environment. Windows has no POSIX mode
+# bits (chmod there only sets read-only), and the program tells its own
+# per-project entries apart by their POSIX relay paths.
+POSIX = os.name != "nt"
+
+
 class HostToolsConfigTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name)
+
+    def assertMode(self, path, mode):
+        if POSIX:
+            self.assertEqual(path.stat().st_mode & 0o777, mode)
 
     def test_every_profile_is_found(self):
         account = self.home / ".local/share/cage/claude-accounts/work/config"
@@ -40,13 +51,13 @@ class HostToolsConfigTests(unittest.TestCase):
         data = json.loads(path.read_text())
         self.assertEqual(data["theme"], "dark")
         self.assertEqual(data["mcpServers"], {"other": {"command": "x"}, "computer": ENTRY})
-        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+        self.assertMode(path, 0o640)
 
     def test_missing_file_is_created_private(self):
         path = self.home / ".claude.json"
         self.assertTrue(config.add_server(path, "computer", ENTRY, ours))
         self.assertEqual(json.loads(path.read_text()), {"mcpServers": {"computer": ENTRY}})
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertMode(path, 0o600)
 
     def test_unchanged_entry_is_not_rewritten(self):
         path = self.home / ".claude.json"
@@ -87,7 +98,7 @@ class HostToolsConfigTests(unittest.TestCase):
         self.assertEqual(program.read_text(), "# relay\n")
         self.assertEqual(json.loads(endpoint.read_text()), {"url": ENTRY["url"], "headers": ENTRY["headers"],
                                                            "status": str(self.home / ".local/share/mcp-relay/computer.status.json")})
-        self.assertEqual(endpoint.stat().st_mode & 0o777, 0o600)
+        self.assertMode(endpoint, 0o600)
         data = json.loads((desktop / "claude_desktop_config.json").read_text())
         self.assertEqual(data["preferences"], {"sidebarMode": "x"})
         self.assertEqual(data["mcpServers"]["computer"], {"command": "/usr/bin/python3", "args": [str(program), str(endpoint)]})
@@ -201,6 +212,7 @@ class HostToolsConfigTests(unittest.TestCase):
         # The project's own .mcp.json server is not ours and is never written.
         self.assertNotIn(project_server, [s for p in data["projects"].values() for s in p.get("mcpServers", {}).values()])
 
+    @unittest.skipUnless(POSIX, "the program recognizes its relay entries by POSIX paths")
     def test_forwarded_plugin_no_longer_wanted_is_taken_back(self):
         code = self.home / ".claude.json"
         code.write_text(json.dumps({"projects": {"/e/Project/Main": {"allowedTools": []}}}))

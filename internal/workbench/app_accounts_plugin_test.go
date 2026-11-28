@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -303,6 +304,10 @@ func TestPluginAppAccountsLifecycle(t *testing.T) {
 	_ = os.WriteFile(path, data, 0o600)
 
 	// Deleting forgets the account; numbers are not reused.
+	if runtime.GOOS == "windows" {
+		// Deleting removes its home with app-account.py (fcntl, symlinks).
+		t.Skip("the account helper runs in the Linux environment")
+	}
 	f.post(t, `{"app":"example","action":"delete","id":"`+second+`"}`, 200)
 	for len(f.ran) > 0 {
 		<-f.ran
@@ -319,6 +324,10 @@ func TestPluginAppAccountsLifecycle(t *testing.T) {
 }
 
 func TestPluginAppAccountHomeLeavesTheRealHomeAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// The home is prepared by app-account.py (fcntl, symlinks).
+		t.Skip("the account helper runs in the Linux environment")
+	}
 	f := newAppAccountsFixture(t, false)
 	p, ok := f.s.pluginApp("example")
 	if !ok {
@@ -499,6 +508,9 @@ func TestPluginAppTerminalCommand(t *testing.T) {
 // The account mode of the desktop script refuses a home outside the
 // applications folder before doing anything.
 func TestAppDesktopScriptChecksTheAccountHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("bash script runs in Linux guest")
+	}
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash unavailable")
 	}
@@ -539,6 +551,10 @@ func TestDeclaredSearchClientsReachEveryHome(t *testing.T) {
 	clients := f.s.declaredSearchClients()
 	if len(clients) != 2 || clients[0].App != "example" || clients[1].App != "excli" || clients[1].MCPConfig.Table != "mcp_servers" {
 		t.Fatalf("clients: %+v", clients)
+	}
+	if runtime.GOOS == "windows" {
+		// It checks the declared ~/ paths as POSIX paths.
+		t.Skip("the configuration program runs in the Linux environment")
 	}
 	home := t.TempDir()
 	account := filepath.Join(home, ".local/share/cage/apps/example/accounts", strings.Repeat("a", 24), "home")

@@ -119,6 +119,9 @@ class RouteTests(Fixture):
         # A shared path does not need it.
         self.assertIsNotNone(self.decide("Grep", {"pattern": "x"}, local_rg=False))
 
+    # The hook reads Bash command lines and paths in the Linux environment:
+    # POSIX quoting would take the backslashes out of a Windows path.
+    @unittest.skipIf(os.name == "nt", "the routing hook parses POSIX shell paths in the Linux environment")
     def test_one_unusable_path_lets_the_whole_call_run(self):
         command = "rg x %s %s" % (self.shared / "Assets", self.local)
         self.assertIsNotNone(self.decide("Bash", {"command": command}))
