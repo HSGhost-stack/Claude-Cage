@@ -666,6 +666,10 @@ Section "Cage" Main
     ExecShellWait "runas" '"$INSTDIR\resources\cage.exe"' "egress-helper install" SW_HIDE
   ${EndIf}
   !insertmacro InstallPhase "completed"
+  ; Release before the finish page: its Run option and the new shortcuts start
+  ; Cage, whose launch guard treats a held installation mutex as busy.
+  System::Call 'kernel32::CloseHandle(p $InstallationMutex)'
+  StrCpy $InstallationMutex ""
   SetErrorLevel 0
 SectionEnd
 
