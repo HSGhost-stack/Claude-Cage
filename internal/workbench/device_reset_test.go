@@ -17,6 +17,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/vm"
 	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 	"github.com/lima-vm/lima/v2/pkg/guestidentity"
@@ -367,9 +368,13 @@ func TestDeviceResetRebuildMovesGuestProfileAcrossVolumes(t *testing.T) {
 	if len(archives) != 1 || !archives[0].HasGuestProfile {
 		t.Fatalf("expected archived guest profile, got %+v", archives)
 	}
-	archived, err := os.ReadFile(filepath.Join(s.deviceResetArchivesRoot(), archives[0].ID, "guest-profile.json"))
+	archivedPath := filepath.Join(s.deviceResetArchivesRoot(), archives[0].ID, "guest-profile.json")
+	archived, err := os.ReadFile(archivedPath)
 	if err != nil || !strings.Contains(string(archived), "OLD-XDEV1") {
 		t.Fatalf("archived guest profile = %q, %v", archived, err)
+	}
+	if err := host.CheckPrivateFile(archivedPath); err != nil {
+		t.Fatalf("archived guest profile copy is not private: %v", err)
 	}
 
 	w = desktopRequestForTest(s, http.MethodPost, "/api/environment/device-reset/restore",
