@@ -30,6 +30,12 @@ internal static class Program
             if (File.Exists(output)) File.Delete(output);
         }
         else if (args.Length != 0) return 2;
+        // Exit before starting anything from this folder, including the backend
+        // that supplies translations: a dialog would also keep this image busy.
+        // The update helper opens the installed version when it finishes.
+        if (UpdateInstaller.InstallationInProgress(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar),
+                Guid.TryParse(Environment.GetEnvironmentVariable("CAGE_UPDATE_CONFIRMATION"), out _)))
+            return SmokeOutput == null ? 0 : 3;
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Backend.Report(e.ExceptionObject is Exception error ? error.ToString() : "Unhandled native exception").GetAwaiter().GetResult();
         Application.ThreadException += (_, e) => {
             Backend.Report(e.Exception.ToString()).GetAwaiter().GetResult();

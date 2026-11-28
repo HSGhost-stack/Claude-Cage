@@ -81,6 +81,19 @@ Check(WindowLayout.Bounds(new(0, 0, 3840, 2080), 192, new(100, 100, 1000, 700, 9
     "restoring a user size did not account for the new monitor DPI");
 Console.WriteLine($"Windows window layout: {assertions} assertions passed.");
 assertions = 0;
+if (OperatingSystem.IsWindows())
+{
+    var updateTarget = Path.Combine(Path.GetTempPath(), "cage-update-guard-" + Guid.NewGuid());
+    Check(!UpdateInstaller.InstallationInProgress(updateTarget, false), "idle installation reported as updating");
+    var updateKey = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(updateTarget.ToUpperInvariant())));
+    using (new Mutex(false, @"Global\Cage.Update-" + updateKey))
+    {
+        Check(UpdateInstaller.InstallationInProgress(updateTarget, false), "App could start while its update transaction was open");
+        Check(!UpdateInstaller.InstallationInProgress(updateTarget, true), "updated App was blocked by its own update transaction");
+        Check(!UpdateInstaller.InstallationInProgress(updateTarget + "-other", false), "another installation folder was blocked");
+    }
+    Check(!UpdateInstaller.InstallationInProgress(updateTarget, false), "closed update transaction still blocked startup");
+}
 Check(UpdatePolicy.IsWorkbench("http://localhost:4321/", 4321), "expected local origin rejected");
 Check(UpdatePolicy.AllowMicrophonePermission("http://localhost:4321/", 4321), "local workbench microphone permission rejected");
 foreach (var origin in new[] { "https://localhost:4321/", "http://localhost:4322/", "http://localhost.evil:4321/", "http://user@localhost:4321/", "http://127.0.0.1:4321/", "file:///C:/workbench.html" })
