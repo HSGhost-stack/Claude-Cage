@@ -1,0 +1,1 @@
+python Tools\gen_proto.py --out src\gen

@@ -18,6 +18,15 @@
     "algorithm": "SHA256",
     "hash": "e7c596b37ff27ec487d19b1920f73e0c97a78067ea35766530ee9659ade72711"
   },
+  "ripgrep": {
+    "version": "14.1.1",
+    "file": "ripgrep-14.1.1-x86_64-pc-windows-msvc.zip",
+    "url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-pc-windows-msvc.zip",
+    "algorithm": "SHA256",
+    "hash": "d0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1",
+    "source": "https://github.com/BurntSushi/ripgrep/tree/14.1.1",
+    "license": "MIT OR Unlicense"
+  },
   "openssh": {
     "version": "10.4.0.0p1-Preview",
     "file": "OpenSSH-Win64.zip",

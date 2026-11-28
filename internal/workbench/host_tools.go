@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/sylvinus/agent-vm/internal/egress"
 	"github.com/sylvinus/agent-vm/internal/hostbridge"
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/version"
@@ -38,18 +39,31 @@ var hostToolsConfigScript string
 //go:embed host_tools_relay.py
 var hostToolsRelayScript string
 
+// hostSearchRouteScript is the hook that keeps a client's own recursive
+// search on the search tools, installed by the client adapters.
+//
+//go:embed host_search_route.py
+var hostSearchRouteScript string
+
 // hostTools is the running tool server and the SSH process that forwards the
 // environment's port to it.
 type hostTools struct {
 	bridge  *hostbridge.Bridge
 	control *workspaceControlBridge
 	plugins []*hostbridge.External
+	// proxies forward services already running on this computer.
+	proxies []*hostbridge.Proxy
 	jobs    *hostbridge.Jobs
 	// problems are the reasons plugins were left out, for the user to read.
 	problems        []string
 	pluginProblems  map[string]string
 	missingPrograms map[string]string
-	cancel          context.CancelFunc
+	// pluginFailed names the plugins that failed to load for a reason of
+	// their own, not one that waits for the user (settings, a project, a
+	// program, unlocking). A new version replaces such a plugin without
+	// asking twice.
+	pluginFailed map[string]bool
+	cancel       context.CancelFunc
 	// ctx ends when these tools are closed.
 	ctx  context.Context
 	done chan struct{}
@@ -62,10 +76,36 @@ type hostTools struct {
 	// awaitingUnlock says a plugin was stopped, or not started, because Cage
 	// is locked and the plugin receives secrets; unlocking starts them again.
 	awaitingUnlock bool
+	// forward is the SSH process forwarding the environment's port to the
+	// bridge; it is made again when found broken.
+	forward hostForward
+	// served and bridgeOptions start the bridge again with the same tools.
+	served        []hostbridge.Plugin
+	bridgeOptions hostbridge.Options
+	// watching, if set, closes once the channel check has stopped.
+	watching chan struct{}
+	// recovered is when the channel check last mended something; only
+	// that check uses it.
+	recovered time.Time
 }
 
 // hostCommandsPlugin is the name of the built-in plugin that runs commands.
 const hostCommandsPlugin = "commands"
+
+// hostToolsServerName is the name the tools are registered under in each
+// client's configuration, so they reach the model as mcp__computer__....
+const hostToolsServerName = "computer"
+
+// hostSearchManagedDir is where Claude Code in the environment reads
+// managed-settings drop-ins; the Claude Code adapter puts its routing hook
+// there when the environment's tools are configured.
+const hostSearchManagedDir = "/etc/claude-code/managed-settings.d"
+
+// hostBuiltinTools are the tool names the built-in plugins and the search
+// role keep for themselves.
+func hostBuiltinTools() []string {
+	return append([]string{"run_command", "command_job"}, hostbridge.SearchToolNames...)
+}
 
 func hostPluginsOff(p Preferences) []string {
 	if p.HostPluginsOff == "" {
@@ -81,6 +121,10 @@ const hostToolsConfigInterval = time.Minute
 func (h *hostTools) close() {
 	h.cancel()
 	<-h.done
+	if h.watching != nil {
+		// It may be starting a new bridge; let it finish first.
+		<-h.watching
+	}
 	if h.bridge != nil {
 		_ = h.bridge.Close()
 	}
@@ -89,6 +133,9 @@ func (h *hostTools) close() {
 	}
 	for _, plugin := range h.plugins {
 		plugin.Close()
+	}
+	for _, proxy := range h.proxies {
+		proxy.Close()
 	}
 	if h.jobs != nil {
 		h.jobs.Close()
@@ -147,10 +194,20 @@ func (s *Server) startHostTools(serving bool) error {
 	approvals := newHostApprovals()
 	approvals.checkProject = s.checkCLIHostProject
 	approvals.remoteAsk = s.remoteApprovals.ask
+	// Read at each question, so a change applies at once.
+	approvals.policy = func() (string, time.Duration) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return hostApprovalPolicy(s.preferences)
+	}
+	approvals.capabilities, approvals.analyze = s.hostCapabilityStore(), s.analyzeHostCommand
+	approvals.requireRun = func() error { return s.hostEgressGuard().Require(egress.PurposeCommand) }
 	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlManageTool] = true
 	// Preferences include the command every new terminal runs.
 	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlPreferencesTool] = true
 	jobs := hostbridge.NewJobs()
+	scrub := s.hostScrubber()
+	jobs.Scrub = scrub
 	ctx, cancel := context.WithCancel(s.lifetimeContext())
 	// Plugins the user installed run beside the built-in command tool. One
 	// that fails to load is left out; the rest still work.
@@ -168,12 +225,22 @@ func (s *Server) startHostTools(serving bool) error {
 		}
 	}
 	external, failures := hostbridge.LoadPlugins(ctx, filepath.Join(s.profile, "plugins"), hostbridge.LoadOptions{
-		Taken: []string{"run_command", "command_job"}, TakenPrompts: []string{hostCommandsPlugin}, Off: off, Version: version.Version,
+		Taken: hostBuiltinTools(), TakenPrompts: []string{hostCommandsPlugin}, Off: off, Version: version.Version,
 		ProjectDir: s.hostActiveProjectDir(), CheckProject: s.checkCLIHostProject,
-		Approve: approvals.approveTool, Guest: s.guestPluginCommand, GuestOnly: !serving, Env: s.workspaceControlPluginEnv(control)})
+		Approve: approvals.approveTool, Guest: s.guestPluginCommand, GuestOnly: !serving, Env: s.workspaceControlPluginEnv(control),
+		Jobs: jobs, Scrub: scrub, CallHooks: map[string]hostbridge.CallHook{cagePluginName: s.studioCallHook}})
+	// Forwarded services are offered to Claude only; nothing of theirs has
+	// a page.
+	var proxies []*hostbridge.Proxy
+	if serving {
+		var proxyFailures []error
+		proxies, proxyFailures = s.loadHostProxies(ctx, off, approvals, jobs, scrub)
+		failures = append(failures, proxyFailures...)
+	}
 	var problems []string
 	pluginProblems := map[string]string{}
 	missingPrograms := map[string]string{}
+	pluginFailed := map[string]bool{}
 	awaitingUnlock := false
 	for _, failure := range failures {
 		diagnostics.Log("warn", "host-tools", fmt.Sprintf("plugin error=%v", failure))
@@ -195,23 +262,43 @@ func (s *Server) startHostTools(serving bool) error {
 			pluginProblems[noProject.Plugin] = msg
 			problems = append(problems, noProject.Plugin+"："+msg)
 		default:
-			awaitingUnlock = awaitingUnlock || errors.Is(failure, errPluginSecretsLocked)
+			locked := errors.Is(failure, errPluginSecretsLocked)
+			awaitingUnlock = awaitingUnlock || locked
+			if name, msg, ok := pluginLoadFailure(failure); ok {
+				pluginProblems[name] = msg
+				problems = append(problems, name+"："+msg)
+				pluginFailed[name] = !locked
+				break
+			}
 			text := failure.Error()
 			problems = append(problems, text)
 			if rest, ok := strings.CutPrefix(text, "plugin "); ok {
 				if name, detail, found := strings.Cut(rest, ": "); found {
 					pluginProblems[name] = detail
+					pluginFailed[name] = !locked
 				}
 			}
 		}
 	}
 	var plugins []hostbridge.Plugin
 	if !slices.Contains(off, hostCommandsPlugin) {
-		plugins = append(plugins, hostbridge.Command{Dirs: s.hostToolDirs, MapDir: paths.FromGitBash, Approve: approvals.approve, Jobs: jobs})
+		plugins = append(plugins, hostbridge.Command{Dirs: s.hostToolDirs, MapDir: paths.FromGitBash, ApproveRun: approvals.approveRun, Prepare: s.prepareHostCommand, Jobs: jobs, Scrub: scrub})
+	} else {
+		// Plugin calls still wait for the user, and are read back as jobs.
+		plugins = append(plugins, jobs)
 	}
 	for _, plugin := range external {
 		plugins = append(plugins, plugin)
 	}
+	// One provider answers the search tools; the tools are offered only
+	// while it can.
+	provider, searchState := s.chooseSearchProvider(serving, off, external)
+	if provider != nil {
+		plugins = append(plugins, hostbridge.SearchTools{Handler: newHostSearchRole(s, provider, approvals), Scrub: scrub})
+	}
+	s.mu.Lock()
+	s.hostSearch = searchState
+	s.mu.Unlock()
 	// What each plugin declares decides whether a grant still covers it.
 	approvals.grants, approvals.permissions = s.hostGrantStore(), map[string][]string{}
 	for _, plugin := range external {
@@ -222,8 +309,11 @@ func (s *Server) startHostTools(serving bool) error {
 			approvals.unasked[plugin.Manifest.Name] = true
 		}
 	}
-	tools := &hostTools{cancel: cancel, ctx: ctx, done: make(chan struct{}), control: control, plugins: external, jobs: jobs,
-		problems: problems, pluginProblems: pluginProblems, missingPrograms: missingPrograms, serving: serving, awaitingUnlock: awaitingUnlock}
+	if serving {
+		s.watchEgress(ctx)
+	}
+	tools := &hostTools{cancel: cancel, ctx: ctx, done: make(chan struct{}), control: control, plugins: external, proxies: proxies, jobs: jobs,
+		problems: problems, pluginProblems: pluginProblems, missingPrograms: missingPrograms, pluginFailed: pluginFailed, serving: serving, awaitingUnlock: awaitingUnlock}
 	s.stopSecretPluginsOnLock(tools)
 	if !serving {
 		// Nothing is served and nothing forwarded; done only marks the end.
@@ -234,7 +324,9 @@ func (s *Server) startHostTools(serving bool) error {
 		diagnostics.Log("info", "host-tools", fmt.Sprintf("started pages only plugins=%d left_out=%d", len(external), len(problems)))
 		return nil
 	}
-	bridge, err := hostbridge.Start(token, plugins...)
+	tools.served = plugins
+	tools.bridgeOptions.Routes = hostProxyRoutes(proxies)
+	bridge, err := hostbridge.StartWith(token, tools.bridgeOptions, plugins...)
 	if err != nil {
 		close(tools.done)
 		tools.close()
@@ -242,33 +334,18 @@ func (s *Server) startHostTools(serving bool) error {
 	}
 	tools.bridge = bridge
 	s.reattachClientPluginBridge(bridge)
-	forward := fmt.Sprintf("127.0.0.1:%d:%s", hostToolsPort, bridge.Addr())
-	s.releaseHostToolsPort(ctx)
-	cmd := s.sshCommandWithForwarding(ctx, "-o", "ExitOnForwardFailure=yes", "-N", "-T", "-R", forward, s.sshTarget())
-	// Ask SSH to end the connection itself. Killed outright, it leaves the
-	// environment holding the port for minutes, and no new forward can bind.
-	cmd.Cancel = func() error {
-		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-			return cmd.Process.Kill()
-		}
-		return nil
-	}
-	cmd.WaitDelay = 3 * time.Second
-	if err = cmd.Start(); err != nil {
-		close(tools.done)
+	started := make(chan error, 1)
+	go s.superviseHostForward(tools, started)
+	if err = <-started; err != nil {
 		tools.close()
 		return err
 	}
 	diagnostics.Log("info", "host-tools", fmt.Sprintf("started plugins=%d left_out=%d", len(external), len(problems)))
-	go func() {
-		defer close(tools.done)
-		// Recorded so a forward that ended by itself can be told from one
-		// this application stopped.
-		diagnostics.Log("info", "host-tools", fmt.Sprintf("forward ended stopped=%t error=%v", ctx.Err() != nil, cmd.Wait()))
-	}()
+	tools.watching = make(chan struct{})
+	go s.watchHostChannel(tools)
 	configure, finish := context.WithTimeout(ctx, 15*time.Second)
 	defer finish()
-	if err = s.writeHostToolsConfig(configure, token, "add"); err != nil {
+	if err = s.writeHostToolsConfigFor(configure, token, "add", tools); err != nil {
 		tools.close()
 		return err
 	}
@@ -278,6 +355,61 @@ func (s *Server) startHostTools(serving bool) error {
 	s.hostToolsRemoved = false
 	s.mu.Unlock()
 	return nil
+}
+
+// superviseHostForward keeps the SSH forward to the bridge running for the
+// tools' lifetime: one ended to be replaced is made again, to the bridge
+// current then. started gets the first start's outcome. done closes once a
+// forward ends otherwise, so the next check starts the tools again.
+func (s *Server) superviseHostForward(tools *hostTools, started chan<- error) {
+	defer close(tools.done)
+	first := true
+	for {
+		s.mu.Lock()
+		bridge := tools.bridge
+		s.mu.Unlock()
+		forward := fmt.Sprintf("127.0.0.1:%d:%s", hostToolsPort, bridge.Addr())
+		s.releaseHostToolsPort(tools.ctx)
+		cmd := s.sshCommandWithForwarding(tools.ctx, "-o", "ExitOnForwardFailure=yes", "-N", "-T", "-R", forward, s.sshTarget())
+		// Ask SSH to end the connection itself. Killed outright, it leaves the
+		// environment holding the port for minutes, and no new forward can bind.
+		cmd.Cancel = func() error {
+			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+				return cmd.Process.Kill()
+			}
+			return nil
+		}
+		cmd.WaitDelay = 3 * time.Second
+		err := cmd.Start()
+		if first {
+			started <- err
+			first = false
+		}
+		if err != nil {
+			diagnostics.Log("warn", "host-tools", fmt.Sprintf("forward start error=%v", err))
+			return
+		}
+		tools.forward.set(cmd)
+		err = cmd.Wait()
+		replaced := tools.forward.ended()
+		// Recorded so a forward that ended by itself can be told from one
+		// this application stopped or replaced.
+		diagnostics.Log("info", "host-tools", fmt.Sprintf("forward ended stopped=%t replaced=%t error=%v", tools.ctx.Err() != nil, replaced, err))
+		if tools.ctx.Err() != nil || !replaced {
+			return
+		}
+	}
+}
+
+// hostScrubber is the one used by every start of the tools, so addresses
+// keep their placeholder numbers.
+func (s *Server) hostScrubber() *hostbridge.Scrubber {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hostScrub == nil {
+		s.hostScrub = hostbridge.NewScrubber(nil)
+	}
+	return s.hostScrub
 }
 
 // hostToolsReleaseScript ends the SSH session in the environment that still
@@ -423,6 +555,7 @@ func (s *Server) closeHostTools() {
 	if tools != nil {
 		tools.close()
 	}
+	s.closePSParsers()
 }
 
 // hostToolDirs are the folders the user opened as projects, the current one
@@ -521,7 +654,7 @@ func (s *Server) restartProjectPlugins() <-chan struct{} {
 // checkRestartedToolNames keeps a plugin that first started now from
 // offering a tool or prompt name another plugin already offers.
 func (s *Server) checkRestartedToolNames(tools *hostTools, restarted *hostbridge.External) error {
-	taken := []string{"run_command", "command_job"}
+	taken := hostBuiltinTools()
 	takenPrompts := []string{hostCommandsPlugin}
 	for _, plugin := range tools.plugins {
 		if plugin != restarted {
@@ -556,6 +689,11 @@ func (s *Server) recordProjectPluginProblem(tools *hostTools, name string, err e
 	if problems == nil {
 		problems = map[string]string{}
 	}
+	failed := maps.Clone(tools.pluginFailed)
+	if failed == nil {
+		failed = map[string]bool{}
+	}
+	delete(failed, name)
 	var missing *hostbridge.MissingProgramError
 	switch {
 	case err == nil:
@@ -565,9 +703,14 @@ func (s *Server) recordProjectPluginProblem(tools *hostTools, name string, err e
 	case errors.As(err, &missing):
 		problems[name] = missingProgramMessage(missing.Program)
 	default:
-		problems[name] = err.Error()
+		if _, msg, ok := pluginLoadFailure(err); ok {
+			problems[name] = msg
+		} else {
+			problems[name] = err.Error()
+		}
+		failed[name] = true
 	}
-	tools.pluginProblems = problems
+	tools.pluginProblems, tools.pluginFailed = problems, failed
 	// The page's list of problems, without what it said about this plugin.
 	list := slices.DeleteFunc(slices.Clone(tools.problems), func(text string) bool {
 		return strings.HasPrefix(text, name+"：") || strings.HasPrefix(text, "plugin "+name+" ") || strings.HasPrefix(text, "plugin "+name+":")
@@ -639,12 +782,28 @@ func hostToolsEntry(token string) map[string]any {
 // writeHostToolsConfig adds the entry to, or removes it from, each Claude
 // Code profile and the desktop app in the environment. The token travels on SSH stdin, never argv.
 func (s *Server) writeHostToolsConfig(ctx context.Context, token, action string) error {
+	s.mu.Lock()
+	tools := s.hostTools
+	s.mu.Unlock()
+	return s.writeHostToolsConfigFor(ctx, token, action, tools)
+}
+
+// writeHostToolsConfigFor is writeHostToolsConfig for tools, which may not
+// be the current ones yet: their forwarded plugins are given to the
+// clients of the shared projects, and entries of others are taken out.
+func (s *Server) writeHostToolsConfigFor(ctx context.Context, token, action string, tools *hostTools) error {
 	entry, err := json.Marshal(hostToolsEntry(token))
 	if err != nil {
 		return err
 	}
-	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", "exec python3 - computer "+action)
-	cmd.Stdin = strings.NewReader(hostToolsConfigInput(entry))
+	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", "exec python3 - "+hostToolsServerName+" "+action)
+	proxies := []hostProxyEntry{}
+	clients := []hostbridge.SearchClientSpec{}
+	if action == "add" {
+		proxies = s.hostProxyEntries(tools)
+		clients = s.declaredSearchClients()
+	}
+	cmd.Stdin = strings.NewReader(hostToolsConfigInputClients(entry, s.hostSearchGuestStatus(), hostSearchManagedDir, proxies, clients))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err = cmd.Run(); err != nil {
@@ -658,10 +817,46 @@ func (s *Server) writeHostToolsConfig(ctx context.Context, token, action string)
 }
 
 // hostToolsConfigInput is the script preceded by the values it reads back
-// from its own source, so the entry is never part of a command line.
-func hostToolsConfigInput(entry []byte) string {
-	// A JSON string of ASCII is also a Python string literal.
+// from its own source, so the entry is never part of a command line: the
+// server entry, the relay, the search role's state and the routing hook
+// the client adapters install.
+//
+// managed is the folder of Claude Code's managed-settings drop-ins in the
+// environment, where the Claude Code adapter installs its routing hook;
+// tests pass a folder of their own, never the system one.
+func hostToolsConfigInput(entry []byte, searchStatus map[string]any, managed string) string {
+	return hostToolsConfigInputWith(entry, searchStatus, managed, nil)
+}
+
+// hostToolsConfigInputWith also gives the clients to be given each
+// forwarded plugin, as PROXIES. With proxies nil the script leaves those
+// entries as they are; an empty list removes every one written here.
+func hostToolsConfigInputWith(entry []byte, searchStatus map[string]any, managed string, proxies []hostProxyEntry) string {
+	return hostToolsConfigInputClients(entry, searchStatus, managed, proxies, nil)
+}
+
+// hostToolsConfigInputClients also gives the clients account plugins
+// declare, as CLIENTS (item 7). With clients nil the script leaves them as
+// they are; an empty list takes back everything written for them.
+func hostToolsConfigInputClients(entry []byte, searchStatus map[string]any, managed string, proxies []hostProxyEntry, clients []hostbridge.SearchClientSpec) string {
+	// A JSON string is also a Python string literal.
 	literal, _ := json.Marshal(string(entry))
 	relay, _ := json.Marshal(hostToolsRelayScript)
-	return "ENTRY = " + string(literal) + "\nRELAY = " + string(relay) + "\n" + hostToolsConfigScript
+	status, _ := json.Marshal(searchStatus)
+	statusLiteral, _ := json.Marshal(string(status))
+	route, _ := json.Marshal(hostSearchRouteScript)
+	managedLiteral, _ := json.Marshal(managed)
+	head := "ENTRY = " + string(literal) + "\nRELAY = " + string(relay) + "\nSEARCH = " + string(statusLiteral) + "\nROUTE = " + string(route) +
+		"\nMANAGED = " + string(managedLiteral) + "\n"
+	if proxies != nil {
+		list, _ := json.Marshal(proxies)
+		listLiteral, _ := json.Marshal(string(list))
+		head += "PROXIES = " + string(listLiteral) + "\n"
+	}
+	if clients != nil {
+		list, _ := json.Marshal(clients)
+		listLiteral, _ := json.Marshal(string(list))
+		head += "CLIENTS = " + string(listLiteral) + "\n"
+	}
+	return head + hostToolsConfigScript
 }

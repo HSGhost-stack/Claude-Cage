@@ -185,6 +185,9 @@ func (s *Server) detachProjectFolders(folders []string) {
 		}
 		s.setProjectError(folder, nil)
 	}
+	if len(folders) > 0 {
+		go s.syncHostToolsConfigNow(s.lifetimeContext())
+	}
 }
 
 func (s *Server) replaceRemovedWorkspace(removed []string, replacement string) error {

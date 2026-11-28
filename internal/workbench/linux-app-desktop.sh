@@ -2,14 +2,27 @@
 # Runs as the workspace user. Starts or stops one plugin desktop application in
 # a display of its own. The caller supplies a validated instance ID; what the
 # instance runs comes only from the record its installation wrote as root.
+#
+# An account's own instance (item 7) also names the installed instance whose
+# record it runs, the account's home folder, and base64 JSON of the extra
+# arguments and environment its plugin declared. It runs the application
+# with that home and a keyring inside it; the default instance's home, the
+# real one, is not touched.
 set -euo pipefail
 umask 077
 id=$1
 action=$2
-[[ $id =~ ^[0-9a-f]{24}$ ]]
+installed=${3:-$id}
+account_home=${4:-}
+launch=${5:-}
+[[ $id =~ ^[0-9a-f]{24}$ && $installed =~ ^[0-9a-f]{24}$ ]]
+if [[ -n $account_home ]]; then
+  [[ $account_home =~ ^"$HOME"/\.local/share/cage/apps/[a-z0-9-]+/accounts/[0-9a-f]{24}/home$ && $launch =~ ^[A-Za-z0-9+/=]*$ ]]
+  test -d "$account_home" && ! test -L "$account_home" || { echo '账号目录缺失' >&2; exit 1; }
+fi
 unit="desktop-$id"
 runtime="/run/$unit"
-record="/usr/local/lib/desktop-apps/$id/app.json"
+record="/usr/local/lib/desktop-apps/$installed/app.json"
 base="$HOME/.local/share/desktop-apps/$id"
 mkdir -p "$base"
 exec 9>"$base/launch.lock"
@@ -42,6 +55,8 @@ set -euo pipefail
 umask 077
 base=$1
 record=$2
+app_home=${3:-$HOME}
+launch=${4:-}
 export XDG_RUNTIME_DIR="$RUNTIME_DIRECTORY"
 unset RUNTIME_DIRECTORY INVOCATION_ID JOURNAL_STREAM SYSTEMD_EXEC_PID MANAGERPID
 rm -f "$XDG_RUNTIME_DIR/stopping"
@@ -234,9 +249,11 @@ d.close()
 PYSETTINGS
 # The application keeps its sign-in in a keyring of its own, so it never
 # shares a keyring file with another running session in the same home.
-mkdir -p "$base/keyring"
+keyring_data="$base/keyring"
+if [[ $app_home != "$HOME" ]]; then keyring_data="$app_home/.local/share"; fi
+mkdir -p "$keyring_data"
 mkfifo "$XDG_RUNTIME_DIR/unlock"
-XDG_DATA_HOME="$base/keyring" gnome-keyring-daemon --unlock --components=secrets < "$XDG_RUNTIME_DIR/unlock" >/dev/null
+XDG_DATA_HOME="$keyring_data" gnome-keyring-daemon --unlock --components=secrets < "$XDG_RUNTIME_DIR/unlock" >/dev/null
 rm "$XDG_RUNTIME_DIR/unlock"
 for _ in {1..60}; do
   gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets/aliases/default --method org.freedesktop.DBus.Properties.Get org.freedesktop.Secret.Collection Locked 2>/dev/null | grep -q false && break
@@ -265,11 +282,31 @@ if [[ -x /usr/local/bin/cage-input-session ]]; then
   mkdir -p "$base/input"
   input_session=(/usr/bin/env HOME="$base/input" /usr/local/bin/cage-input-session /usr/bin/env HOME="$HOME")
 fi
+# An account's instance: its home, no folders of the real one, and what
+# its plugin adds.
+account_env=()
+extra_args=()
+if [[ $app_home != "$HOME" ]]; then
+  account_env=(/usr/bin/env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME HOME="$app_home")
+  if [[ -n $launch ]]; then
+    mapfile -d '' -t added_env < <(python3 -I -c 'import base64,json,re,sys
+spec = json.loads(base64.b64decode(sys.argv[1]))
+for name, value in sorted((spec.get("env") or {}).items()):
+    if re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", name) and "\0" not in value: sys.stdout.write(name + "=" + value + "\0")' "$launch")
+    mapfile -d '' -t extra_args < <(python3 -I -c 'import base64,json,sys
+for value in json.loads(base64.b64decode(sys.argv[1])).get("args") or []:
+    if "\0" not in value: sys.stdout.write(value + "\0")' "$launch")
+    account_env+=(${added_env[@]+"${added_env[@]}"})
+  fi
+  if [[ ${#input_session[@]} -gt 0 ]]; then
+    input_session[${#input_session[@]}-1]="HOME=$app_home"
+  fi
+fi
 # The neutral launcher keeps the application's own state out of the
 # environment it passes on and renames the audio and input socket paths.
 client_runtime=()
 if [[ -r /usr/local/bin/client_runtime.py ]]; then client_runtime=(/usr/bin/python3 -I /usr/local/bin/client_runtime.py); fi
-${input_session[@]+"${input_session[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} "${command[@]}" >/dev/null 2>&1 &
+${input_session[@]+"${input_session[@]}"} ${account_env[@]+"${account_env[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} "${command[@]}" ${extra_args[@]+"${extra_args[@]}"} >/dev/null 2>&1 &
 app=$!
 printf '%s\n' "$app" > "$XDG_RUNTIME_DIR/app-pid"
 for _ in {1..450}; do
@@ -309,7 +346,7 @@ sudo systemd-run --quiet --no-block --collect --unit="$unit" --service-type=noti
   --property=NotifyAccess=all --property=TimeoutStartSec=60 --property=TimeoutStopSec=8 \
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \
   --property=KillMode=control-group --property=EnvironmentFile=-/etc/claude-cage/environment \
-  /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$record"
+  /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$record" "${account_home:-$HOME}" "$launch"
 ok=
 trap 'if [[ -z "$ok" ]]; then sudo systemctl stop "$unit.service" >/dev/null 2>&1 || :; fi; rm -f -- "$program"' EXIT
 for _ in {1..160}; do test -p "$runtime/unlock" && break; sleep .1; done

@@ -135,6 +135,21 @@ try {
     $coreExe = @(Get-ChildItem -LiteralPath $core -Filter '*.exe' -Recurse)
     if ($coreExe.Count -ne 1) { throw 'Unexpected Mihomo archive layout.' }
     Copy-Item -LiteralPath $coreExe[0].FullName -Destination (Join-Path $resources 'mihomo.exe')
+    # The built-in project search runs this rg with fixed arguments; it is
+    # found beside cage.exe and never on PATH.
+    $searchArchive = Get-VerifiedDependency $dependencies.ripgrep $DependencyCache
+    $search = Join-Path $stage 'ripgrep'
+    Expand-BuildArchive $searchArchive $search $sevenZip
+    $searchRoot = Join-Path $search ("ripgrep-" + $dependencies.ripgrep.version + "-x86_64-pc-windows-msvc")
+    if (-not (Test-Path -LiteralPath (Join-Path $searchRoot 'rg.exe') -PathType Leaf)) { throw 'Unexpected ripgrep archive layout.' }
+    Copy-Item -LiteralPath (Join-Path $searchRoot 'rg.exe') -Destination (Join-Path $resources 'rg.exe')
+    $searchNotices = Join-Path $resources 'licenses/ripgrep'
+    New-Item -ItemType Directory -Path $searchNotices -Force | Out-Null
+    foreach ($notice in @('COPYING', 'LICENSE-MIT', 'UNLICENSE')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $searchRoot $notice) -PathType Leaf)) { throw "ripgrep archive lacks $notice" }
+        Copy-Item -LiteralPath (Join-Path $searchRoot $notice) -Destination $searchNotices
+    }
+    [IO.File]::WriteAllText((Join-Path $searchNotices 'NOTICE'), "ripgrep $($dependencies.ripgrep.version), unmodified separate executable.`nSource: $($dependencies.ripgrep.source)`nLicense: MIT OR Unlicense.`n")
     $sshArchive = Get-VerifiedDependency $dependencies.openssh $DependencyCache
     $ssh = Join-Path $stage 'openssh'
     Expand-BuildArchive $sshArchive $ssh $sevenZip
@@ -207,7 +222,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $app 'version.txt'), $version)
     if ($signed) {
         $signTool = Get-SigningTool
-        foreach ($file in @('Cage.exe', 'resources/cage.exe', 'resources/mihomo.exe')) { Sign-CageFile (Join-Path $app $file) $signTool }
+        foreach ($file in @('Cage.exe', 'resources/cage.exe', 'resources/mihomo.exe', 'resources/rg.exe')) { Sign-CageFile (Join-Path $app $file) $signTool }
         foreach ($file in (Get-WindowsQemuBinaries $qemuTarget)) {
             Sign-CageFile $file.FullName $signTool
             Assert-CageReleaseSignature $file.FullName

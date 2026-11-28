@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/sylvinus/agent-vm/internal/accounts"
 )
 
 // DraftManifestFile is the neutral manifest filename authored inside extension
@@ -40,6 +42,7 @@ type DraftManifest struct {
 	Platforms   []string     `json:"platforms,omitempty"`
 	Permissions []string     `json:"permissions"`
 	Categories  []string     `json:"categories,omitempty"`
+	Roles       []string     `json:"roles,omitempty"` // the accounts role only
 	Contributes *Contributes `json:"contributes"`
 }
 
@@ -71,6 +74,11 @@ func ParseDraftManifest(data []byte) (DraftManifest, error) {
 	}
 	if len(draft.Contributes.MCPServers) > 1 {
 		return DraftManifest{}, errors.New("at most one MCP server is supported")
+	}
+	for _, role := range draft.Roles {
+		if role != accounts.Role {
+			return DraftManifest{}, fmt.Errorf("role %q is not supported in drafts", role)
+		}
 	}
 	if draft.Target == DraftTargetWorkspace && len(draft.Platforms) > 0 {
 		return DraftManifest{}, errors.New("platforms is only allowed when target is local")
@@ -104,6 +112,20 @@ func TranslateDraftManifest(draft DraftManifest, overrideKind, minEngine string)
 				break
 			}
 		}
+		// A forwarded service needs the first version that connects to one.
+		for _, server := range draft.Contributes.MCPServers {
+			if server.Proxy != nil {
+				minEngine = fmt.Sprintf(">=%d.%d.%d", proxySince[0], proxySince[1], proxySince[2])
+			}
+			// Declared tools need the first version that reads them.
+			if floor, ok := engineFloor(minEngine); server.Tools != nil && (!ok || slices.Compare(floor[:], declaredToolsSince[:]) < 0) {
+				minEngine = fmt.Sprintf(">=%d.%d.%d", declaredToolsSince[0], declaredToolsSince[1], declaredToolsSince[2])
+			}
+		}
+		// Accounts need the first version that keeps them.
+		if floor, ok := engineFloor(minEngine); (len(draft.Contributes.Accounts) > 0 || len(draft.Roles) > 0) && (!ok || slices.Compare(floor[:], accountsSince[:]) < 0) {
+			minEngine = fmt.Sprintf(">=%d.%d.%d", accountsSince[0], accountsSince[1], accountsSince[2])
+		}
 	}
 	platforms := draft.Platforms
 	if kind == KindGuest {
@@ -124,6 +146,7 @@ func TranslateDraftManifest(draft DraftManifest, overrideKind, minEngine string)
 		Platforms:   platforms,
 		Permissions: perms,
 		Categories:  draft.Categories,
+		Roles:       draft.Roles,
 		Contributes: draft.Contributes,
 	}
 	raw, err := json.MarshalIndent(out, "", "  ")
@@ -210,6 +233,13 @@ func ValidateDraftDir(dir, expectedName, overrideKind, minEngine string) (Manife
 	manifest, manifestBytes, err := TranslateDraftManifest(draft, overrideKind, minEngine)
 	if err != nil {
 		return Manifest{}, nil, err
+	}
+	// What a program on the user's computer offers is reviewed from its
+	// declaration, never by running it first.
+	if manifest.Kind == KindHost && len(manifest.serverCommand()) > 0 {
+		if _, declared := manifest.DeclaredTools(); !declared {
+			return Manifest{}, nil, ErrNoDeclaration
+		}
 	}
 
 	// Verify view files on the host side too.

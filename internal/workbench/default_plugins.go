@@ -223,6 +223,7 @@ func (s *Server) restoreDefaultPlugin(name string, replace bool) error {
 
 	dir := s.hostPluginDir()
 	target := filepath.Join(dir, name)
+	before := s.installedManifest(name)
 	aside := ""
 	if _, err := os.Lstat(target); err == nil {
 		if !replace {
@@ -255,6 +256,8 @@ func (s *Server) restoreDefaultPlugin(name string, replace bool) error {
 	if writeErr != nil {
 		diagnostics.Log("warn", "host-tools", fmt.Sprintf("write default-plugins.json error=%v", writeErr))
 	}
+	_, _, _ = s.prepareUpgrade(name, before, bundled.Manifest)
+	s.recordPluginOrigin(name, pluginOriginDefault, bundled.Manifest.Kind)
 	_ = s.recordHostPluginOn(name, true)
 	return nil
 }

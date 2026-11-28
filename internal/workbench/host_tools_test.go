@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -50,29 +51,75 @@ func TestHostToolsTokenIsKeptAcrossStarts(t *testing.T) {
 	}
 }
 
-// The script receives the entry on stdin and writes it into the profile of
-// whichever home it runs in.
+// The script receives the entry on stdin and writes, into the profile of
+// whichever home it runs in, an entry that starts the relay; the token stays
+// in the relay's endpoint file.
 func TestHostToolsConfigInputWritesTheEntry(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 is unavailable")
 	}
 	home := t.TempDir()
-	cmd := exec.Command(python, "-", "computer", "add")
-	// Python finds the home folder through USERPROFILE on Windows.
-	cmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home)
-	cmd.Stdin = strings.NewReader(hostToolsConfigInput([]byte(`{"type":"http","url":"http://127.0.0.1:18962/","headers":{"Authorization":"Bearer \"q\\"}}`)))
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, output)
+	entry := []byte(`{"type":"http","url":"http://127.0.0.1:18962/","headers":{"Authorization":"Bearer \"q\\"}}`)
+	// What an earlier version wrote: Claude Code straight to the server.
+	old := map[string]any{"mcpServers": map[string]any{
+		"computer": map[string]any{"type": "http", "url": "http://127.0.0.1:18962/", "headers": map[string]string{"Authorization": "Bearer old"}},
+		"mine":     map[string]any{"type": "stdio", "command": "mine"},
+	}}
+	data, _ := json.Marshal(old)
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), data, 0o600); err != nil {
+		t.Fatal(err)
 	}
+	run := func(action string) {
+		t.Helper()
+		cmd := exec.Command(python, "-", "computer", action)
+		// Python finds the home folder through USERPROFILE on Windows.
+		cmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home)
+		cmd.Stdin = strings.NewReader(hostToolsConfigInput(entry, nil, t.TempDir()))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, output)
+		}
+	}
+	run("add")
 	written, err := os.ReadFile(filepath.Join(home, ".claude.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"computer"`, `"http://127.0.0.1:18962/"`, `Bearer \"q\\`} {
-		if !strings.Contains(string(written), want) {
-			t.Fatalf("%s is missing from %s", want, written)
+	var config struct {
+		MCPServers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(written, &config); err != nil {
+		t.Fatal(err)
+	}
+	computer := config.MCPServers["computer"]
+	relay := filepath.Join(home, ".local/share/mcp-relay/relay.py")
+	endpoint := filepath.Join(home, ".config/mcp-relay/computer.json")
+	if computer["type"] != "stdio" || computer["command"] != "/usr/bin/python3" || computer["url"] != nil ||
+		fmt.Sprint(computer["args"]) != fmt.Sprint([]any{relay, endpoint}) {
+		t.Fatalf("entry %v", computer)
+	}
+	if config.MCPServers["mine"] == nil || strings.Contains(string(written), "Bearer") {
+		t.Fatalf("config %s", written)
+	}
+	settings, err := os.ReadFile(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"http://127.0.0.1:18962/"`, `Bearer \"q\\`, `computer.status.json`} {
+		if !strings.Contains(string(settings), want) {
+			t.Fatalf("%s is missing from %s", want, settings)
 		}
+	}
+	if program, err := os.ReadFile(relay); err != nil || string(program) != hostToolsRelayScript {
+		t.Fatalf("relay program: %v", err)
+	}
+	run("remove")
+	written, _ = os.ReadFile(filepath.Join(home, ".claude.json"))
+	if strings.Contains(string(written), `"computer"`) || !strings.Contains(string(written), `"mine"`) {
+		t.Fatalf("after remove %s", written)
+	}
+	if _, err := os.Stat(endpoint); !os.IsNotExist(err) {
+		t.Fatalf("the endpoint holding the token was kept: %v", err)
 	}
 }
 
@@ -201,7 +248,7 @@ func TestHostToolsViewListsPluginFolders(t *testing.T) {
 		names = append(names, plugin.Name)
 		byName[plugin.Name] = plugin
 	}
-	if want := []string{"commands", "broken", "clock", "renamed"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"commands", "search", "broken", "clock", "renamed"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("plugins %v, want %v", names, want)
 	}
 	if clock := byName["clock"]; clock.Loaded || !clock.Supported || clock.Problem != "" || clock.Version != "1.0.0" || clock.Permissions == nil {
@@ -328,24 +375,24 @@ func TestInstallFromMarketReplacesAndRestores(t *testing.T) {
 		}
 		return m.Version
 	}
-	if err := s.installFromMarket(context.Background(), "notes", false); err == nil || version() != "1.0.0" {
+	if _, err := s.installFromMarket(context.Background(), "notes", false); err == nil || version() != "1.0.0" {
 		t.Fatalf("replaced without being asked: %v", err)
 	}
 	served = pack("3.0.0") // not what the list's digest is for
-	if err := s.installFromMarket(context.Background(), "notes", true); err == nil || version() != "1.0.0" {
+	if _, err := s.installFromMarket(context.Background(), "notes", true); err == nil || version() != "1.0.0" {
 		t.Fatalf("a failed update did not put the old version back: %v", err)
 	}
 	if kept, _ := filepath.Glob(filepath.Join(s.profile, "plugins-removed", "*")); len(kept) != 0 {
 		t.Fatalf("old version left aside after being restored: %v", kept)
 	}
 	served = good
-	if err := s.installFromMarket(context.Background(), "notes", true); err != nil || version() != "2.0.0" {
+	if _, err := s.installFromMarket(context.Background(), "notes", true); err != nil || version() != "2.0.0" {
 		t.Fatalf("update: %v", err)
 	}
 	if kept, _ := filepath.Glob(filepath.Join(s.profile, "plugins-removed", "notes-*", hostbridge.ManifestFile)); len(kept) != 1 {
 		t.Fatalf("old version was not kept: %v", kept)
 	}
-	if err := s.installFromMarket(context.Background(), "missing", false); err == nil {
+	if _, err := s.installFromMarket(context.Background(), "missing", false); err == nil {
 		t.Fatal("installed a plugin the list does not have")
 	}
 }
@@ -476,7 +523,7 @@ func TestMarketFloatingViewFloorRejectsUpdateBeforeDownload(t *testing.T) {
 	if view.Entries[0].Supported || !view.Entries[0].Update || view.Entries[0].Problem == "" {
 		t.Fatalf("expected unsupported floating update on 0.2.0, got %+v", view.Entries[0])
 	}
-	if err := s.installFromMarket(context.Background(), "system-status", true); err == nil {
+	if _, err := s.installFromMarket(context.Background(), "system-status", true); err == nil {
 		t.Fatal("expected installFromMarket to reject floating view on 0.2.0")
 	}
 	if downloaded {

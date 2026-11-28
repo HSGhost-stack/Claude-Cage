@@ -1,0 +1,1 @@
+$p = (Get-Content prog.txt); & $p status

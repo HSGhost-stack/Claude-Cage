@@ -106,7 +106,7 @@ func TestClaudeRealCLIMCPPromptsAndRelay(t *testing.T) {
 	})
 	cfgCmd := exec.CommandContext(ctx, python, "-", "computer", "add")
 	cfgCmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home)
-	cfgCmd.Stdin = strings.NewReader(hostToolsConfigInput(entryJSON))
+	cfgCmd.Stdin = strings.NewReader(hostToolsConfigInput(entryJSON, nil, t.TempDir()))
 	if out, err := cfgCmd.CombinedOutput(); err != nil {
 		t.Fatalf("host_tools_config.py failed: %v\n%s", err, out)
 	}

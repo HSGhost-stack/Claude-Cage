@@ -113,6 +113,9 @@ type notificationEvent struct {
 	CLISessionID  string `json:"cli_session_id,omitempty"`
 	TerminalTitle string `json:"terminal_title,omitempty"`
 	WorkspaceName string `json:"workspace_name,omitempty"`
+	// Segment, for "host_channel_down", is the part of the way to the
+	// tools on this computer that stays broken.
+	Segment int `json:"segment,omitempty"`
 }
 
 type guestChannelEvent struct {
@@ -189,7 +192,9 @@ func (h *notificationHub) subscribe() (<-chan notificationEvent, func()) {
 }
 
 func (h *notificationHub) publish(ev notificationEvent) bool {
-	if ev.ID == "" || ev.Kind == "" || ev.TerminalID == "" {
+	// Only an alert about the way to this computer's tools belongs to no
+	// terminal.
+	if ev.ID == "" || ev.Kind == "" || ev.TerminalID == "" && ev.Kind != "host_channel_down" {
 		return false
 	}
 	h.mu.Lock()

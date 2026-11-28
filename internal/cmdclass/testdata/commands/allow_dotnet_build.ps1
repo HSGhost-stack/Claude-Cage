@@ -1,0 +1,1 @@
+dotnet build Tools\Gen\Gen.csproj -c Release

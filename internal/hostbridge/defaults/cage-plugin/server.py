@@ -27,6 +27,29 @@ KNOWN_PLATFORMS = ("darwin", "linux", "windows")
 KNOWN_TARGETS = ("workspace", "local")
 RESERVED_ENV = {"HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "LC_ALL", "TZ"}
 RESERVED_TOOL_NAMES = {"run_command", "command_job"}
+# The accounts role: tools the app calls for an account adapter.
+ACCOUNT_ROLE = "accounts"
+ACCOUNT_REQUIRED_TOOLS = ("account_identity", "account_quota")
+ACCOUNT_EXTENSION_TOOLS = {"handoff": ("account_handoff_prepare", "account_handoff_apply"), "token_stats": ("account_token_stats",)}
+# Words the terminal already uses; an app's command cannot be one of them.
+RESERVED_COMMANDS = {
+    "auto", "help", "version", "licenses", "agent", "verify-web-assets", "verify-vm-assets", "guest-os", "interface-language",
+    "container-runtime", "container-configure", "container-install-script", "container-network", "container-tap", "server-entry",
+    "diagnostic-event", "diagnostics", "log-relay", "app-update", "clipboard-files", "upload-files", "browser-file", "desktop-file",
+    "share-project", "serve-desktop", "serve", "desktop", "prepare-update", "init", "stop", "list", "info", "proxy-start", "proxy-stop",
+    "vm-start", "up", "login", "shell", "run", "claude", "doctor", "access", "name", "check", "setup", "update", "update-tools",
+    "hostagent", "start", "restart", "status", "install-cli", "account",
+}
+DEFAULT_PASSTHROUGH = ("~/.gitconfig", "~/.config/git", "~/.ssh")
+PROTECTED_HOME_PATHS = (
+    ".local/share/cage", ".local/share/desktop-profiles", ".local/share/desktop-apps",
+    ".local/share/keyrings", ".local/share/mcp-relay", ".local/share/plugins",
+    ".local/share/plugin-drafts", ".config/mcp-relay", ".config/Claude", ".claude", ".claude.json",
+)
+CLI_PROGRAM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+CONFIG_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
+APP_REF_RE = re.compile(r"^(?:([a-z0-9]+(?:-[a-z0-9]+)*)/)?([a-z0-9]+(?:-[a-z0-9]+)*)$")
+LAUNCH_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 ALLOWED_VIEW_EXTS = {
     ".html", ".htm", ".js", ".mjs", ".css", ".json", ".txt",
     ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico",
@@ -70,8 +93,9 @@ A plugin is a folder containing `extension.json`, an optional stdio MCP server, 
 0. First call `search_plugins` to check whether a ready-made plugin already exists in the plugin market or is already installed. If a good match exists, recommend installing or using it instead of rebuilding from scratch.
 1. If no existing plugin fits the need, call `plugin_scaffold` to create a working draft under the drafts directory.
 2. Edit files inside the draft directory (write `extension.json`, your MCP server, and optional `view/` files).
-3. Call `plugin_validate` to run manifest checks, file/CSP checks, and a live MCP `initialize` + `tools/list` smoke test.
+3. Call `plugin_validate` to run manifest checks, file/CSP checks, and a live MCP `initialize` + `tools/list` smoke test. A draft with target `"workspace"` is then started once more by the app, in this workspace, and checked exactly as installing it would check it (tool and prompt wording, schemas, names already in use); a draft with target `"local"` is checked from its tool declaration only and never run before the user reviews it (see the `mcp` topic).
 4. Fix any reported errors and call `plugin_submit_draft`. The user will review the files and permissions in the workbench and click Install & Reload.
+5. Updating a draft the user installed: every new version waits for the user's review by default. After the user has reviewed and installed a `"workspace"` draft once, they can turn on development mode for it on the plugin's page; while it is on, submitting a new version of the same draft installs it automatically while its permissions, target, settings, view `openUrls` and desktop apps stay the same, and any change to those waits for the user's review. Drafts with target `"local"` are reviewed for every version. A failed version is replaced by the next one without uninstalling.
 
 ## Neutral Manifest (`extension.json`)
 Required fields:
@@ -80,22 +104,36 @@ Required fields:
 - `description`: concise one-sentence functional summary.
 - `target`: `"workspace"` (the default; runs beside the current session without a confirmation per call) or `"local"` (for tools that need the user's desktop apps, screen or input; the user confirms each call).
 - `permissions`: array of required capabilities from `["files", "commands", "screen", "input", "network"]`, or `[]`.
-- `contributes`: object containing `mcpServers` (at most 1 server), optional `views`, and optional `settings`.
+- `contributes`: object containing `mcpServers` (at most 1 server), optional `views`, optional `settings`, and optional `accounts`.
 
-Optional fields: `displayName` (max 80 chars), `icon` (`.svg` or `.png` <= 256 KB), `categories` (up to 3 from `desktop`, `developer`, `system`, `network`, `files`, `productivity`, `example`), `platforms` (only when `target` is `"local"`: `darwin`, `linux`, `windows`).
+To let the user keep several accounts of another app (a desktop or terminal assistant app), write an account adapter: see the `accounts` topic.
+
+To bring an MCP service that already runs on the user's computer (an IDE, a database client, a design tool) to the assistant, do not write a server that relays it: use the `proxy-mcp` template, a manifest only. See the `proxy` topic.
+
+Optional fields: `roles` (only `["accounts"]`, see the `accounts` topic), `displayName` (max 80 chars), `icon` (`.svg` or `.png` <= 256 KB), `categories` (up to 3 from `desktop`, `developer`, `system`, `network`, `files`, `productivity`, `example`), `platforms` (only when `target` is `"local"`: `darwin`, `linux`, `windows`).
 No unknown fields are allowed anywhere in `extension.json`.
 """,
     "mcp": """# MCP Server Rules
 
 - Communicate via newline-delimited JSON-RPC 2.0 over stdin/stdout. Never print logs to stdout (use stderr).
 - Implement `initialize`, `tools/list`, `tools/call`, and `ping`. Notifications (messages without `id`) must not produce a reply.
-- Tool names and descriptions must describe ONLY what the tool does (avoid internal/environment jargon). Do not reuse reserved tool names `run_command` or `command_job`.
+- Tool names and descriptions must describe ONLY what the tool does (avoid internal/environment jargon). Do not reuse reserved tool names `run_command`, `command_job`, `search_files`, `find_files` or `search_excludes`.
 - Tool visibility (`_meta.ui.visibility`):
   - Omit or `["model", "app"]`: available to both the assistant and the extension's sidebar view.
   - `["app"]`: only callable by the extension's sidebar view (for user-clicked actions).
   - `["model"]`: only callable by the assistant.
 - Parameter length limit: keep tool call arguments concise (local calls reject arguments > 4000 bytes or containing invisible control characters; write large content to files and pass file paths instead).
 - Command arguments may use `${PROJECT_DIR}` to receive the currently active project folder path.
+
+## Declaring tools (`contributes.mcpServers[0].tools`)
+List every tool the server offers, exactly as its `tools/list` answers them: `name`, optional `title` and `description`, `inputSchema` (an object schema, `"type": "object"`), optional `outputSchema`, `annotations` and `_meta` (only `_meta.ui.visibility` is compared).
+- Required for target `"local"`: the user reviews what the tools are from the declaration, and the app refuses to load the plugin whenever the tools it offers differ from it (added, missing or changed tools are listed).
+- Optional but recommended for `"workspace"`: if present it is enforced the same way. `plugin_scaffold` writes it for the template tool.
+- `plugin_validate` with `update_declaration: true` starts the server here and writes its `tools/list` into `extension.json`. A server that cannot run in this workspace needs its declaration written by hand.
+- An empty list (`"tools": []`) declares a server that offers no tools.
+
+## Errors from the checks
+Wording problems name the tool, the field (such as `inputSchema.properties.path.description`) and the word, with a suggested rewording. One such tool or prompt refuses the whole plugin.
 """,
     "view": """# Sandboxed Sidebar View Rules
 
@@ -119,6 +157,104 @@ Available methods:
 - `ui/openUrl` (`{url}`, must match `views[].openUrls`)
 Notifications from host: `ui/themeChanged` (`{scheme, tokens}`), `ui/visibilityChanged` (`{visible}`).
 Theme token names: `paper`, `ink`, `strong`, `muted`, `line`, `chrome`, `hover`, `selected`, `accent`, `link`, `focus`, `input`, `button`, `button-ink`, `success`, `danger`.
+""",
+    "search": """# Project Search (the search role)
+
+Searching shared project folders is served by one search role with three tools on the `computer` server: `search_files` (contents), `find_files` (names or path globs) and `search_excludes` (view or change exclude rules). Never build another project search tool; reading shared projects file by file or with recursive grep, rg or find is far slower.
+
+## Client adapters and app plugins (Codex, Antigravity, ...)
+A plugin or adapter that brings another assistant app into the environment MUST:
+1. Register the search tools for that client (its MCP configuration gets the same `computer` server through the relay), and
+2. Route that client's own recursive searches (its built-in grep/glob tools and shell `grep -r`, `rg`, `find`, `fd`, `ag`, `git grep`) to the search tools, falling back to the client's own tools exactly where the search tools cannot be used: for a shared project path when the channel to the computer is not healthy, the role is unavailable or its program is missing; for any other path when `rg` is missing in the environment.
+An account adapter (see the `accounts` topic) does both by declaring `searchClient`; the workbench writes the entries.
+The role's live state is in `~/.local/share/mcp-relay/search.status.json` (`available`, `reason`, `roots`, `tools`, `server`) and the channel's in `computer.status.json`; read both on every decision.
+
+## Third-party search providers
+A provider is a host plugin (`plugin.json` with `"roles": ["search"]`, published through the market) implementing `search_files` and `find_files` with the same parameters, given an absolute path on the computer and the full merged `exclude` list, and returning the same structured results with absolute paths. Those two tools are called by the app only and never shown to the assistant. The user picks the provider in settings; calls go through the plugin's normal approval, and every returned path outside the shared projects is dropped.
+""",
+    "proxy": """# Forwarding an MCP Service on the Computer (`proxy`)
+
+When the tool the user wants is already an MCP service running on their own computer, the plugin is a manifest only: the app connects to the service itself, once per shared project, and offers its tools to the assistant under the plugin's own name (so `"name": "local-tool"` gives tools named like `mcp__local-tool__get_state`). No code of the plugin runs. Scaffold it with `plugin_scaffold` and `"template": "proxy-mcp"`.
+
+```json
+{
+  "name": "local-tool",
+  "version": "0.1.0",
+  "description": "Forwards a local tool's MCP service for each open project.",
+  "target": "local",
+  "permissions": [],
+  "contributes": {
+    "mcpServers": [{
+      "id": "local-tool",
+      "proxy": {
+        "host": "127.0.0.1",
+        "path": "/mcp",
+        "portFile": {"path": "service/port.json", "field": "port"},
+        "waitSeconds": 15
+      }
+    }]
+  }
+}
+```
+
+Rules:
+- `target` is `"local"`, `permissions` is `[]`, and the server is the only contribution: no `views` or `settings`, exactly one `mcpServers` entry with `proxy` instead of `command`.
+- `host` is `127.0.0.1`, `::1` or `localhost`; any other address is refused. `path` is the service's MCP endpoint (default `/`).
+- The port is either fixed (`"port": 18080`) or read from a JSON file inside each shared project before every connection (`portFile.path` relative to the project folder, written with `/`; `portFile.field` the field holding the port, dotted for nested objects). Use the file when the service moves to another port when its own is taken.
+- `waitSeconds` (0-50, default 15) is how long a call waits for the service to come back, as after the tool restarts, before it answers that the service is unavailable and reconnecting.
+- Every forwarded tool must describe only what it does: one tool whose name, description or schema uses a reserved word refuses the whole plugin.
+- The service is reached over streamable HTTP; one that answers plain JSON to POST requests works.
+
+Checking: this environment cannot reach the computer's ports, so `plugin_validate` checks the manifest only and skips the live test. When the user installs the plugin, the app connects once and runs the full checks; if the service is not running then, the plugin is installed and waits for it.
+""",
+    "accounts": """# Account Adapters (the accounts role)
+
+An account adapter lets the user keep several signed-in accounts of another app (a desktop app, a terminal app, or both) side by side, the way the workbench keeps several assistant accounts. Each account runs with a home folder of its own, so its sign-in, keyring and data stay apart; the app's default instance keeps the real home folder and is never changed. The workbench creates the folders, opens and stops each account's window or terminal, links the shared paths, picks accounts for new work, and moves on to another account only when a quota reading confirms the current one is used up (never on a stale reading, an overload or an unknown error). The adapter only reads. Scaffold one with `plugin_scaffold` and `"template": "accounts-adapter"`.
+
+## Manifest
+Top level: `"target": "workspace"`, `"roles": ["accounts"]`, exactly one `mcpServers` entry with a `command`. Then `contributes.accounts`, one entry per app (at most 4):
+```json
+{
+  "app": "example",
+  "title": "Example",
+  "command": "example",
+  "desktopApp": "example-app/example",
+  "cli": {"command": ["example"]},
+  "login": {"kind": "desktop"},
+  "home": {
+    "shared": [{"path": "~/.example/RULES.md", "kind": "file"}, {"path": "~/.example/extensions", "kind": "dir"}],
+    "passthrough": ["~/.npmrc"]
+  },
+  "launch": {"args": [], "env": {"EXAMPLE_HOME": "${ACCOUNT_HOME}/.example"}},
+  "quota": {"kinds": ["model"]},
+  "extensions": [],
+  "searchClient": {
+    "mcpConfig": {"format": "json", "file": "~/.example/mcp_config.json", "key": ["mcpServers"]},
+    "route": {"instructions": "~/.example/RULES.md"}
+  }
+}
+```
+- `app`: the id of the app's accounts. `command`: the word that opens an account from the terminal, as `<command> <account name>`; `app` when omitted. A word the terminal already uses is refused, and when the user already has an assistant account of that name, that account wins and the app is reached with `--app <command> <account name>`.
+- `desktopApp`: a desktop app another plugin brings, written `<plugin>/<id>`; each account gets its own window of it. `cli`: the app's terminal program, a name on the PATH or an absolute path under /usr or /opt. At least one of the two.
+- `login`: `{"kind": "desktop"}` signs in inside the account's own window (needs `desktopApp`); `{"kind": "cli", "command": ["example", "login"]}` runs a sign-in command in a terminal with the account's home.
+- `home.shared`: paths every account and the default instance see as one copy (global instructions, extensions); `kind` is `file` or `dir`. `home.passthrough`: the user's own files the app reads; `~/.gitconfig`, `~/.config/git` and `~/.ssh` always are. Everything else in an account's home is its own. Paths are written `~/...`, must not overlap, and can never be the keyring or the workbench's or assistant's own folders.
+- `launch`: optional `args` and `env` added when an account starts. The only variable is `${ACCOUNT_HOME}`; `HOME` and `XDG_*` are set by the workbench.
+- `quota.kinds`: `window` (time windows such as five hours) and/or `model` (a quota per model). Omit `quota` for an app without one.
+- `extensions`: optional `handoff` (move a conversation to another account) and `token_stats` (daily token counts).
+
+## searchClient (required)
+Without it the draft is refused: every assistant app must use the project search tools (see the `search` topic). The workbench itself writes, in every account's home and the real one, and only entries it owns:
+- `mcpConfig`: the app's MCP server file. JSON: `"key"` is the path to the servers object (`["mcpServers"]`); TOML: `"table"` is the servers table (`"mcp_servers"`). The `computer` server is added there.
+- `route.instructions`: the app's global instructions file. A managed block there tells the app to use `search_files`, `find_files` and `search_excludes` for shared projects, and when it may fall back to its own tools.
+- `route.disableTools` (optional): one setting that turns the app's own search tool off, as `{"format": "json"|"toml", "file": "~/...", "key": [...], "value": false}` (for TOML, the table then the key). Only apps whose configuration has such a setting.
+Never write these entries from the adapter's own code.
+
+## Tools
+Called by the workbench only, never shown to the assistant or a view. Every call receives `account`: `{"id": "...", "home": "/path/of/its/home", "default": false}`; `default` is true for the app's own instance, whose home is the real one. Read the app's files under `home` only; never start the app, sign in, or change its data.
+- `account_identity` (required) returns `{"logged_in": true, "email": "a@example.com", "organization": "", "plan": "", "display": ""}`. `email` must be a plain address.
+- `account_quota` (required) returns `{"status": "reported", "scope": "<model in use, or empty>", "windows": [{"key": "model-a", "label": "Model A", "kind": "model", "remaining_percent": 42.5, "resets_at": 1767225600, "observed_at": 1767222000}]}`. `status` is `reported`, `partial`, `unavailable`, `not_applicable` or `error`; percentages are 0-100 left; times are Unix seconds (`resets_at` 0 when unknown) and never in the future for `observed_at`.
+- `account_events` (optional) returns `{"events": [{"kind": "quota", "model": "model-a", "at": 1767222000}]}`: failures the app reported recently. `kind` is `quota`, `overloaded`, `auth` or `unknown`; only `quota` can lead to switching accounts.
+- `account_handoff_prepare` and `account_handoff_apply` for `handoff`; `account_token_stats` for `token_stats`, returning `{"days": [{"day": "2026-01-01", "input": 0, "output": 0}]}`.
 """,
     "settings": """# User Settings & Secrets (`contributes.settings`)
 
@@ -172,7 +308,7 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "topic": {
                     "type": "string",
-                    "enum": ["overview", "mcp", "view", "settings"],
+                    "enum": ["overview", "mcp", "view", "settings", "search", "proxy", "accounts"],
                     "description": "Optional section to read. Omit for the full guide.",
                 }
             },
@@ -192,8 +328,34 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "template": {
                     "type": "string",
-                    "enum": ["mcp-python", "mcp-node", "mcp-with-view-python"],
-                    "description": "Starter template to generate. Defaults to mcp-python.",
+                    "enum": ["mcp-python", "mcp-node", "mcp-with-view-python", "proxy-mcp", "accounts-adapter"],
+                    "description": "Starter template to generate. Defaults to mcp-python. proxy-mcp forwards an MCP service already running on the user's computer and has no code. accounts-adapter lets the user keep several accounts of another app (see the accounts topic).",
+                },
+                "desktop_app": {
+                    "type": "string",
+                    "description": "For accounts-adapter: the desktop app each account opens, as <plugin>/<id> of the plugin that brings it.",
+                },
+                "cli_program": {
+                    "type": "string",
+                    "description": "For accounts-adapter: the app's terminal program, such as example. Give it, desktop_app, or both.",
+                },
+                "proxy_path": {
+                    "type": "string",
+                    "description": "For proxy-mcp: the service's MCP endpoint path, such as /mcp.",
+                },
+                "proxy_port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "description": "For proxy-mcp: a fixed port. Omit when the port is read from a file in the project.",
+                },
+                "proxy_port_file": {
+                    "type": "string",
+                    "description": "For proxy-mcp: a JSON file inside each project that holds the port, relative to the project folder, such as service/port.json.",
+                },
+                "proxy_port_field": {
+                    "type": "string",
+                    "description": "For proxy-mcp: the field of proxy_port_file holding the port. Defaults to port.",
                 },
                 "display_name": {
                     "type": "string",
@@ -226,7 +388,11 @@ TOOLS: list[dict[str, Any]] = [
                 "name": {
                     "type": "string",
                     "description": "Draft folder name under the plugin drafts directory.",
-                }
+                },
+                "update_declaration": {
+                    "type": "boolean",
+                    "description": "Set true to start the server here and write its tools/list into contributes.mcpServers[0].tools before checking.",
+                },
             },
         },
         "_meta": {"ui": {"visibility": ["model"]}},
@@ -320,6 +486,102 @@ def is_probably_text(data: bytes) -> bool:
         return True
     except UnicodeDecodeError:
         return False
+
+
+def template_tool(tool_name: str, description: str) -> dict[str, Any]:
+    """The tool the server templates offer, as their tools/list answers it."""
+    return {
+        "name": tool_name,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "message": {
+                    "type": "string",
+                    "description": "Optional input text.",
+                }
+            },
+        },
+    }
+
+
+NO_DECLARATION_ERROR = 'mcpServers[{idx}]: a plugin with target "local" must declare its tools in "tools"; run plugin_validate with update_declaration=true, or write them by hand (see the mcp topic)'
+
+
+DECLARED_TOOL_KEYS = {"name", "title", "description", "inputSchema", "outputSchema", "annotations", "_meta"}
+
+
+def declaration_from_tools(raw_tools: list[Any]) -> list[dict[str, Any]]:
+    """Tools as tools/list returned them, kept to the declared fields."""
+    out = []
+    for tool in raw_tools:
+        if isinstance(tool, dict):
+            out.append({k: v for k, v in tool.items() if k in DECLARED_TOOL_KEYS and v not in (None, "", {}, [])})
+    return out
+
+
+def comparable_tool(tool: dict[str, Any]) -> dict[str, Any]:
+    out = {}
+    for key in ("title", "description", "inputSchema", "outputSchema", "annotations"):
+        value = tool.get(key)
+        if value not in (None, "", {}, []):
+            out[key] = value
+    meta = tool.get("_meta")
+    ui = meta.get("ui") if isinstance(meta, dict) else None
+    vis = ui.get("visibility") if isinstance(ui, dict) else None
+    if vis not in (None, []):
+        out["visibility"] = vis
+    return out
+
+
+def compare_declaration(declared: list[Any], raw_tools: list[Any]) -> list[str]:
+    want = {t.get("name"): comparable_tool(t) for t in declared if isinstance(t, dict)}
+    got = {t.get("name"): comparable_tool(t) for t in raw_tools if isinstance(t, dict)}
+    diffs = []
+    for name in sorted(n for n in got if n not in want):
+        diffs.append(f"tool {name} is offered but not declared")
+    for name, fields in want.items():
+        if name not in got:
+            diffs.append(f"tool {name} is declared but not offered")
+            continue
+        for key in sorted(set(fields) | set(got[name])):
+            if fields.get(key) != got[name].get(key):
+                diffs.append(f"tool {name}: {key} differs from the declaration")
+    return diffs
+
+
+def validate_declaration(tools: Any, where: str) -> list[str]:
+    if not isinstance(tools, list):
+        return [f"{where} must be an array of tools"]
+    errors = []
+    names: set[str] = set()
+    if len(tools) > 64:
+        errors.append(f"{where}: at most 64 tools may be declared")
+    for idx, tool in enumerate(tools):
+        at = f"{where}[{idx}]"
+        if not isinstance(tool, dict):
+            errors.append(f"{at} must be an object")
+            continue
+        unknown = sorted(set(tool.keys()) - DECLARED_TOOL_KEYS)
+        if unknown:
+            errors.append(f"{at} has unknown fields: {', '.join(unknown)}")
+        name = tool.get("name")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name):
+            errors.append(f"{at}.name must be 1-128 letters, digits, _ . or -")
+        elif name in names:
+            errors.append(f"{at}: tool {name} is declared twice")
+        else:
+            names.add(name)
+        schema = tool.get("inputSchema")
+        if not isinstance(schema, dict) or schema.get("type") != "object":
+            errors.append(f'{at}.inputSchema must be an object schema with "type": "object"')
+        out_schema = tool.get("outputSchema")
+        if out_schema is not None and (not isinstance(out_schema, dict) or out_schema.get("type") != "object"):
+            errors.append(f'{at}.outputSchema must be an object schema with "type": "object"')
+        for key in ("annotations", "_meta"):
+            if key in tool and not isinstance(tool[key], dict):
+                errors.append(f"{at}.{key} must be an object")
+    return errors
 
 
 def python_server_template(name: str, tool_name: str, description: str) -> str:
@@ -593,8 +855,12 @@ def tool_scaffold(args: dict[str, Any]) -> dict[str, Any]:
     if not valid_id(name):
         return err_result("name must be 1-40 lowercase letters, digits, or hyphens (e.g. my-tool)")
     template = args.get("template") or "mcp-python"
-    if template not in ("mcp-python", "mcp-node", "mcp-with-view-python"):
-        return err_result("template must be one of mcp-python, mcp-node, mcp-with-view-python")
+    if template not in ("mcp-python", "mcp-node", "mcp-with-view-python", "proxy-mcp", "accounts-adapter"):
+        return err_result("template must be one of mcp-python, mcp-node, mcp-with-view-python, proxy-mcp, accounts-adapter")
+    if template == "proxy-mcp":
+        return proxy_scaffold(name, args)
+    if template == "accounts-adapter":
+        return accounts_scaffold(name, args)
     target = args.get("target") or "workspace"
     if target not in KNOWN_TARGETS:
         return err_result("target must be workspace or local")
@@ -614,7 +880,7 @@ def tool_scaffold(args: dict[str, Any]) -> dict[str, Any]:
     tool_name = name.replace("-", "_") + "_run"
     server_cmd = ["node", "server.js"] if template == "mcp-node" else ["python3", "server.py"]
     contributes: dict[str, Any] = {
-        "mcpServers": [{"id": "main", "command": server_cmd}],
+        "mcpServers": [{"id": "main", "command": server_cmd, "tools": [template_tool(tool_name, description)]}],
     }
     if template == "mcp-with-view-python":
         contributes["views"] = [
@@ -669,6 +935,476 @@ def tool_scaffold(args: dict[str, Any]) -> dict[str, Any]:
     })
 
 
+def proxy_scaffold(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """A manifest-only draft that forwards an MCP service on the computer."""
+    display_name = (args.get("display_name") or " ".join(p.capitalize() for p in name.split("-")))[:80]
+    description = (args.get("description") or f"Forwards the tools of {display_name} for each open project.").strip()
+    proxy: dict[str, Any] = {"host": "127.0.0.1", "path": args.get("proxy_path") or "/mcp"}
+    if args.get("proxy_port_file"):
+        proxy["portFile"] = {"path": args["proxy_port_file"], "field": args.get("proxy_port_field") or "port"}
+    else:
+        proxy["port"] = args.get("proxy_port") or 18080
+    proxy["waitSeconds"] = 15
+    manifest = {
+        "name": name,
+        "displayName": display_name,
+        "version": "0.1.0",
+        "description": description,
+        "target": "local",
+        "permissions": [],
+        "categories": ["developer"],
+        "contributes": {"mcpServers": [{"id": name, "proxy": proxy}]},
+    }
+    errors = validate_proxy(proxy, "mcpServers[0].proxy")
+    if errors:
+        return err_result("; ".join(errors))
+    root = drafts_root()
+    root.mkdir(parents=True, exist_ok=True)
+    draft_dir = root / name
+    if draft_dir.exists():
+        if not args.get("overwrite"):
+            return err_result(f"draft '{name}' already exists at {draft_dir}; pass overwrite=true to replace it")
+        shutil.rmtree(draft_dir)
+    draft_dir.mkdir(parents=True)
+    (draft_dir / "extension.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return ok_json({
+        "name": name,
+        "draft_dir": str(draft_dir),
+        "template": "proxy-mcp",
+        "files": ["extension.json"],
+        "next_step": "Check host, path and the port source in extension.json, then run plugin_validate and plugin_submit_draft. The service is reached and its tools checked when the user installs it.",
+    })
+
+
+def account_tool(name: str, description: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "required": ["account"],
+            "properties": {
+                "account": {
+                    "type": "object",
+                    "description": "The account: id, its home folder, and whether it is the app's default instance.",
+                    "properties": {"id": {"type": "string"}, "home": {"type": "string"}, "default": {"type": "boolean"}},
+                }
+            },
+        },
+    }
+
+
+ACCOUNT_TEMPLATE_TOOLS = [
+    ("account_identity", "Reports who is signed in to the account, read from the app's files in its home folder."),
+    ("account_quota", "Reports how much of the account's quota is left, read from the app's files in its home folder."),
+]
+
+
+def accounts_server_template(tools: list[dict[str, Any]]) -> str:
+    return """#!/usr/bin/env python3
+# Account adapter: reads who is signed in and what quota is left from the
+# app's own files under the account's home folder. It never starts the app,
+# signs in or changes its data.
+import json
+import pathlib
+import sys
+
+TOOLS = """ + json.dumps(tools, indent=4) + """
+
+
+def identity(home: pathlib.Path) -> dict:
+    # TODO: read the app's sign-in record under home, for example
+    # home / ".example" / "account.json".
+    return {"logged_in": False, "email": "", "organization": "", "plan": "", "display": ""}
+
+
+def quota(home: pathlib.Path) -> dict:
+    # TODO: return the app's quota readings, one window per time window or
+    # model: {"key", "label", "kind": "window"|"model", "remaining_percent",
+    # "resets_at", "observed_at"} (Unix seconds).
+    return {"status": "not_applicable", "scope": "", "windows": []}
+
+
+def handle_call(name, arguments):
+    account = (arguments or {}).get("account") or {}
+    home = pathlib.Path(str(account.get("home") or pathlib.Path.home()))
+    if name == "account_identity":
+        payload = identity(home)
+    elif name == "account_quota":
+        payload = quota(home)
+    else:
+        return {"isError": True, "content": [{"type": "text", "text": "unknown tool: " + str(name)}]}
+    return {"content": [{"type": "text", "text": json.dumps(payload)}], "structuredContent": payload}
+
+
+def answer(message):
+    method = message.get("method")
+    params = message.get("params") or {}
+    if method == "initialize":
+        return {"protocolVersion": params.get("protocolVersion", "2024-11-05"), "capabilities": {"tools": {}}, "serverInfo": {"name": "account-adapter", "version": "0.1.0"}}
+    if method == "tools/list":
+        return {"tools": TOOLS}
+    if method == "tools/call":
+        return handle_call(params.get("name"), params.get("arguments"))
+    if method == "ping":
+        return {}
+    return None
+
+
+def main():
+    for raw in sys.stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        request = json.loads(line)
+        if "id" not in request:
+            continue
+        result = answer(request)
+        reply = {"jsonrpc": "2.0", "id": request["id"]}
+        if result is None:
+            reply["error"] = {"code": -32601, "message": "method not found"}
+        else:
+            reply["result"] = result
+        sys.stdout.write(json.dumps(reply) + "\\n")
+        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()
+"""
+
+
+def accounts_scaffold(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """A draft that lets the user keep several accounts of another app."""
+    desktop_app = args.get("desktop_app")
+    cli_program = args.get("cli_program")
+    if not desktop_app and not cli_program:
+        return err_result("accounts-adapter needs desktop_app (<plugin>/<id> of the plugin that brings the app), cli_program, or both")
+    app_id = name[: -len("-accounts")] if name.endswith("-accounts") and len(name) > len("-accounts") else name
+    display_name = (args.get("display_name") or " ".join(p.capitalize() for p in app_id.split("-")))[:80]
+    description = (args.get("description") or f"Keeps several accounts of {display_name} side by side.").strip()
+    tools = [account_tool(n, d) for n, d in ACCOUNT_TEMPLATE_TOOLS]
+    app: dict[str, Any] = {"app": app_id, "title": display_name}
+    if desktop_app:
+        app["desktopApp"] = desktop_app
+    if cli_program:
+        app["cli"] = {"command": [cli_program]}
+    app["login"] = {"kind": "desktop"} if desktop_app else {"kind": "cli", "command": [cli_program, "login"]}
+    app["home"] = {"shared": [], "passthrough": []}
+    app["searchClient"] = {
+        "mcpConfig": {"format": "json", "file": f"~/.{app_id}/mcp_config.json", "key": ["mcpServers"]},
+        "route": {"instructions": f"~/.{app_id}/INSTRUCTIONS.md"},
+    }
+    manifest = {
+        "name": name,
+        "displayName": f"{display_name} Accounts"[:80],
+        "version": "0.1.0",
+        "description": description,
+        "target": "workspace",
+        "permissions": [],
+        "categories": ["productivity"],
+        "roles": ["accounts"],
+        "contributes": {
+            "mcpServers": [{"id": "adapter", "command": ["python3", "server.py"], "tools": tools}],
+            "accounts": [app],
+        },
+    }
+    errors, _, _ = validate_manifest_dict(manifest, name)
+    if errors:
+        return err_result("; ".join(errors))
+    root = drafts_root()
+    root.mkdir(parents=True, exist_ok=True)
+    draft_dir = root / name
+    if draft_dir.exists():
+        if not args.get("overwrite"):
+            return err_result(f"draft '{name}' already exists at {draft_dir}; pass overwrite=true to replace it")
+        shutil.rmtree(draft_dir)
+    draft_dir.mkdir(parents=True)
+    (draft_dir / "extension.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    server_path = draft_dir / "server.py"
+    server_path.write_text(accounts_server_template(tools), encoding="utf-8")
+    server_path.chmod(0o755)
+    return ok_json({
+        "name": name,
+        "draft_dir": str(draft_dir),
+        "template": "accounts-adapter",
+        "files": ["extension.json", "server.py"],
+        "next_step": "Set the app's real paths in extension.json (home.shared, searchClient), implement identity() and quota() in server.py from the app's own files, then run plugin_validate and plugin_submit_draft. See the accounts topic.",
+    })
+
+
+PROXY_HOSTS = ("127.0.0.1", "::1", "localhost")
+PROXY_PATH_RE = re.compile(r"^(/[A-Za-z0-9._~!$&'()*+,;=:@%-]*)*$")
+PORT_FIELD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}(\.[A-Za-z_][A-Za-z0-9_-]{0,63}){0,3}$")
+
+
+def validate_proxy(proxy: Any, where: str) -> list[str]:
+    """The same rules the app applies to a forwarded service."""
+    if not isinstance(proxy, dict):
+        return [f"{where} must be an object"]
+    errors: list[str] = []
+    unknown = sorted(set(proxy.keys()) - {"host", "path", "port", "portFile", "waitSeconds"})
+    if unknown:
+        errors.append(f"{where} has unknown fields: {', '.join(unknown)}")
+    if proxy.get("host") not in PROXY_HOSTS:
+        errors.append(f"{where}.host must be 127.0.0.1, ::1 or localhost; other addresses are refused")
+    path = proxy.get("path", "")
+    if not isinstance(path, str) or len(path) > 200 or not PROXY_PATH_RE.match(path):
+        errors.append(f"{where}.path must start with / and hold no query, fragment or spaces")
+    port, port_file = proxy.get("port"), proxy.get("portFile")
+    if (port is None) == (port_file is None):
+        errors.append(f"{where} needs either port or portFile")
+    if port is not None and (not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535):
+        errors.append(f"{where}.port must be an integer between 1 and 65535")
+    if port_file is not None:
+        if not isinstance(port_file, dict) or sorted(port_file.keys()) != ["field", "path"]:
+            errors.append(f"{where}.portFile must be an object with path and field")
+        else:
+            if not valid_rel_path(port_file.get("path")):
+                errors.append(f"{where}.portFile.path must be a relative path inside the project, written with /")
+            if not isinstance(port_file.get("field"), str) or not PORT_FIELD_RE.match(port_file["field"]):
+                errors.append(f"{where}.portFile.field must be a field name, optionally dotted")
+    wait = proxy.get("waitSeconds")
+    if wait is not None and (not isinstance(wait, int) or isinstance(wait, bool) or not 0 <= wait <= 50):
+        errors.append(f"{where}.waitSeconds must be an integer between 0 and 50")
+    return errors
+
+
+def paths_overlap(a: str, b: str) -> bool:
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+
+def valid_home_path(value: Any) -> bool:
+    """A path inside the home folder, written ~/..., that is not the app's own."""
+    if not isinstance(value, str) or not value.startswith("~/"):
+        return False
+    rel = value[2:]
+    if not valid_rel_path(rel) or rel in (".", ""):
+        return False
+    return not any(paths_overlap(rel, p) for p in PROTECTED_HOME_PATHS)
+
+
+def valid_argument(value: Any) -> bool:
+    return isinstance(value, str) and value != "" and len(value) <= 200 and not any(c in value for c in "\x00\r\n")
+
+
+def validate_program(command: Any, where: str) -> list[str]:
+    if not isinstance(command, list) or not command or len(command) > 16 or not all(isinstance(a, str) for a in command):
+        return [f"{where} must be a non-empty array of at most 16 strings"]
+    program = command[0]
+    errors = []
+    if program.startswith("/"):
+        if not (program.startswith("/usr/") or program.startswith("/opt/")) or os.path.normpath(program) != program or not valid_argument(program):
+            errors.append(f"{where} must start with a program name or an absolute path under /usr or /opt")
+    elif not CLI_PROGRAM_RE.match(program):
+        errors.append(f"{where} must start with a program name or an absolute path under /usr or /opt")
+    for arg in command[1:]:
+        if not valid_argument(arg) or "${" in arg:
+            errors.append(f"{where}: argument {arg!r} is not valid")
+    return errors
+
+
+def valid_launch_value(value: Any) -> bool:
+    return valid_argument(value) and "${" not in value.replace("${ACCOUNT_HOME}", "")
+
+
+def validate_client_keys(keys: Any, where: str, at_least: int = 1) -> list[str]:
+    if not isinstance(keys, list) or not (at_least <= len(keys) <= 4) or not all(isinstance(k, str) and CONFIG_KEY_RE.match(k) for k in keys):
+        return [f"{where} must list {at_least} to 4 names of letters, digits, _ or -"]
+    return []
+
+
+def validate_search_client(client: Any, where: str) -> list[str]:
+    if not isinstance(client, dict):
+        return [f"{where} is required, so that the app uses the project search tools (see the accounts topic)"]
+    errors = []
+    unknown = sorted(set(client.keys()) - {"mcpConfig", "route"})
+    if unknown:
+        errors.append(f"{where} has unknown fields: {', '.join(unknown)}")
+    config = client.get("mcpConfig")
+    if not isinstance(config, dict):
+        errors.append(f"{where}.mcpConfig is required: the file where the app keeps its MCP servers")
+    else:
+        unknown = sorted(set(config.keys()) - {"format", "file", "key", "table"})
+        if unknown:
+            errors.append(f"{where}.mcpConfig has unknown fields: {', '.join(unknown)}")
+        if not valid_home_path(config.get("file")):
+            errors.append(f"{where}.mcpConfig.file must be a path in the home folder, written ~/...")
+        fmt = config.get("format")
+        if fmt == "json":
+            if "table" in config:
+                errors.append(f"{where}.mcpConfig: a json file names the servers object with key, not table")
+            errors.extend(validate_client_keys(config.get("key"), f"{where}.mcpConfig.key"))
+        elif fmt == "toml":
+            if "key" in config or not isinstance(config.get("table"), str) or not PORT_FIELD_RE.match(config["table"]):
+                errors.append(f"{where}.mcpConfig: a toml file names the servers table, such as mcp_servers")
+        else:
+            errors.append(f"{where}.mcpConfig.format must be json or toml")
+    route = client.get("route")
+    if not isinstance(route, dict):
+        errors.append(f"{where}.route is required")
+        return errors
+    unknown = sorted(set(route.keys()) - {"instructions", "disableTools"})
+    if unknown:
+        errors.append(f"{where}.route has unknown fields: {', '.join(unknown)}")
+    if not valid_home_path(route.get("instructions")):
+        errors.append(f"{where}.route.instructions must be the app's global instructions file, written ~/...")
+    switch = route.get("disableTools")
+    if switch is not None:
+        at = f"{where}.route.disableTools"
+        if not isinstance(switch, dict):
+            errors.append(f"{at} must be an object")
+        else:
+            unknown = sorted(set(switch.keys()) - {"format", "file", "key", "value"})
+            if unknown:
+                errors.append(f"{at} has unknown fields: {', '.join(unknown)}")
+            if switch.get("format") not in ("json", "toml"):
+                errors.append(f"{at}.format must be json or toml")
+            if not valid_home_path(switch.get("file")):
+                errors.append(f"{at}.file must be a path in the home folder, written ~/...")
+            errors.extend(validate_client_keys(switch.get("key"), f"{at}.key", 2 if switch.get("format") == "toml" else 1))
+            value = switch.get("value")
+            if not isinstance(value, (bool, int, float, str)) or len(json.dumps(value)) > 200:
+                errors.append(f"{at}.value must be true, false, a number or a short string")
+    return errors
+
+
+def validate_accounts(apps: Any, data: dict[str, Any], servers: list[Any]) -> list[str]:
+    """The same rules the app applies to contributes.accounts."""
+    roles = data.get("roles") or []
+    has_role = ACCOUNT_ROLE in roles
+    if not apps:
+        return ["the accounts role needs contributes.accounts"] if has_role else []
+    if not isinstance(apps, list):
+        return ["contributes.accounts must be an array"]
+    errors = []
+    if not has_role:
+        errors.append('contributes.accounts needs "roles": ["accounts"]')
+    if data.get("target") != "workspace":
+        errors.append('contributes.accounts is for target "workspace"')
+    if len(apps) > 4:
+        errors.append("at most 4 entries in contributes.accounts")
+    if len(servers) != 1 or not isinstance(servers[0], dict) or "proxy" in servers[0]:
+        errors.append("contributes.accounts needs one mcpServers entry with a command that implements the account tools")
+    ids: set[str] = set()
+    commands: set[str] = set()
+    needed = set(ACCOUNT_REQUIRED_TOOLS)
+    allowed = {"app", "title", "command", "desktopApp", "cli", "login", "home", "launch", "quota", "extensions", "searchClient"}
+    for idx, app in enumerate(apps):
+        at = f"accounts[{idx}]"
+        if not isinstance(app, dict):
+            errors.append(f"{at} must be an object")
+            continue
+        unknown = sorted(set(app.keys()) - allowed)
+        if unknown:
+            errors.append(f"{at} has unknown fields: {', '.join(unknown)}")
+        app_id = app.get("app")
+        if not valid_id(app_id):
+            errors.append(f"{at}.app must be 1-40 lowercase letters, digits or hyphens")
+        title = app.get("title")
+        if not isinstance(title, str) or not title.strip() or len(title) > 80:
+            errors.append(f"{at}.title must be 1-80 characters")
+        command = app.get("command", app_id)
+        if not valid_id(command) or command in RESERVED_COMMANDS:
+            errors.append(f"{at}.command {command!r} must be lowercase letters, digits and hyphens, and not a word the terminal already uses")
+        if app_id in ids or command in commands:
+            errors.append(f"{at}: app or command is repeated")
+        ids.add(app_id)
+        commands.add(command)
+        desktop = app.get("desktopApp")
+        if desktop is not None:
+            match = APP_REF_RE.match(desktop) if isinstance(desktop, str) else None
+            if not match or len(desktop) > 81:
+                errors.append(f"{at}.desktopApp must be <plugin>/<id>: a desktop app another plugin brings")
+            elif not match.group(1):
+                errors.append(f"{at}.desktopApp must name the plugin that brings it, as <plugin>/<id>")
+        if "cli" in app:
+            cli = app["cli"]
+            if not isinstance(cli, dict) or set(cli.keys()) != {"command"}:
+                errors.append(f'{at}.cli must be {{"command": [...]}}')
+            else:
+                errors.extend(validate_program(cli["command"], f"{at}.cli.command"))
+        if desktop is None and "cli" not in app:
+            errors.append(f"{at} must name a desktopApp, a cli, or both")
+        login = app.get("login")
+        if not isinstance(login, dict) or login.get("kind") not in ("desktop", "cli"):
+            errors.append(f'{at}.login.kind must be "desktop" or "cli"')
+        else:
+            unknown = sorted(set(login.keys()) - {"kind", "command"})
+            if unknown:
+                errors.append(f"{at}.login has unknown fields: {', '.join(unknown)}")
+            if login["kind"] == "desktop" and (desktop is None or "command" in login):
+                errors.append(f"{at}: a desktop sign-in needs a desktopApp and no command")
+            if login["kind"] == "cli":
+                errors.extend(validate_program(login.get("command"), f"{at}.login.command"))
+        home = app.get("home")
+        if home is not None:
+            if not isinstance(home, dict) or set(home.keys()) - {"shared", "passthrough"}:
+                errors.append(f"{at}.home may only have shared and passthrough")
+            else:
+                linked = list(DEFAULT_PASSTHROUGH)
+                entries = [(e.get("path") if isinstance(e, dict) else None, "shared", e) for e in home.get("shared") or []]
+                entries += [(e, "passthrough", None) for e in home.get("passthrough") or []]
+                if len(home.get("shared") or []) > 32 or len(home.get("passthrough") or []) > 32:
+                    errors.append(f"{at}.home: at most 32 shared and 32 passthrough paths")
+                for path, field, entry in entries:
+                    if entry is not None and (set(entry.keys()) != {"path", "kind"} or entry.get("kind") not in ("file", "dir")):
+                        errors.append(f'{at}.home.shared entries are {{"path": "~/...", "kind": "file" or "dir"}}')
+                    if not valid_home_path(path):
+                        errors.append(f"{at}.home.{field} {path!r} must be a path in the home folder, written ~/..., and not one the app keeps (the keyring, the assistant's or the workbench's own folders)")
+                        continue
+                    clash = next((o for o in linked if paths_overlap(path, o)), None)
+                    if clash is not None and not (path == clash and field == "passthrough" and clash in DEFAULT_PASSTHROUGH):
+                        errors.append(f"{at}.home.{field} {path!r} overlaps {clash!r}")
+                    linked.append(path)
+        launch = app.get("launch")
+        if launch is not None:
+            if not isinstance(launch, dict) or set(launch.keys()) - {"args", "env"}:
+                errors.append(f"{at}.launch may only have args and env")
+            else:
+                args = launch.get("args") or []
+                env = launch.get("env") or {}
+                if not isinstance(args, list) or not isinstance(env, dict) or len(args) > 16 or len(env) > 16:
+                    errors.append(f"{at}.launch: at most 16 args and 16 env")
+                else:
+                    for arg in args:
+                        if not valid_launch_value(arg):
+                            errors.append(f"{at}.launch.args {arg!r} is not valid; the only variable is ${{ACCOUNT_HOME}}")
+                    for key, value in env.items():
+                        if not LAUNCH_ENV_RE.match(key) or key in RESERVED_ENV or key.startswith(("LD_", "XDG_", "CAGE_")):
+                            errors.append(f"{at}.launch.env {key!r} must be uppercase letters, digits and underscores, and not one the app sets")
+                        elif not valid_launch_value(value):
+                            errors.append(f"{at}.launch.env {key} is not valid; the only variable is ${{ACCOUNT_HOME}}")
+        quota = app.get("quota")
+        if quota is not None:
+            kinds = quota.get("kinds") if isinstance(quota, dict) else None
+            if not isinstance(kinds, list) or not (1 <= len(kinds) <= 2) or len(set(kinds)) != len(kinds) or not all(k in ("window", "model") for k in kinds):
+                errors.append(f'{at}.quota.kinds lists "window", "model" or both')
+        extensions = app.get("extensions") or []
+        if not isinstance(extensions, list) or len(set(extensions)) != len(extensions) or not all(e in ACCOUNT_EXTENSION_TOOLS for e in extensions):
+            errors.append(f'{at}.extensions may list "handoff" and "token_stats"')
+        else:
+            for extension in extensions:
+                needed.update(ACCOUNT_EXTENSION_TOOLS[extension])
+        errors.extend(validate_search_client(app.get("searchClient"), f"{at}.searchClient"))
+    declared = servers[0].get("tools") if servers and isinstance(servers[0], dict) else None
+    if isinstance(declared, list):
+        names = {t.get("name") for t in declared if isinstance(t, dict)}
+        for tool in sorted(needed - names):
+            errors.append(f"mcpServers[0].tools does not declare {tool}, which the accounts role needs")
+    return errors
+
+
+def account_tools_needed(manifest: dict[str, Any]) -> set[str]:
+    needed: set[str] = set()
+    for app in (manifest.get("contributes") or {}).get("accounts") or []:
+        if isinstance(app, dict):
+            needed.update(ACCOUNT_REQUIRED_TOOLS)
+            for extension in app.get("extensions") or []:
+                needed.update(ACCOUNT_EXTENSION_TOOLS.get(extension, ()))
+    return needed
+
+
 def validate_manifest_dict(data: Any, expected_name: str) -> tuple[list[str], list[str], dict[str, Any] | None]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -677,7 +1413,7 @@ def validate_manifest_dict(data: Any, expected_name: str) -> tuple[list[str], li
 
     allowed_top = {
         "name", "displayName", "version", "description", "icon",
-        "target", "platforms", "permissions", "categories", "contributes",
+        "target", "platforms", "permissions", "categories", "contributes", "roles",
     }
     unknown = sorted(set(data.keys()) - allowed_top)
     if unknown:
@@ -727,12 +1463,17 @@ def validate_manifest_dict(data: Any, expected_name: str) -> tuple[list[str], li
         if not isinstance(cats, list) or len(cats) > 3 or not all(isinstance(c, str) and c in KNOWN_CATEGORIES for c in cats):
             errors.append(f"categories may list at most 3 values from: {', '.join(KNOWN_CATEGORIES)}")
 
+    if "roles" in data:
+        roles = data["roles"]
+        if not isinstance(roles, list) or len(set(map(str, roles))) != len(roles) or not all(r == ACCOUNT_ROLE for r in roles):
+            errors.append('roles may only be ["accounts"] in a draft')
+
     contributes = data.get("contributes")
     if not isinstance(contributes, dict):
         errors.append("contributes must be an object")
         return errors, warnings, None
 
-    allowed_contributes = {"mcpServers", "views", "settings"}
+    allowed_contributes = {"mcpServers", "views", "settings", "accounts"}
     unknown_c = sorted(set(contributes.keys()) - allowed_contributes)
     if unknown_c:
         errors.append(f"contributes contains unknown fields: {', '.join(unknown_c)}")
@@ -754,7 +1495,7 @@ def validate_manifest_dict(data: Any, expected_name: str) -> tuple[list[str], li
         if not isinstance(srv, dict):
             errors.append(f"mcpServers[{idx}] must be an object")
             continue
-        unknown_s = sorted(set(srv.keys()) - {"id", "command"})
+        unknown_s = sorted(set(srv.keys()) - {"id", "command", "proxy", "tools"})
         if unknown_s:
             errors.append(f"mcpServers[{idx}] has unknown fields: {', '.join(unknown_s)}")
         sid = srv.get("id")
@@ -764,6 +1505,23 @@ def validate_manifest_dict(data: Any, expected_name: str) -> tuple[list[str], li
             errors.append(f"duplicate mcpServers id '{sid}'")
         else:
             server_ids.add(sid)
+        if "tools" in srv:
+            if "proxy" in srv:
+                errors.append(f"mcpServers[{idx}]: a forwarded service's tools come from the service and are not declared")
+            errors.extend(validate_declaration(srv["tools"], f"mcpServers[{idx}].tools"))
+        elif target == "local" and "proxy" not in srv:
+            errors.append(NO_DECLARATION_ERROR.format(idx=idx))
+        if "proxy" in srv:
+            if "command" in srv:
+                errors.append(f"mcpServers[{idx}] gives both command and proxy; a proxy has no command")
+            errors.extend(validate_proxy(srv["proxy"], f"mcpServers[{idx}].proxy"))
+            if target != "local":
+                errors.append("a proxy forwards a service on the user's computer: target must be 'local'")
+            if perms:
+                errors.append("a proxy runs no code of its own: permissions must be []")
+            if views or settings or len(servers) != 1:
+                errors.append("a proxy plugin contributes only its one server: no views or settings")
+            continue
         cmd = srv.get("command")
         if not isinstance(cmd, list) or not cmd or not all(isinstance(arg, str) and arg != "" for arg in cmd):
             errors.append(f"mcpServers[{idx}].command must be a non-empty array of strings")
@@ -864,6 +1622,8 @@ def validate_manifest_dict(data: Any, expected_name: str) -> tuple[list[str], li
         elif "choices" in st and st["choices"]:
             errors.append(f"settings[{idx}].choices is only valid when type is choice")
 
+    errors.extend(validate_accounts(contributes.get("accounts"), data, servers))
+
     return errors, warnings, data
 
 
@@ -957,6 +1717,18 @@ def check_view_csp(draft_dir: Path, view: dict[str, Any]) -> tuple[list[str], li
 
 
 def smoke_test_mcp(draft_dir: Path, command: list[str], target: str) -> tuple[list[str], list[str], list[dict[str, Any]]]:
+    errors, warnings, discovered, _ = smoke_test_mcp_raw(draft_dir, command, target)
+    return errors, warnings, discovered
+
+
+def smoke_test_mcp_raw(draft_dir: Path, command: list[str], target: str) -> tuple[list[str], list[str], list[dict[str, Any]], list[Any] | None]:
+    """smoke_test_mcp, also returning the raw tools/list answer (None if the server did not answer one)."""
+    kept: list[Any] = []
+    errors, warnings, discovered = _smoke_test(draft_dir, command, target, kept.append)
+    return errors, warnings, discovered, (kept[0] if kept else None)
+
+
+def _smoke_test(draft_dir: Path, command: list[str], target: str, keep) -> tuple[list[str], list[str], list[dict[str, Any]]]:
     errors: list[str] = []
     warnings: list[str] = []
     discovered_tools: list[dict[str, Any]] = []
@@ -1047,6 +1819,7 @@ def smoke_test_mcp(draft_dir: Path, command: list[str], target: str) -> tuple[li
         errors.append("tools/list result.tools must be an array")
         return errors, warnings, discovered_tools
 
+    keep(raw_tools)
     seen_names: set[str] = set()
     for tool in raw_tools:
         if not isinstance(tool, dict) or not isinstance(tool.get("name"), str) or not tool["name"].strip():
@@ -1070,7 +1843,7 @@ def smoke_test_mcp(draft_dir: Path, command: list[str], target: str) -> tuple[li
     return errors, warnings, discovered_tools
 
 
-def run_validation(name: str) -> dict[str, Any]:
+def run_validation(name: str, update_declaration: bool = False) -> dict[str, Any]:
     if not valid_id(name):
         return {"ok": False, "errors": ["invalid draft name"], "warnings": [], "tools": [], "files": []}
     draft_dir = drafts_root() / name
@@ -1088,6 +1861,11 @@ def run_validation(name: str) -> dict[str, Any]:
         return {"ok": False, "errors": [f"extension.json is not valid JSON: {exc}"], "warnings": [], "tools": [], "files": files}
 
     errors, warnings, manifest = validate_manifest_dict(manifest_raw, name)
+    if update_declaration:
+        # The declaration about to be written is the fix for a missing one.
+        errors = [e for e in errors if e != NO_DECLARATION_ERROR.format(idx=0)]
+        if not errors and manifest is None:
+            errors = ["extension.json could not be checked"]
     discovered_tools: list[dict[str, Any]] = []
     if manifest:
         icon = manifest.get("icon")
@@ -1105,9 +1883,29 @@ def run_validation(name: str) -> dict[str, Any]:
             warnings.extend(v_warn)
 
         servers = contributes.get("mcpServers") or []
-        if servers and not errors:
-            m_err, m_warn, discovered_tools = smoke_test_mcp(draft_dir, servers[0]["command"], manifest.get("target", "workspace"))
-            errors.extend(m_err)
+        if servers and not errors and "proxy" in servers[0]:
+            warnings.append("the service is on the user's computer, which this environment cannot reach: only the manifest was checked here. The app connects and checks the forwarded tools when the user installs the plugin.")
+        elif servers and not errors:
+            m_err, m_warn, discovered_tools, raw_tools = smoke_test_mcp_raw(draft_dir, servers[0]["command"], manifest.get("target", "workspace"))
+            if update_declaration:
+                if raw_tools is None or m_err:
+                    m_err = m_err or ["the server could not be started in this workspace, so its declaration cannot be written from tools/list; write contributes.mcpServers[0].tools by hand (see the mcp topic)"]
+                    errors.extend(m_err)
+                else:
+                    manifest_raw["contributes"]["mcpServers"][0]["tools"] = declaration_from_tools(raw_tools)
+                    manifest_path.write_text(json.dumps(manifest_raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                    report = run_validation(name)
+                    report["warnings"].insert(0, "the tool declaration in extension.json was written from tools/list")
+                    return report
+            else:
+                errors.extend(m_err)
+                offered = {t.get("name") for t in raw_tools or [] if isinstance(t, dict)}
+                if raw_tools is not None:
+                    for tool in sorted(account_tools_needed(manifest) - offered):
+                        errors.append(f"the server does not offer {tool}, which the accounts role needs (see the accounts topic)")
+                if raw_tools is not None and "tools" in servers[0]:
+                    for diff in compare_declaration(servers[0]["tools"], raw_tools):
+                        errors.append(f"the tool declaration is out of date ({diff}); run plugin_validate with update_declaration=true or fix contributes.mcpServers[0].tools")
             warnings.extend(m_warn)
 
     return {
@@ -1340,14 +2138,14 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         topic = (args or {}).get("topic")
         if topic:
             if topic not in GUIDE_SECTIONS:
-                return err_result("unknown topic; choose from overview, mcp, view, settings")
+                return err_result("unknown topic; choose from overview, mcp, view, settings, search, proxy, accounts")
             return {"content": [{"type": "text", "text": GUIDE_SECTIONS[topic]}]}
-        full = "\n\n".join(GUIDE_SECTIONS[k] for k in ("overview", "mcp", "view", "settings"))
+        full = "\n\n".join(GUIDE_SECTIONS[k] for k in ("overview", "mcp", "view", "settings", "search"))
         return {"content": [{"type": "text", "text": full}]}
     if name == "plugin_scaffold":
         return tool_scaffold(args or {})
     if name == "plugin_validate":
-        return ok_json(run_validation((args or {}).get("name", "")))
+        return ok_json(run_validation((args or {}).get("name", ""), bool((args or {}).get("update_declaration"))))
     if name == "plugin_submit_draft":
         return tool_submit_draft(args or {})
     if name == "plugin_list_drafts":

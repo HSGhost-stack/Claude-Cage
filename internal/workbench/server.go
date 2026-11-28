@@ -11,12 +11,16 @@ import (
 	"fmt"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/cmdclass"
 	"github.com/sylvinus/agent-vm/internal/containerenv"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/sylvinus/agent-vm/internal/egress"
 	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/host"
+	"github.com/sylvinus/agent-vm/internal/hostbridge"
 	"github.com/sylvinus/agent-vm/internal/hostimage"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/search"
 	"github.com/sylvinus/agent-vm/internal/usererror"
 	"github.com/sylvinus/agent-vm/internal/vmname"
 	"io"
@@ -25,6 +29,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"reflect"
@@ -81,6 +86,7 @@ type Server struct {
 	closing                                          bool
 	shutdown                                         func()
 	claudeAccounts                                   claudeAccountManager
+	appAccounts                                      appAccountsState
 	tokenUsage                                       tokenUsageManager
 	accountNetworks                                  accountNetworks
 	favoritesMu                                      sync.Mutex
@@ -130,14 +136,46 @@ type Server struct {
 	hostMarket                                       hostMarketCache
 	hostGrants                                       *hostGrants
 	hostGrantsOnce                                   sync.Once
-	remoteApprovals                                  remoteApprovalHub
-	clientBridge                                     serverClientPluginBridge
+	hostCapabilities                                 *hostCapabilities
+	hostCapabilitiesOnce                             sync.Once
+	egressGuard                                      *egress.Guard
+	egressGuardOnce                                  sync.Once
+	egressMessage                                    string
+	// psParsers parse PowerShell commands before they are approved, one
+	// per PowerShell program.
+	psParsers       map[string]*cmdclass.Parser
+	psParsersMu     sync.Mutex
+	remoteApprovals remoteApprovalHub
+	// hostChannel is the latest state of the way to the tools on this
+	// computer, and hostChannelProbe, if set, stands in for checking it from
+	// inside the environment, in tests.
+	hostChannel      hostChannelMonitor
+	hostChannelProbe func(context.Context, []byte) (int, error)
+	// hostScrub hides this computer's details in what the tools return.
+	hostScrub *hostbridge.Scrubber
+	// hostSearch is how the search role stands for the running tools;
+	// searchRules keeps the exclude rules and searchLinks remembers the
+	// links between projects for a while. searchRG, if set, stands in for
+	// the bundled ripgrep, in tests.
+	hostSearch      hostSearchState
+	searchRules     *search.Store
+	searchStoreOnce sync.Once
+	searchLinks     search.LinkFinder
+	searchRG        string
+	clientBridge    serverClientPluginBridge
 	// pluginSettingsMu serializes reading and writing plugin-settings.json.
 	pluginSettingsMu sync.Mutex
 	// defaultPluginsMu serializes reading and writing default-plugins.json.
 	defaultPluginsMu sync.Mutex
 	// draftStoreOverride stands in for the guest extension-submissions folder in tests.
 	draftStoreOverride string
+	// draftSourceOverride stands in for the environment's drafts folder in
+	// tests, and pluginTrialSpawn for running a plugin there once.
+	draftSourceOverride string
+	pluginTrialSpawn    func(ctx context.Context, manifest hostbridge.Manifest, dir string) (*exec.Cmd, func(), error)
+	// hostToolsRestart, in tests, stands in for starting the tools again
+	// after a plugin is installed.
+	hostToolsRestart func()
 	// tailnetTool stands in for the running Tailscale plugin in tests.
 	tailnetTool             func(context.Context, string, json.RawMessage) (*mcp.CallToolResult, error)
 	hostViewMu              sync.Mutex
@@ -434,6 +472,10 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/diagnostics/export", s.diagnosticExport)
 	mux.HandleFunc("GET /api/claude-accounts", s.listClaudeAccounts)
 	mux.HandleFunc("POST /api/claude-accounts", s.mutateClaudeAccounts)
+	mux.HandleFunc("GET /api/app-accounts", s.listAppAccounts)
+	mux.HandleFunc("POST /api/app-accounts", s.mutateAppAccounts)
+	mux.HandleFunc("GET /api/app-accounts/{app}/{account}/desktop/{action}", s.serveAppAccountDesktop)
+	mux.HandleFunc("POST /api/app-accounts/{app}/{account}/desktop/{action}", s.serveAppAccountDesktop)
 	mux.HandleFunc("GET /api/token-usage", s.getTokenUsage)
 	mux.HandleFunc("POST /api/token-usage", s.mutateTokenUsage)
 	mux.HandleFunc("GET /api/vault", s.vaultList)
@@ -888,6 +930,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	input.ReuseClaudeLogin = s.preferences.ReuseClaudeLogin
 	input.TransferAllowUnclean = s.preferences.TransferAllowUnclean
 	hostTools, hostPluginsOff := s.preferences.HostTools, s.preferences.HostPluginsOff
+	approvalPreferences := s.preferences
 	input.Clock12Hour = s.preferences.Clock12Hour
 	input.BrowserHomeURL = browserHomeURL(s.preferences)
 	input.InstallTLS12Compat = s.preferences.InstallTLS12Compat
@@ -906,6 +949,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	// The tools that act on this computer have their own route, open only to
 	// this computer's window; saving settings never changes them.
 	input.HostTools, input.HostPluginsOff = hostTools, hostPluginsOff
+	keepHostApprovalPreferences(&input.Preferences, approvalPreferences)
 	old, err := loadConfig(s.configPath)
 	if err != nil {
 		requestError(w, err)

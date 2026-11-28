@@ -25,6 +25,11 @@ func cageArgs(args []string) (command []string, named bool, err error) {
 			}
 		}
 	}
+	// cage --app <app> [account] [args]: a plugin app's accounts, whatever
+	// Claude's accounts are called.
+	if args[0] == "--app" && len(args) >= 2 {
+		return args, true, nil
+	}
 	if !cagecmd.ValidAccountName(args[0]) {
 		return nil, false, errors.New("使用默认账号请运行 cage claude [参数]，指定账号请运行 cage <名称> [参数]。运行 cage 查看帮助。")
 	}

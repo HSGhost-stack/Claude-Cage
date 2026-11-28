@@ -130,6 +130,13 @@ func (s *Server) cliAccountCommand(ctx context.Context, c *hostCLIConn, in hostC
 	if in.Action == "resolve-name" {
 		account, err := namedCLIAccount(list, in.Name, "")
 		if err != nil {
+			// A name no Claude account has may be a plugin app's command.
+			if p, ok := s.pluginAppByCommand(in.Name); ok {
+				if _, err := io.WriteString(hostCLIOutput{c, 'o'}, "app:"+p.app.CommandName()); err != nil {
+					return err
+				}
+				return c.event(hostCLIEvent{Type: "exit"})
+			}
 			return err
 		}
 		if _, err = io.WriteString(hostCLIOutput{c, 'o'}, account.ID); err != nil {
@@ -193,6 +200,9 @@ func (s *Server) cliAccountCommand(ctx context.Context, c *hostCLIConn, in hostC
 		fmt.Fprintf(table, "#%d\t%s\t%s\t%s\t%s%s\n", a.Number, a.ID, a.Name, a.Email, state, mark)
 	}
 	table.Flush()
+	if fields := list.unknownFields(); len(fields) > 0 {
+		fmt.Fprintf(&b, "提示：Claude 账号文件中有本版本无法识别的内容（%s），已原样保留，未作修改。\n", strings.Join(fields, "、"))
+	}
 	if _, err = (hostCLIOutput{c, 'o'}).Write([]byte(b.String())); err != nil {
 		return err
 	}

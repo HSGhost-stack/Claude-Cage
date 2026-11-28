@@ -85,7 +85,8 @@ class HostToolsConfigTests(unittest.TestCase):
         program = self.home / ".local/share/mcp-relay/relay.py"
         endpoint = self.home / ".config/mcp-relay/computer.json"
         self.assertEqual(program.read_text(), "# relay\n")
-        self.assertEqual(json.loads(endpoint.read_text()), {"url": ENTRY["url"], "headers": ENTRY["headers"]})
+        self.assertEqual(json.loads(endpoint.read_text()), {"url": ENTRY["url"], "headers": ENTRY["headers"],
+                                                           "status": str(self.home / ".local/share/mcp-relay/computer.status.json")})
         self.assertEqual(endpoint.stat().st_mode & 0o777, 0o600)
         data = json.loads((desktop / "claude_desktop_config.json").read_text())
         self.assertEqual(data["preferences"], {"sidebarMode": "x"})
@@ -93,9 +94,10 @@ class HostToolsConfigTests(unittest.TestCase):
         self.assertNotIn("Bearer", (desktop / "claude_desktop_config.json").read_text())
 
     def test_without_the_desktop_app_nothing_is_installed_for_it(self):
+        # Claude Code also starts the relay, so the relay is installed; the
+        # desktop app's configuration is not made.
         config.configure(self.home, "computer", ENTRY, "# relay\n")
-        self.assertFalse((self.home / ".config").exists())
-        self.assertFalse((self.home / ".local/share/mcp-relay").exists())
+        self.assertFalse((self.home / ".config/Claude").exists())
         self.assertIn("computer", json.loads((self.home / ".claude.json").read_text())["mcpServers"])
 
     def test_removal_takes_back_only_what_was_added(self):
@@ -140,7 +142,7 @@ class HostToolsConfigTests(unittest.TestCase):
         self.assertEqual(first_data["preferences"], {"sidebarMode": "chat"})
         self.assertEqual(first_data["mcpServers"]["computer"], expected_relay)
         self.assertEqual(json.loads((second / "claude_desktop_config.json").read_text())["mcpServers"]["computer"], own_desktop)
-        self.assertEqual(json.loads((first_code / ".claude.json").read_text())["mcpServers"]["computer"], ENTRY)
+        self.assertEqual(json.loads((first_code / ".claude.json").read_text())["mcpServers"]["computer"], dict(expected_relay, type="stdio"))
 
         config.unconfigure(self.home, "computer", ENTRY)
         self.assertEqual(json.loads((first / "claude_desktop_config.json").read_text()), {"preferences": {"sidebarMode": "chat"}})
@@ -162,6 +164,74 @@ class HostToolsConfigTests(unittest.TestCase):
             {"command": "/usr/bin/python3", "args": [str(program), str(endpoint)]},
         )
         self.assertFalse((self.home / ".config/Claude").exists())
+
+    # --- forwarded plugins at the local scope --------------------------------
+
+    def proxies(self, *projects):
+        return [{"name": "local-tool", "key": "k%d" % i, "project": project,
+                 "url": "http://127.0.0.1:18962/proxy/local-tool/k%d" % i} for i, project in enumerate(projects)]
+
+    def proxy_relay(self, key):
+        return {"type": "stdio", "command": "/usr/bin/python3",
+                "args": [str(self.home / ".local/share/mcp-relay/relay.py"), str(self.home / (".config/mcp-relay/proxy.local-tool.%s.json" % key))]}
+
+    def test_forwarded_plugin_goes_to_each_projects_local_scope(self):
+        code = self.home / ".claude.json"
+        account = self.home / ".local/share/cage/claude-accounts/work/config"
+        account.mkdir(parents=True)
+        project_server = {"type": "http", "url": "http://127.0.0.1:18080/mcp"}
+        code.write_text(json.dumps({"theme": "dark", "projects": {
+            "/e/Project/Main": {"allowedTools": ["x"], "enabledMcpjsonServers": ["local-tool"]},
+            "/e/Project/Other": {"mcpServers": {"mine": {"command": "y"}}}}}))
+        config.configure(self.home, "computer", ENTRY, "# relay\n", proxies=self.proxies("/e/Project/Main", "/e/Project/Clone"))
+        data = json.loads(code.read_text())
+        self.assertEqual(data["theme"], "dark")
+        main, clone = data["projects"]["/e/Project/Main"], data["projects"]["/e/Project/Clone"]
+        self.assertEqual(main["allowedTools"], ["x"])
+        self.assertEqual(main["mcpServers"], {"local-tool": self.proxy_relay("k0")})
+        self.assertEqual(clone, {"mcpServers": {"local-tool": self.proxy_relay("k1")}})
+        self.assertEqual(data["projects"]["/e/Project/Other"], {"mcpServers": {"mine": {"command": "y"}}})
+        self.assertEqual(data["mcpServers"]["computer"]["args"][1], str(self.home / ".config/mcp-relay/computer.json"))
+        # Every profile is given the same entries.
+        self.assertEqual(json.loads((account / ".claude.json").read_text())["projects"]["/e/Project/Clone"]["mcpServers"]["local-tool"], self.proxy_relay("k1"))
+        endpoint = json.loads((self.home / ".config/mcp-relay/proxy.local-tool.k1.json").read_text())
+        self.assertEqual(endpoint, {"url": "http://127.0.0.1:18962/proxy/local-tool/k1", "headers": ENTRY["headers"],
+                                    "status": str(self.home / ".local/share/mcp-relay/computer.status.json")})
+        self.assertNotIn("search", endpoint)
+        # The project's own .mcp.json server is not ours and is never written.
+        self.assertNotIn(project_server, [s for p in data["projects"].values() for s in p.get("mcpServers", {}).values()])
+
+    def test_forwarded_plugin_no_longer_wanted_is_taken_back(self):
+        code = self.home / ".claude.json"
+        code.write_text(json.dumps({"projects": {"/e/Project/Main": {"allowedTools": []}}}))
+        config.configure(self.home, "computer", ENTRY, "# relay\n", proxies=self.proxies("/e/Project/Main", "/e/Project/Clone"))
+        config.configure(self.home, "computer", ENTRY, "# relay\n", proxies=self.proxies("/e/Project/Main"))
+        data = json.loads(code.read_text())
+        self.assertNotIn("/e/Project/Clone", data["projects"])
+        self.assertFalse((self.home / ".config/mcp-relay/proxy.local-tool.k1.json").exists())
+        self.assertTrue((self.home / ".config/mcp-relay/proxy.local-tool.k0.json").exists())
+        # Without PROXIES nothing about them changes.
+        config.configure(self.home, "computer", ENTRY, "# relay\n")
+        self.assertIn("local-tool", json.loads(code.read_text())["projects"]["/e/Project/Main"]["mcpServers"])
+        # Turning the tools off removes every one and keeps the rest.
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(code.read_text()), {"projects": {"/e/Project/Main": {"allowedTools": []}}})
+        self.assertFalse((self.home / ".config/mcp-relay").exists())
+
+    def test_users_own_local_server_of_that_name_is_kept(self):
+        code = self.home / ".claude.json"
+        own = {"type": "http", "url": "http://127.0.0.1:9000/mcp"}
+        code.write_text(json.dumps({"projects": {"/e/Project/Main": {"mcpServers": {"local-tool": own}}}}))
+        config.configure(self.home, "computer", ENTRY, "# relay\n", proxies=self.proxies("/e/Project/Main"))
+        self.assertEqual(json.loads(code.read_text())["projects"]["/e/Project/Main"]["mcpServers"]["local-tool"], own)
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(code.read_text())["projects"]["/e/Project/Main"]["mcpServers"]["local-tool"], own)
+
+    def test_desktop_chat_app_gets_no_per_project_servers(self):
+        desktop = self.home / ".config/Claude"
+        desktop.mkdir(parents=True)
+        config.configure(self.home, "computer", ENTRY, "# relay\n", proxies=self.proxies("/e/Project/Main"))
+        self.assertNotIn("projects", json.loads((desktop / "claude_desktop_config.json").read_text()))
 
 
 if __name__ == "__main__":

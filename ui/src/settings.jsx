@@ -25,12 +25,16 @@ import {
   UserRound,
   Archive,
   Info,
+  ShieldCheck,
 } from "lucide-react";
 import { api } from "./api";
 import "./settings.css";
 import { SafetyMessage } from "./safety-message";
 import { AppearanceSettings } from "./appearance-settings";
 import { NotificationSettings } from "./notification-settings";
+import { HostApprovalSettings } from "./host-approval-settings.jsx";
+import { HostCapabilitySettings } from "./host-capability-settings.jsx";
+import { HostSearchSettings } from "./host-search-settings.jsx";
 import { ProxySettings } from "./proxy-settings";
 import { ExitPolicyFields } from "./exit-policy";
 import { canonicalExitPolicy } from "./safety-state.mjs";
@@ -53,6 +57,7 @@ const sectionGroups = [
     ["keyboard", "通用", Settings],
     ["appearance", "外观", Palette],
     ["notifications", "通知", Bell],
+    ["host-approval", "电脑操作确认", ShieldCheck],
     ["mobile", "远程连接", Smartphone],
   ],
   [
@@ -286,6 +291,9 @@ export function SettingsPanel({
         <div className={section === "archived-sessions" ? "settings-content settings-content--archives" : section === "account" ? "settings-content settings-content--account" : section === "mobile" ? "settings-content settings-content--remote" : "settings-content"} ref={contentRef}>
           {section === "appearance" && <AppearanceSettings />}
           {section === "notifications" && <NotificationSettings />}
+          {section === "host-approval" && (isRemoteClient()
+            ? <section className="section-title"><h3>{tr("电脑操作确认")}</h3><p>{tr("请在这台电脑本机的 Cage 窗口中修改确认设置。")}</p></section>
+            : <><HostApprovalSettings /><HostCapabilitySettings /><HostSearchSettings /></>)}
           {section === "about" && <AboutSettings />}
           {section === "archived-sessions" && <ArchivedSessions ready={status.ready && !busy} />}
           {section === "vault" && <PasswordVaultSettings onConfirm={onConfirm} onDirty={setAccountDirty} />}

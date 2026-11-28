@@ -407,6 +407,10 @@ func (s *Server) agentSettings(w http.ResponseWriter, r *http.Request) {
 		if _, err := validateBrowserHome(input.BrowserHomeURL); err != nil {
 			return savedProfile{}, err
 		}
+		// Approval settings change only in this computer's window.
+		s.mu.Lock()
+		keepHostApprovalPreferences(&input.Preferences, s.preferences)
+		s.mu.Unlock()
 		c, p, err := proposedSettings(input, old, s.profile)
 		return savedProfile{Config: c, Preferences: p}, err
 	}

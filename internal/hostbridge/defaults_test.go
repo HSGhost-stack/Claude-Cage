@@ -3,6 +3,7 @@ package hostbridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -268,6 +269,57 @@ func TestCagePluginSearchAndCreateEndToEndAndNeutrality(t *testing.T) {
 		t.Fatalf("unexpected validation report: %+v", report)
 	}
 
+	// The scaffold declares its tool; a declaration that no longer matches
+	// tools/list is reported, and update_declaration writes it again.
+	extPath := filepath.Join(draftsDir, "demo-widget", "extension.json")
+	extRaw, err := os.ReadFile(extPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(extRaw), `"tools"`) || !strings.Contains(string(extRaw), `"demo_widget_run"`) {
+		t.Fatalf("scaffold wrote no declaration: %s", extRaw)
+	}
+	stale := strings.Replace(string(extRaw), `"Optional input text."`, `"Something else."`, 1)
+	if err := os.WriteFile(extPath, []byte(stale), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	staleOut, _ := callText("plugin_validate", map[string]any{"name": "demo-widget"})
+	if !strings.Contains(staleOut, "declaration is out of date") || !strings.Contains(staleOut, "inputSchema differs") {
+		t.Fatalf("stale declaration not reported: %s", staleOut)
+	}
+	updateOut, isErr := callText("plugin_validate", map[string]any{"name": "demo-widget", "update_declaration": true})
+	if isErr || !strings.Contains(updateOut, `"ok": true`) || !strings.Contains(updateOut, "written from tools/list") {
+		t.Fatalf("update_declaration: %s", updateOut)
+	}
+	if again, _ := os.ReadFile(extPath); !strings.Contains(string(again), `"Optional input text."`) {
+		t.Fatalf("declaration not rewritten: %s", again)
+	}
+
+	// A local draft must declare its tools; the scaffold does.
+	localOut, isErr := callText("plugin_scaffold", map[string]any{"name": "local-tool", "target": "local"})
+	if isErr {
+		t.Fatalf("scaffold local: %s", localOut)
+	}
+	localVal, isErr := callText("plugin_validate", map[string]any{"name": "local-tool"})
+	if isErr || !strings.Contains(localVal, `"ok": true`) {
+		t.Fatalf("local draft: %s", localVal)
+	}
+	localExt := filepath.Join(draftsDir, "local-tool", "extension.json")
+	var localManifest map[string]any
+	localRaw, _ := os.ReadFile(localExt)
+	if err := json.Unmarshal(localRaw, &localManifest); err != nil {
+		t.Fatal(err)
+	}
+	server := localManifest["contributes"].(map[string]any)["mcpServers"].([]any)[0].(map[string]any)
+	delete(server, "tools")
+	undeclared, _ := json.Marshal(localManifest)
+	if err := os.WriteFile(localExt, undeclared, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := callText("plugin_validate", map[string]any{"name": "local-tool"}); !strings.Contains(out, "must declare its tools") {
+		t.Fatalf("undeclared local draft passed: %s", out)
+	}
+
 	// Inject an inline script to confirm CSP validation catches it.
 	htmlPath := filepath.Join(draftsDir, "demo-widget", "view", "index.html")
 	origHTML, err := os.ReadFile(htmlPath)
@@ -299,7 +351,7 @@ func TestCagePluginSearchAndCreateEndToEndAndNeutrality(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ValidateDraftDir: %v", err)
 	}
-	if manifest.Kind != KindGuest || manifest.Engines == nil || manifest.Engines.Cage != DefaultDraftEngineRange {
+	if manifest.Kind != KindGuest || manifest.Engines == nil || manifest.Engines.Cage != ">=0.2.2" {
 		t.Fatalf("unexpected translated manifest: %+v", manifest)
 	}
 	if !strings.Contains(string(manifestBytes), `"kind": "guest"`) {
@@ -313,6 +365,21 @@ func TestCagePluginSearchAndCreateEndToEndAndNeutrality(t *testing.T) {
 	}
 	if hostManifest.Kind != KindHost {
 		t.Fatalf("kind = %q, want host", hostManifest.Kind)
+	}
+
+	// A draft for the computer without a declaration is refused there.
+	noDecl := filepath.Join(t.TempDir(), "local-tool")
+	if err := os.MkdirAll(noDecl, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(noDecl, DraftManifestFile), undeclared, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ValidateDraftDir(noDecl, "local-tool", "", ""); !errors.Is(err, ErrNoDeclaration) {
+		t.Fatalf("undeclared local draft: %v", err)
+	}
+	if _, _, err := ValidateDraftDir(noDecl, "local-tool", KindGuest, ""); err != nil {
+		t.Fatalf("the same draft run in the workspace needs no declaration: %v", err)
 	}
 
 	// Symlink inside draft directory must be rejected on host side.

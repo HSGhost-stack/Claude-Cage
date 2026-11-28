@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sylvinus/agent-vm/internal/accounts"
+	"github.com/sylvinus/agent-vm/internal/search"
 )
 
 // ManifestFile is the file that makes a directory a plugin.
@@ -55,6 +57,37 @@ type Manifest struct {
 	// Contributes makes the manifest the second format. After parsing it is
 	// never nil.
 	Contributes *Contributes `json:"contributes,omitempty"`
+	// Roles are the roles the plugin offers to fill for Cage, of KnownRoles.
+	// A plugin with the search role implements the provider tools of
+	// package search; those are called by Cage only, never offered to the
+	// model, and the user chooses it as provider in settings. A plugin of
+	// the environment with the accounts role describes applications whose
+	// accounts Cage keeps (contributes.accounts) and implements the tools
+	// of package accounts, called by Cage only as well.
+	Roles []string `json:"roles,omitempty"`
+}
+
+// KnownRoles are the roles a plugin may declare.
+var KnownRoles = []string{search.Role, accounts.Role}
+
+// HasRole reports whether the plugin declares role.
+func (m Manifest) HasRole(role string) bool { return slices.Contains(m.Roles, role) }
+
+// roleTools are the tools a role reserves for Cage.
+var roleTools = map[string][]string{
+	search.Role:   {search.ProviderToolContent, search.ProviderToolFind},
+	accounts.Role: accounts.RoleTools,
+}
+
+// forRole reports whether a tool is reserved for one of the plugin's
+// roles, and so is not the model's to see or call.
+func (m Manifest) forRole(tool string) bool {
+	for _, role := range m.Roles {
+		if slices.Contains(roleTools[role], tool) {
+			return true
+		}
+	}
+	return false
 }
 
 // validIcon reports whether name is a picture path inside the plugin.
@@ -253,6 +286,17 @@ type External struct {
 	// somewhere other than this computer; Dir is then only where its files
 	// are kept here.
 	Spawn func(context.Context) (*exec.Cmd, error)
+	// Jobs, if set, takes over a model's call while the user still decides
+	// after HandOffAfter: the caller gets a job id, and the job calls the
+	// tool once allowed.
+	Jobs *Jobs
+	// Scrub, if set, hides this computer's details in what a model's call
+	// returns, and turns path placeholders in its arguments back into paths.
+	// Calls from the plugin's own page are shown only here and left alone.
+	Scrub *Scrubber
+	// CallHook, if set, wraps each of the model's calls once approved; next
+	// makes the call itself.
+	CallHook CallHook
 
 	mu      sync.Mutex
 	session *mcp.ClientSession
@@ -408,11 +452,9 @@ func (e *External) open(ctx context.Context, projectDir string) (*mcp.ClientSess
 		_ = session.Close()
 		return nil, nil, nil, fmt.Errorf("plugin %s: %w", e.Manifest.Name, err)
 	}
-	for _, tool := range listed.Tools {
-		if word, found := CheckWording(tool); found {
-			_ = session.Close()
-			return nil, nil, nil, fmt.Errorf("plugin %s: tool %s mentions %q; tools describe only what they do", e.Manifest.Name, tool.Name, word)
-		}
+	if err := checkListedTools(e.Manifest, listed.Tools); err != nil {
+		_ = session.Close()
+		return nil, nil, nil, err
 	}
 	var prompts []*mcp.Prompt
 	if initRes := session.InitializeResult(); initRes != nil && initRes.Capabilities != nil && initRes.Capabilities.Prompts != nil {
@@ -426,15 +468,55 @@ func (e *External) open(ctx context.Context, projectDir string) (*mcp.ClientSess
 			if prompt == nil || strings.TrimSpace(prompt.Name) == "" || seenPrompts[prompt.Name] {
 				continue
 			}
-			if word, found := CheckPromptWording(prompt); found {
+			if err := checkPromptWording(e.Manifest.Name, prompt); err != nil {
 				_ = session.Close()
-				return nil, nil, nil, fmt.Errorf("plugin %s: prompt %s mentions %q; prompts describe only what they do", e.Manifest.Name, prompt.Name, word)
+				return nil, nil, nil, err
 			}
 			seenPrompts[prompt.Name] = true
 			prompts = append(prompts, prompt)
 		}
 	}
 	return session, listed.Tools, prompts, nil
+}
+
+// checkListedTools are the checks every listed tool passes before a plugin
+// loads: wording, a schema a server can offer, a name given once, and, if
+// the manifest declares its tools, exactly those tools.
+func checkListedTools(manifest Manifest, tools []*mcp.Tool) error {
+	var names []string
+	for _, tool := range tools {
+		if tool == nil {
+			return fmt.Errorf("plugin %s: tools/list returned an empty tool", manifest.Name)
+		}
+		if err := checkToolWording(manifest.Name, tool); err != nil {
+			return err
+		}
+		if strings.TrimSpace(tool.Name) == "" || slices.Contains(names, tool.Name) {
+			return fmt.Errorf("plugin %s: tool name %q is empty or repeated", manifest.Name, tool.Name)
+		}
+		if !offerable(tool) {
+			return fmt.Errorf(`plugin %s: tool %s cannot be offered: its inputSchema (and outputSchema, if any) must be a JSON schema object with "type": "object"`, manifest.Name, tool.Name)
+		}
+		names = append(names, tool.Name)
+	}
+	return manifest.checkDeclaration(tools)
+}
+
+// CallHook wraps a model's call to one of a plugin's tools.
+type CallHook func(ctx context.Context, tool string, arguments json.RawMessage, next func(context.Context) (*mcp.CallToolResult, error)) (*mcp.CallToolResult, error)
+
+// Probe runs the plugin's program once, as loading it would, applies every
+// check loading applies to what it lists, and stops it again. spawn, if set,
+// makes the command that runs it elsewhere, as External.Spawn; env, if set,
+// gives its variables, as External.Env.
+func Probe(ctx context.Context, manifest Manifest, dir string, spawn func(context.Context) (*exec.Cmd, error), env func(context.Context) ([]string, error)) ([]*mcp.Tool, []*mcp.Prompt, error) {
+	e := &External{Manifest: manifest, Dir: dir, Spawn: spawn, Env: env}
+	session, tools, prompts, err := e.open(ctx, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	_ = session.Close()
+	return tools, prompts, nil
 }
 
 // Tools are the names of the tools the plugin offers the model, once
@@ -444,7 +526,7 @@ func (e *External) Tools() []string {
 	defer e.mu.Unlock()
 	var names []string
 	for _, tool := range e.tools {
-		if toolFor(tool, forModel) {
+		if e.modelTool(tool) {
 			names = append(names, tool.Name)
 		}
 	}
@@ -458,6 +540,9 @@ type ToolInfo struct {
 	// PageOnly says the tool is for the plugin's own page and is not
 	// offered to the model.
 	PageOnly bool `json:"page_only,omitempty"`
+	// ForRole says Cage calls the tool for a role the plugin fills; the
+	// model does not see it.
+	ForRole bool `json:"for_role,omitempty"`
 }
 
 // Who a tool is for, as the tool itself says in _meta.ui.visibility, the
@@ -467,6 +552,12 @@ const (
 	forModel = "model"
 	forPage  = "app"
 )
+
+// modelTool reports whether the model sees and may call tool: one for the
+// model that no role reserves for Cage.
+func (e *External) modelTool(tool *mcp.Tool) bool {
+	return toolFor(tool, forModel) && !e.Manifest.forRole(tool.Name)
+}
 
 func toolFor(tool *mcp.Tool, who string) bool {
 	ui, _ := tool.Meta["ui"].(map[string]any)
@@ -483,7 +574,7 @@ func (e *External) ToolList() []ToolInfo {
 	defer e.mu.Unlock()
 	list := make([]ToolInfo, len(e.tools))
 	for i, tool := range e.tools {
-		list[i] = ToolInfo{Name: tool.Name, Description: tool.Description, PageOnly: !toolFor(tool, forModel)}
+		list[i] = ToolInfo{Name: tool.Name, Description: tool.Description, PageOnly: !toolFor(tool, forModel), ForRole: e.Manifest.forRole(tool.Name)}
 	}
 	return list
 }
@@ -521,7 +612,7 @@ func (e *External) PromptList() []PromptInfo {
 func (e *External) defaultPromptLocked() (*mcp.Prompt, mcp.PromptHandler) {
 	var modelTools []string
 	for _, tool := range e.tools {
-		if toolFor(tool, forModel) {
+		if e.modelTool(tool) {
 			modelTools = append(modelTools, tool.Name)
 		}
 	}
@@ -545,7 +636,7 @@ func (e *External) Register(server *mcp.Server) {
 	e.mu.Unlock()
 	for _, tool := range tools {
 		// A tool for the plugin's page alone is not the model's to see or call.
-		if !toolFor(tool, forModel) {
+		if !e.modelTool(tool) {
 			continue
 		}
 		toolName := tool.Name
@@ -566,7 +657,9 @@ func (e *External) Register(server *mcp.Server) {
 			if request != nil && request.Params != nil {
 				args = request.Params.Arguments
 			}
-			return e.getPrompt(ctx, promptName, args)
+			result, err := e.getPrompt(ctx, promptName, args)
+			e.Scrub.scrubPrompt(result)
+			return result, e.Scrub.ScrubError(err)
 		})
 	}
 	if fallbackPrompt != nil && fallbackHandler != nil {
@@ -580,7 +673,7 @@ func (e *External) ModelTools() []*mcp.Tool {
 	defer e.mu.Unlock()
 	var tools []*mcp.Tool
 	for _, tool := range e.tools {
-		if toolFor(tool, forModel) {
+		if e.modelTool(tool) {
 			tools = append(tools, tool)
 		}
 	}
@@ -596,6 +689,39 @@ func (e *External) CallForModel(ctx context.Context, name string, arguments json
 	return e.call(ctx, name, arguments, false)
 }
 
+// CallForRole calls a tool the plugin offers for one of its roles, on
+// Cage's behalf. It goes through the plugin's approval like a model's call,
+// and is never handed off as a job: Cage needs the result itself. The
+// result is scrubbed like a model's.
+func (e *External) CallForRole(ctx context.Context, name string, arguments json.RawMessage) (*mcp.CallToolResult, error) {
+	offered := false
+	e.mu.Lock()
+	for _, tool := range e.tools {
+		offered = offered || tool.Name == name && e.Manifest.forRole(name)
+	}
+	e.mu.Unlock()
+	if !offered {
+		return nil, &RefusedError{fmt.Errorf("plugin %s does not offer %s", e.Manifest.Name, name)}
+	}
+	return e.callWithin(ctx, name, arguments, false, roleCallWait)
+}
+
+// OffersRoleTool reports whether the started plugin offers name, a tool of
+// one of its roles.
+func (e *External) OffersRoleTool(name string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, tool := range e.tools {
+		if tool.Name == name && e.Manifest.forRole(name) {
+			return e.session != nil
+		}
+	}
+	return false
+}
+
+// roleCallWait bounds how long a role tool may take once allowed.
+const roleCallWait = 2 * time.Minute
+
 // PageTools are the tools the plugin's own page may call, as the plugin
 // describes them, once started.
 func (e *External) PageTools() []*mcp.Tool {
@@ -603,7 +729,7 @@ func (e *External) PageTools() []*mcp.Tool {
 	defer e.mu.Unlock()
 	var tools []*mcp.Tool
 	for _, tool := range e.tools {
-		if toolFor(tool, forPage) {
+		if toolFor(tool, forPage) && !e.Manifest.forRole(tool.Name) {
 			tools = append(tools, tool)
 		}
 	}
@@ -630,11 +756,43 @@ func (e *External) call(ctx context.Context, name string, arguments json.RawMess
 }
 
 func (e *External) callWithin(ctx context.Context, name string, arguments json.RawMessage, fromView bool, wait time.Duration) (*mcp.CallToolResult, error) {
+	scrub := e.Scrub
+	if fromView {
+		scrub = nil
+	}
+	arguments = scrub.RestoreJSON(arguments)
 	if e.Approve != nil {
-		if err := e.Approve(ctx, ToolRequest{Plugin: e.Manifest.Name, Tool: name, Arguments: string(arguments), FromView: fromView}); err != nil {
-			return nil, &RefusedError{err}
+		request := ToolRequest{Plugin: e.Manifest.Name, Tool: name, Arguments: string(arguments), FromView: fromView}
+		approval := startApproval(ctx, func(ctx context.Context) error { return e.Approve(ctx, request) })
+		// A page waits for the user itself; only a model's call is handed
+		// off, as its caller gives up after about a minute.
+		var limit time.Duration
+		if !fromView && wait == 0 && e.Jobs != nil {
+			limit = handOffAfter
+		}
+		answered, err := approval.await(ctx, limit)
+		if !answered {
+			return e.handOff(approval, name, arguments)
+		}
+		if err != nil {
+			return nil, &RefusedError{scrub.ScrubError(err)}
 		}
 	}
+	result, err := e.runWithin(ctx, name, arguments, fromView, wait)
+	scrub.ScrubResult(result)
+	return result, scrub.ScrubError(err)
+}
+
+func (e *External) runWithin(ctx context.Context, name string, arguments json.RawMessage, fromView bool, wait time.Duration) (*mcp.CallToolResult, error) {
+	if !fromView && e.CallHook != nil {
+		return e.CallHook(ctx, name, arguments, func(ctx context.Context) (*mcp.CallToolResult, error) {
+			return e.runPlain(ctx, name, arguments, fromView, wait)
+		})
+	}
+	return e.runPlain(ctx, name, arguments, fromView, wait)
+}
+
+func (e *External) runPlain(ctx context.Context, name string, arguments json.RawMessage, fromView bool, wait time.Duration) (*mcp.CallToolResult, error) {
 	if wait > 0 {
 		outer := ctx
 		limited, cancel := context.WithTimeout(ctx, wait)
@@ -647,6 +805,28 @@ func (e *External) callWithin(ctx context.Context, name string, arguments json.R
 		return result, err
 	}
 	return e.run(ctx, name, arguments, fromView)
+}
+
+// handOff gives a model's call still awaiting the user to a job, which
+// calls the tool once allowed, and tells the caller the job's id.
+func (e *External) handOff(approval *pendingApproval, name string, arguments json.RawMessage) (*mcp.CallToolResult, error) {
+	out, err := e.Jobs.startApproved(approval, func(ctx context.Context, _ *jobBuffer) (commandOutput, *mcp.CallToolResult, error) {
+		result, err := e.run(ctx, name, arguments, false)
+		e.Scrub.ScrubResult(result)
+		return commandOutput{}, result, e.Scrub.ScrubError(err)
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: out.Message}}}
+	// A tool that promises structured output would be held to it; a
+	// result marked as an error is not, and still reads as a message.
+	for _, tool := range e.ModelTools() {
+		if tool.Name == name && tool.OutputSchema != nil {
+			result.IsError = true
+		}
+	}
+	return result, nil
 }
 
 // run calls the tool, starting the plugin's program again once if it is gone.
@@ -821,6 +1001,15 @@ type LoadOptions struct {
 	Guest func(ctx context.Context, manifest Manifest, dir string) (*exec.Cmd, error)
 	// GuestOnly leaves the plugins that run on this computer unstarted.
 	GuestOnly bool
+	// Jobs, if set, takes over a model's call whose approval outlasts
+	// HandOffAfter; see External.Jobs.
+	Jobs *Jobs
+	// Scrub, if set, hides this computer's details in what plugins that run
+	// on this computer return to the model; see External.Scrub.
+	Scrub *Scrubber
+	// CallHooks wrap the model's calls to the named plugins; see
+	// External.CallHook.
+	CallHooks map[string]CallHook
 }
 
 // LoadPlugins starts every plugin found in the subdirectories of dir that
@@ -868,7 +1057,12 @@ func LoadPlugins(ctx context.Context, dir string, options LoadOptions) ([]*Exter
 		if options.GuestOnly && manifest.Kind != KindGuest {
 			continue
 		}
-		plugin := &External{Manifest: manifest, Dir: path, ProjectDir: options.ProjectDir, CheckProject: options.CheckProject, Approve: approve}
+		plugin := &External{Manifest: manifest, Dir: path, ProjectDir: options.ProjectDir, CheckProject: options.CheckProject, Approve: approve, Jobs: options.Jobs, CallHook: options.CallHooks[manifest.Name]}
+		if manifest.Kind != KindGuest {
+			// A plugin inside the environment never sees this computer's
+			// details, and must never get them back from a placeholder.
+			plugin.Scrub = options.Scrub
+		}
 		if manifest.Kind == KindGuest {
 			plugin.Spawn = func(ctx context.Context) (*exec.Cmd, error) { return options.Guest(ctx, manifest, path) }
 		} else if options.Env != nil {

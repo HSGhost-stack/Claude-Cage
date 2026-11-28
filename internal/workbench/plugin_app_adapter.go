@@ -1,0 +1,320 @@
+package workbench
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sylvinus/agent-vm/internal/accounts"
+	"github.com/sylvinus/agent-vm/internal/hostbridge"
+)
+
+// pluginApp is an application whose accounts a plugin describes, as this
+// Cage can use it now. Problem says why it cannot, if it cannot.
+type pluginApp struct {
+	plugin   string
+	manifest hostbridge.Manifest
+	app      hostbridge.AccountsApp
+	// desktop is the desktop application each account opens, when there is
+	// one and its plugin is installed and turned on.
+	desktop *desktopAppTarget
+	adapter *hostbridge.External
+	problem string
+	// problemCode and problemDetail say the same for the interface to
+	// translate: duplicate_app, duplicate_command, app_missing,
+	// adapter_stopped or tool_missing, with the name involved.
+	problemCode, problemDetail string
+}
+
+// pluginApps lists the plugin applications with accounts, in plugin then
+// manifest order. Of two plugins naming the same app, the first by name
+// keeps it.
+func (s *Server) pluginApps() []pluginApp {
+	entries, err := os.ReadDir(s.hostPluginDir())
+	if err != nil {
+		return nil
+	}
+	s.mu.Lock()
+	var running []*hostbridge.External
+	if s.hostTools != nil {
+		running = slices.Clone(s.hostTools.plugins)
+	}
+	s.mu.Unlock()
+	var apps []pluginApp
+	for _, entry := range entries {
+		manifest, ok := s.hostViewManifest(entry.Name())
+		if !ok || !manifest.HasRole(accounts.Role) {
+			continue
+		}
+		var adapter *hostbridge.External
+		for _, plugin := range running {
+			if plugin.Manifest.Name == manifest.Name {
+				adapter = plugin
+			}
+		}
+		for _, app := range manifest.Accounts() {
+			p := pluginApp{plugin: manifest.Name, manifest: manifest, app: app, adapter: adapter}
+			switch {
+			case slices.ContainsFunc(apps, func(o pluginApp) bool { return o.app.App == app.App }):
+				p.setProblem("duplicate_app", app.App, "另一个插件已经提供了同名应用 "+app.App)
+			case slices.ContainsFunc(apps, func(o pluginApp) bool { return o.app.CommandName() == app.CommandName() }):
+				p.setProblem("duplicate_command", app.CommandName(), "另一个插件已经使用了命令 "+app.CommandName())
+			}
+			if app.DesktopApp != "" {
+				owner, id := app.DesktopAppRef(manifest.Name)
+				if target, ok := s.desktopAppTarget(owner, id); ok {
+					p.desktop = &target
+				} else if p.problem == "" {
+					p.setProblem("app_missing", owner, "应用未安装：请先安装并启用插件 "+owner)
+				}
+			}
+			if p.problem == "" {
+				code, detail, text := pluginAppAdapterProblem(adapter, app)
+				p.setProblem(code, detail, text)
+			}
+			apps = append(apps, p)
+		}
+	}
+	return apps
+}
+
+func (p *pluginApp) setProblem(code, detail, text string) {
+	p.problemCode, p.problemDetail, p.problem = code, detail, text
+}
+
+// pluginAppAdapterProblem says why the adapter cannot be asked now.
+func pluginAppAdapterProblem(adapter *hostbridge.External, app hostbridge.AccountsApp) (code, detail, text string) {
+	if adapter == nil || !adapter.Running() {
+		return "adapter_stopped", "", "账号插件尚未运行：请先启动环境，或在插件页查看原因"
+	}
+	need := slices.Clone(accounts.RequiredTools)
+	for _, extension := range app.Extensions {
+		need = append(need, accounts.ExtensionTools[extension]...)
+	}
+	for _, tool := range need {
+		if !adapter.OffersRoleTool(tool) {
+			return "tool_missing", tool, "账号插件缺少工具 " + tool + "，请更新插件"
+		}
+	}
+	return "", "", ""
+}
+
+// declaredSearchClients are the clients of every plugin app, whether or not
+// its adapter runs: the search tools reach an app as soon as it is there.
+func (s *Server) declaredSearchClients() []hostbridge.SearchClientSpec {
+	clients := []hostbridge.SearchClientSpec{}
+	for _, p := range s.pluginApps() {
+		if p.app.SearchClient == nil || slices.ContainsFunc(clients, func(c hostbridge.SearchClientSpec) bool { return c.App == p.app.App }) {
+			continue
+		}
+		clients = append(clients, hostbridge.SearchClientSpec{App: p.app.App, MCPConfig: p.app.SearchClient.MCPConfig, Route: p.app.SearchClient.Route})
+	}
+	return clients
+}
+
+func (s *Server) pluginApp(app string) (pluginApp, bool) {
+	for _, p := range s.pluginApps() {
+		if p.app.App == app {
+			return p, true
+		}
+	}
+	return pluginApp{}, false
+}
+
+// pluginAppByCommand finds the app whose terminal command is word.
+func (s *Server) pluginAppByCommand(word string) (pluginApp, bool) {
+	for _, p := range s.pluginApps() {
+		if p.app.CommandName() == word {
+			return p, true
+		}
+	}
+	return pluginApp{}, false
+}
+
+// appIdentity and appQuota are the role tools' answers, checked.
+type appIdentity struct {
+	LoggedIn     bool   `json:"logged_in"`
+	Email        string `json:"email"`
+	Organization string `json:"organization"`
+	Plan         string `json:"plan"`
+	Display      string `json:"display"`
+}
+
+type appQuota struct {
+	Status  string            `json:"status"`
+	Scope   string            `json:"scope"`
+	Windows []accounts.Window `json:"windows"`
+}
+
+type appEvent struct {
+	Kind  string `json:"kind"`
+	Model string `json:"model"`
+	At    int64  `json:"at"`
+}
+
+// accountArgument is what every role call receives about the account.
+func (s *Server) accountArgument(app, account string) (map[string]any, error) {
+	home := "/home/cage"
+	if account != "" {
+		home = appAccountHome(app, account)
+	}
+	rendered, err := s.linuxTemplate(home)
+	if err != nil {
+		return nil, err
+	}
+	id := account
+	if id == "" {
+		id = "default"
+	}
+	return map[string]any{"account": map[string]any{"id": id, "home": rendered, "default": account == ""}}, nil
+}
+
+// callAccountRole calls a role tool for one account ("" is the default
+// instance) and decodes its structured answer.
+func (s *Server) callAccountRole(ctx context.Context, p pluginApp, tool, account string, out any) error {
+	if p.adapter == nil {
+		return errors.New("账号插件尚未运行")
+	}
+	arguments, err := s.accountArgument(p.app.App, account)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(arguments)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	result, err := p.adapter.CallForRole(ctx, tool, raw)
+	if err != nil {
+		return err
+	}
+	return decodeRoleResult(result, out)
+}
+
+func decodeRoleResult(result *mcp.CallToolResult, out any) error {
+	if result.IsError {
+		var text []string
+		for _, content := range result.Content {
+			if t, ok := content.(*mcp.TextContent); ok {
+				text = append(text, t.Text)
+			}
+		}
+		if len(text) == 0 {
+			return errors.New("账号插件报告了错误")
+		}
+		return errors.New(strings.Join(text, "\n"))
+	}
+	if result.StructuredContent != nil {
+		data, err := json.Marshal(result.StructuredContent)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(data, out)
+	}
+	// An adapter may answer in text only, as one JSON object.
+	for _, content := range result.Content {
+		if t, ok := content.(*mcp.TextContent); ok && json.Unmarshal([]byte(t.Text), out) == nil {
+			return nil
+		}
+	}
+	return errors.New("账号插件没有返回可识别的结果")
+}
+
+// checkIdentity holds an identity to Claude's standard: a plain address
+// that round-trips through the mail parser, or no sign-in.
+func checkIdentity(identity appIdentity) appIdentity {
+	identity.Email = accounts.NormalizeEmail(identity.Email)
+	clip := func(v string) string {
+		v = strings.TrimSpace(v)
+		if len(v) > 200 || strings.ContainsAny(v, "\x00\r\n") {
+			return ""
+		}
+		return v
+	}
+	identity.Organization, identity.Plan, identity.Display = clip(identity.Organization), clip(identity.Plan), clip(identity.Display)
+	if identity.Email == "" {
+		identity.LoggedIn = false
+	}
+	return identity
+}
+
+var appQuotaStatuses = []string{accounts.StatusReported, accounts.StatusPartial, accounts.StatusUnavailable, accounts.StatusNotApplicable, accounts.StatusError}
+
+// checkQuota drops what does not hold: an unknown status is an error, a
+// window must be valid, of a kind the manifest names, and observed no
+// later than now.
+func checkQuota(reading appQuota, kinds []string, now time.Time) appQuota {
+	if !slices.Contains(appQuotaStatuses, reading.Status) {
+		return appQuota{Status: accounts.StatusError}
+	}
+	var windows []accounts.Window
+	for _, w := range reading.Windows {
+		if len(windows) == 32 || !w.Valid() || !slices.Contains(kinds, w.Kind) || w.Key == "" || len(w.Key) > 80 || len(w.Label) > 80 ||
+			w.ObservedAt <= 0 || w.ObservedAt > now.Unix() || math.IsInf(w.Remaining, 0) {
+			continue
+		}
+		windows = append(windows, w)
+	}
+	reading.Windows = windows
+	if len(reading.Scope) > 80 {
+		reading.Scope = ""
+	}
+	return reading
+}
+
+// pluginAppAdapter is an app plugin's adapter: the manifest says what the
+// app is, the accounts role answers who is signed in and what is left.
+type pluginAppAdapter struct {
+	s *Server
+	p pluginApp
+}
+
+func (a pluginAppAdapter) info() appAccountInfo {
+	login := []string{"terminal"}
+	if a.p.app.Login.Kind == hostbridge.LoginDesktop {
+		login = []string{"desktop"}
+	}
+	extensions := a.p.app.Extensions
+	if extensions == nil {
+		extensions = []string{}
+	}
+	info := appAccountInfo{App: a.p.app.App, Title: a.p.app.Title, Command: a.p.app.CommandName(), Panel: "app-accounts",
+		Login: login, Extensions: extensions, Plugin: a.p.plugin, Desktop: a.p.app.DesktopApp != "", CLI: a.p.app.CLI != nil,
+		Problem: a.p.problem, ProblemCode: a.p.problemCode, ProblemDetail: a.p.problemDetail}
+	if roster, err := a.s.cliAccountRoster(); err == nil {
+		_, shadowed := roster.byCLIName(info.Command)
+		info.CommandShadowed = shadowed == nil
+	}
+	return info
+}
+
+func (a pluginAppAdapter) snapshot(context.Context) (appAccountsEntry, error) {
+	a.s.appAccounts.mu.Lock()
+	list, err := a.s.loadAppAccounts(a.p.app.App)
+	a.s.appAccounts.mu.Unlock()
+	if err != nil {
+		return appAccountsEntry{}, err
+	}
+	entry := appAccountsEntry{appAccountInfo: a.info(), Scheduling: list.Scheduling, Accounts: make([]appAccountView, len(list.Accounts)),
+		UnknownFields: list.unknownFields(), LastSwitch: list.LastSwitch}
+	for i, c := range list.Accounts {
+		view := appAccountView{ID: c.ID, Number: c.Number, Name: c.Name, Label: c.Label, Enabled: c.Enabled, Status: c.Status,
+			Email: c.Email, Organization: c.Organization, Plan: c.Plan, HandoffGroup: c.HandoffGroup, Windows: c.Windows,
+			UsageStatus: c.UsageStatus, UsageCheckedAt: c.UsageCheckedAt, Scope: c.Scope, Notices: c.Notices}
+		if view.Windows == nil {
+			view.Windows = []accounts.Window{}
+		}
+		if a.p.desktop != nil {
+			view.DesktopInstanceID = appAccountInstance(a.p.desktop.plugin, a.p.desktop.app.ID, c.ID)
+		}
+		entry.Accounts[i] = view
+	}
+	return entry, nil
+}

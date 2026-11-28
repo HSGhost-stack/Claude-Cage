@@ -137,3 +137,32 @@ func (s *Server) hostGrantStore() *hostGrants {
 	s.hostGrantsOnce.Do(func() { s.hostGrants = &hostGrants{path: filepath.Join(s.profile, "host-grants.json")} })
 	return s.hostGrants
 }
+
+// pluginGrants are the grants for a plugin, local and remote, as they are
+// now, to be put back with restore.
+func (g *hostGrants) pluginGrants(name string) map[string]hostGrant {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.load()
+	saved := map[string]hostGrant{}
+	for _, key := range []string{hostGrantPlugin + name, hostGrantRemotePlugin + name} {
+		if grant, found := g.grants[key]; found {
+			saved[key] = grant
+		}
+	}
+	return saved
+}
+
+// restore puts back grants saved by pluginGrants.
+func (g *hostGrants) restore(saved map[string]hostGrant) {
+	if len(saved) == 0 {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.load()
+	for key, grant := range saved {
+		g.grants[key] = grant
+	}
+	_ = g.save()
+}

@@ -147,6 +147,20 @@
 .account-desktop-screen {min-height:0;flex:1;overflow:hidden;}
 .account-desktop-message {position:absolute;inset:auto 8px 8px;background:var(--paper);padding:6px;}
 
+/* A desktop display that could not be resized shows a warning on its sidebar row
+   (display-size-warning.jsx), never over the frameless display itself. */
+.account-desktop-nav {position:relative;}
+.display-size-warning {display:flex;flex:none;align-items:center;margin-inline-end:4px;}
+.display-size-warning-heading {position:absolute;inset-inline-end:4px;top:5px;margin:0;}
+.display-size-warning > .display-size-warning-button {width:26px;min-width:26px;height:26px;min-height:26px;padding:0;color:var(--warning, #af7a22);}
+.display-size-warning > .display-size-warning-button:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled) {background:var(--paper);color:var(--warning, #af7a22);}
+/* The row's hover actions open beside the warning instead of covering it. */
+.account-desktop-row:has(> .display-size-warning) .terminal-row-actions {inset-inline-end:34px;}
+.display-size-popover {position:fixed;z-index:16;box-sizing:border-box;width:min(280px, calc(100vw - 16px));padding:12px;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius-md);box-shadow:var(--shadow-md);color:var(--ink);animation:popover-in 140ms var(--ease-out);}
+.display-size-popover p {margin:0 0 10px;font-size:.9286rem;line-height:1.45;}
+.display-size-popover-actions {display:flex;justify-content:flex-end;gap:8px;}
+@media (prefers-reduced-motion: reduce) {.display-size-popover {animation:none;}}
+
 .desktop-create-fields {display:grid;gap:8px;padding:6px 8px 10px;}
 .desktop-create-fields.desktop-create-flat {margin:4px 0 6px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface, var(--paper));}
 .desktop-create-fields label {display:grid;gap:4px;font-size:.85rem;}

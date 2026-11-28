@@ -1,0 +1,1 @@
+$name = (Get-Content list.txt)[0]; Set-Content -Path $name -Value 1

@@ -58,6 +58,22 @@ type hostPluginView struct {
 	// a required one has no value, so the plugin is not started.
 	Settings      []hostSettingView `json:"settings,omitempty"`
 	NeedsSettings bool              `json:"needs_settings,omitempty"`
+	// Proxy is set for a plugin that forwards a service already running on
+	// this computer.
+	Proxy *hostProxyView `json:"proxy,omitempty"`
+	// Failed says the plugin failed to load for a reason of its own; a new
+	// version replaces it without asking twice.
+	Failed bool `json:"failed,omitempty"`
+	// DevMode is set for a plugin the user installed from a draft to run
+	// inside the environment.
+	DevMode *hostPluginDevView `json:"dev_mode,omitempty"`
+}
+
+// hostPluginDevView is a plugin's development mode.
+type hostPluginDevView struct {
+	On          bool   `json:"on"`
+	LastReload  string `json:"last_reload,omitempty"`
+	LastVersion string `json:"last_version,omitempty"`
 }
 
 // hostContributesView is what a plugin adds, as far as the page shows it.
@@ -97,6 +113,20 @@ type hostSchemeView struct {
 
 type hostServerView struct {
 	ID string `json:"id"`
+	// Declared says the server declares its tools; DeclaredTools names them.
+	Declared      bool     `json:"declared"`
+	DeclaredTools []string `json:"declared_tools,omitempty"`
+	// Proxy names the service on this computer a forwarding plugin
+	// connects to, for review.
+	Proxy *hostServerProxyView `json:"proxy,omitempty"`
+}
+
+type hostServerProxyView struct {
+	Host      string `json:"host"`
+	Path      string `json:"path"`
+	Port      int    `json:"port,omitempty"`
+	PortFile  string `json:"port_file,omitempty"`
+	PortField string `json:"port_field,omitempty"`
 }
 
 func hostContributes(c *hostbridge.Contributes) *hostContributesView {
@@ -123,7 +153,22 @@ func hostContributes(c *hostbridge.Contributes) *hostContributesView {
 		view.URIHandlers = append(view.URIHandlers, hostSchemeView{Scheme: handler.Scheme})
 	}
 	for _, server := range c.MCPServers {
-		view.MCPServers = append(view.MCPServers, hostServerView{ID: server.ID})
+		row := hostServerView{ID: server.ID, Declared: server.Tools != nil}
+		if server.Tools != nil {
+			for _, tool := range *server.Tools {
+				row.DeclaredTools = append(row.DeclaredTools, tool.Name)
+			}
+		}
+		if target := server.Proxy; target != nil {
+			row.Proxy = &hostServerProxyView{Host: target.Host, Path: target.Path, Port: target.Port}
+			if row.Proxy.Path == "" {
+				row.Proxy.Path = "/"
+			}
+			if target.PortFile != nil {
+				row.Proxy.PortFile, row.Proxy.PortField = target.PortFile.Path, target.PortFile.Field
+			}
+		}
+		view.MCPServers = append(view.MCPServers, row)
 	}
 	for _, app := range c.DesktopApps {
 		schemes := app.Schemes
@@ -166,6 +211,24 @@ type hostToolsView struct {
 	// DismissedDefaults lists bundled default plugins the user uninstalled and
 	// can restore with one click.
 	DismissedDefaults []hostDefaultPluginView `json:"dismissed_defaults,omitempty"`
+	// Approval is how unanswered questions are handled.
+	Approval hostApprovalView `json:"approval"`
+	// Channel is the state of the way from the environment to these tools.
+	Channel *hostChannelView `json:"channel,omitempty"`
+	// Capabilities is the table commands and plugins are judged by.
+	Capabilities hostCapabilityView `json:"capabilities"`
+	// Egress is the protection keeping commands off the network.
+	Egress hostEgressView `json:"egress"`
+	// Search is the search role: which provider answers it, and whether it
+	// is available.
+	Search hostSearchView `json:"search"`
+}
+
+type hostApprovalView struct {
+	Timeout        string `json:"timeout"`
+	WaitSeconds    int    `json:"wait_seconds"`
+	MinWaitSeconds int    `json:"min_wait_seconds"`
+	MaxWaitSeconds int    `json:"max_wait_seconds"`
 }
 
 type hostCatalogView struct {
@@ -182,14 +245,25 @@ func (s *Server) hostPluginDir() string { return filepath.Join(s.profile, "plugi
 func (s *Server) hostToolsView() hostToolsView {
 	s.mu.Lock()
 	enabled, tools, off := s.preferences.HostTools, s.hostTools, hostPluginsOff(s.preferences)
+	approvalMode, approvalWait := hostApprovalPolicy(s.preferences)
 	var pluginProblems, missingPrograms map[string]string
+	var pluginFailed map[string]bool
 	var problems []string
+	var proxies []*hostbridge.Proxy
 	if tools != nil {
+		proxies = tools.proxies
 		// Replaced, not changed, when a plugin restarts for a new project.
 		pluginProblems, missingPrograms, problems = tools.pluginProblems, tools.missingPrograms, tools.problems
+		pluginFailed = tools.pluginFailed
 	}
 	s.mu.Unlock()
+	capabilityTable := s.hostCapabilityStore().read()
 	view := hostToolsView{
+		Approval: hostApprovalView{Timeout: approvalMode, WaitSeconds: int(approvalWait / time.Second),
+			MinWaitSeconds: int(minHostApprovalWait / time.Second), MaxWaitSeconds: int(maxHostApprovalWait / time.Second)},
+		Channel:      s.hostChannelView(tools),
+		Capabilities: capabilityTable.view(),
+		Egress:       s.hostEgressView(),
 		Available:    !s.clientOnly,
 		Enabled:      enabled,
 		Running:      tools != nil && tools.serving,
@@ -217,13 +291,20 @@ func (s *Server) hostToolsView() hostToolsView {
 			}
 		}
 	}
+	// Commands are judged by the capability table; the grants for one
+	// project that earlier versions kept no longer apply and are not shown.
 	view.Plugins = []hostPluginView{{Name: hostCommandsPlugin, BuiltIn: true, Supported: true, Enabled: !slices.Contains(off, hostCommandsPlugin),
-		AlwaysProjects: s.hostGrantStore().projects(),
+		AlwaysProjects: []string{},
 		Loaded:         tools != nil && tools.serving && !slices.Contains(off, hostCommandsPlugin), Permissions: []string{"commands"},
 		Tools:   []hostbridge.ToolInfo{{Name: "run_command"}, {Name: "command_job"}},
 		Prompts: (hostbridge.Command{}).PromptList()}}
+	view.Plugins = append(view.Plugins, s.hostSearchPluginView(tools, off))
+	view.Search = s.hostSearchView(tools)
 	entries, _ := os.ReadDir(view.Directory)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	pluginOriginsMu.Lock()
+	origins := s.readPluginOrigins()
+	pluginOriginsMu.Unlock()
 	var installedNames []string
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
@@ -234,7 +315,7 @@ func (s *Server) hostToolsView() hostToolsView {
 			continue
 		}
 		if err != nil {
-			view.Plugins = append(view.Plugins, hostPluginView{Name: entry.Name(), Permissions: []string{}, Problem: err.Error()})
+			view.Plugins = append(view.Plugins, hostPluginView{Name: entry.Name(), Permissions: []string{}, Problem: err.Error(), Failed: true})
 			continue
 		}
 		unavailable := manifest.Unavailable(version.Version, true)
@@ -261,7 +342,7 @@ func (s *Server) hostToolsView() hostToolsView {
 		// A plugin inside the environment that declares nothing is never
 		// asked about.
 		plugin.Always = manifest.Kind == hostbridge.KindGuest && len(manifest.Permissions) == 0 ||
-			s.hostGrantStore().allowed(hostGrantPlugin+manifest.Name, manifest.Permissions)
+			s.hostGrantStore().allowed(hostGrantPlugin+manifest.Name, manifest.Permissions) && !slices.Contains(manifest.Permissions, "network")
 		if manifest.Name != entry.Name() {
 			plugin.Problem = "文件夹名称须与插件名称 " + manifest.Name + " 一致"
 			plugin.Name = entry.Name()
@@ -272,6 +353,14 @@ func (s *Server) hostToolsView() hostToolsView {
 		} else if msg := pluginProblems[manifest.Name]; msg != "" {
 			plugin.Problem = msg
 			plugin.MissingProgram = missingPrograms[manifest.Name]
+			plugin.Failed = pluginFailed[manifest.Name]
+		}
+		if origin, found := origins[manifest.Name]; devModeAvailable(origin, found) && manifest.Kind == hostbridge.KindGuest {
+			plugin.DevMode = &hostPluginDevView{On: origin.Dev, LastReload: origin.LastReload, LastVersion: origin.LastVersion}
+		}
+		if manifest.IsProxy() && manifest.Name == entry.Name() && unavailable == "" {
+			hostProxyPluginView(&plugin, manifest, proxies, capabilityTable)
+			plugin.Always = plugin.Always || s.hostGrantStore().allowed(hostGrantPlugin+manifest.Name, nil)
 		}
 		view.Plugins = append(view.Plugins, plugin)
 	}
@@ -286,6 +375,10 @@ func (s *Server) hostToolsView() hostToolsView {
 // nothing the user put there is lost.
 func (s *Server) removeHostPlugin(name string) error {
 	_, err := s.setAsideHostPlugin(name)
+	if err == nil {
+		// The tools a forwarded plugin last saw go with it.
+		_ = os.Remove(s.hostProxyCache(name))
+	}
 	return err
 }
 
@@ -303,13 +396,20 @@ func (s *Server) setAsideHostPlugin(name string) (string, error) {
 		return "", err
 	}
 	target := filepath.Join(aside, name+"-"+time.Now().Format("20060102-150405"))
+	// Two versions replaced within a second each keep their own folder.
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(target); os.IsNotExist(err) {
+			break
+		}
+		target = filepath.Join(aside, fmt.Sprintf("%s-%s-%d", name, time.Now().Format("20060102-150405"), n))
+	}
 	return target, os.Rename(source, target)
 }
 
 // setHostPluginOn records whether the plugin is started with the others. It
 // takes effect when the tools are next started.
 func (s *Server) setHostPluginOn(name string, on bool) error {
-	if name != hostCommandsPlugin {
+	if name != hostCommandsPlugin && name != hostSearchPlugin {
 		if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
 			return errors.New("插件名称无效")
 		}
@@ -340,16 +440,14 @@ func (s *Server) hostToolProject(dir string) (string, bool) {
 // this start too, so the tools are started again.
 func (s *Server) setHostPluginAlways(name, project string, always bool) error {
 	grants := s.hostGrantStore()
+	if name == hostSearchPlugin {
+		return errors.New("内置搜索按能力表里的「读项目文件」授权，请在设置的能力表里修改")
+	}
 	if name == hostCommandsPlugin {
 		if always {
-			// Commands are allowed for good one project at a time, here as in
-			// the dialog; Windows's dialog has no such choice, so this is the
-			// way there.
-			real, ok := s.hostToolProject(project)
-			if !ok {
-				return errors.New("请选择一个已打开的项目")
-			}
-			return grants.grant(hostGrantProject+real, []string{"commands"})
+			// Commands are allowed by what they do, in the capability table,
+			// for every project; no longer for one project at a time.
+			return errors.New("命令按能力授权，请在能力表里把需要的能力设为始终允许")
 		}
 		var err error
 		if project == "" {
@@ -376,6 +474,12 @@ func (s *Server) setHostPluginAlways(name, project string, always bool) error {
 	manifest, err := hostbridge.LoadManifest(filepath.Join(s.hostPluginDir(), name))
 	if err != nil || manifest.Name != name {
 		return errors.New("没有找到这个插件")
+	}
+	if slices.Contains(manifest.Permissions, "network") {
+		return errors.New("这个插件会联网，每次调用都要你确认，不能始终允许")
+	}
+	if manifest.IsProxy() {
+		return errNotForwardedGrant
 	}
 	return grants.grant(hostGrantPlugin+name, manifest.Permissions)
 }
@@ -435,6 +539,21 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		// agreement that a plugin inside the environment gets its secrets.
 		Settings            map[string]*string `json:"settings"`
 		ConfirmGuestSecrets bool               `json:"confirm_guest_secrets"`
+		// ApprovalTimeout and ApprovalWaitSeconds set what an unanswered
+		// approval comes to and how long the user has; see hostApprovalPolicy.
+		ApprovalTimeout     *string `json:"approval_timeout"`
+		ApprovalWaitSeconds *int    `json:"approval_wait_seconds"`
+		// Capability changes the capability table.
+		Capability *hostCapabilityChange `json:"capability"`
+		// Egress "install" installs the egress protection again for the
+		// current whitelist, asking for administrator rights.
+		Egress string `json:"egress"`
+		// SearchProvider names the plugin that answers project searches;
+		// "search" or empty is the built-in one.
+		SearchProvider *string `json:"search_provider"`
+		// DevMode, with Plugin, turns development mode on or off for a
+		// plugin installed from a draft to run inside the environment.
+		DevMode *bool `json:"dev_mode"`
 	}
 	if !readJSON(w, r, &body) {
 		return
@@ -457,6 +576,54 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if closing {
 		http.Error(w, "服务正在关闭", http.StatusServiceUnavailable)
+		return
+	}
+	if body.ApprovalTimeout != nil || body.ApprovalWaitSeconds != nil {
+		if err := validateHostApprovalSettings(body.ApprovalTimeout, body.ApprovalWaitSeconds); err != nil {
+			requestError(w, err)
+			return
+		}
+		next := previous
+		if body.ApprovalTimeout != nil {
+			next.HostApprovalTimeout = *body.ApprovalTimeout
+		}
+		if body.ApprovalWaitSeconds != nil {
+			next.HostApprovalWaitSeconds = *body.ApprovalWaitSeconds
+		}
+		if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+			requestError(w, err)
+			return
+		}
+		// Read at each question, so nothing needs to start again.
+		s.mu.Lock()
+		s.preferences.HostApprovalTimeout, s.preferences.HostApprovalWaitSeconds = next.HostApprovalTimeout, next.HostApprovalWaitSeconds
+		previous = s.preferences
+		s.mu.Unlock()
+	}
+	if body.SearchProvider != nil {
+		if err := s.setHostSearchProvider(*body.SearchProvider); err != nil {
+			requestError(w, err)
+			return
+		}
+		s.closeHostTools()
+	}
+	if body.Capability != nil {
+		if err := s.hostCapabilityStore().apply(*body.Capability); err != nil {
+			requestError(w, err)
+			return
+		}
+		// The filters enforce the whitelist, so changing it installs them
+		// again; until the user agrees, commands are refused.
+		if (body.Capability.Ports != nil || body.Capability.LANHosts != nil) && s.hostEgressGuard().Backend != nil {
+			s.installHostEgress()
+		}
+	}
+	switch body.Egress {
+	case "":
+	case "install":
+		s.installHostEgress()
+	default:
+		http.Error(w, "unknown egress action", http.StatusBadRequest)
 		return
 	}
 	if body.Enabled != nil && *body.Enabled != previous.HostTools {
@@ -488,14 +655,28 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if body.Plugin != "" && body.DevMode != nil {
+		if err := s.setPluginDevMode(body.Plugin, *body.DevMode); err != nil {
+			requestError(w, err)
+			return
+		}
+	}
 	if body.Install != "" {
-		if err := s.installFromMarket(r.Context(), body.Install, body.Replace); err != nil {
+		installed, err := s.installFromMarket(r.Context(), body.Install, body.Replace)
+		if err != nil {
 			if ready || !s.hostToolsView().Enabled {
 				s.ensureHostTools()
 			}
 			requestError(w, errors.New("插件安装失败："+err.Error()))
 			return
 		}
+		// A version that fails to load for a reason of its own puts the
+		// previous one back.
+		if err := s.reloadAndVerify(body.Install, installed.aside, installed.undo); err != nil {
+			requestError(w, errors.New("插件安装失败："+err.Error()))
+			return
+		}
+		s.recordPluginOrigin(body.Install, pluginOriginMarket, installed.kind)
 	}
 	if body.RestoreDefault != "" {
 		if err := s.restoreDefaultPlugin(body.RestoreDefault, body.Replace); err != nil {
@@ -520,6 +701,7 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		_ = s.recordHostPluginOn(body.Remove, true)
 		_ = s.hostGrantStore().revokePlugin(body.Remove)
 		s.forgetPluginSettings(body.Remove)
+		s.forgetPluginOrigin(body.Remove)
 		s.markDefaultPluginDismissed(body.Remove, true)
 	}
 	// New settings reach a program only when it starts again.
@@ -683,36 +865,58 @@ func (s *Server) getHostMarket(w http.ResponseWriter, r *http.Request) {
 // installFromMarket installs the named plugin from the community list. With
 // replace, a version already installed is set aside first and put back if the
 // new one cannot be installed.
-func (s *Server) installFromMarket(ctx context.Context, name string, replace bool) error {
+func (s *Server) installFromMarket(ctx context.Context, name string, replace bool) (draftInstall, error) {
+	var result draftInstall
 	entries, _, err := s.hostMarketEntries(ctx, false)
 	if err != nil && len(entries) == 0 {
-		return err
+		return result, err
 	}
 	index := slices.IndexFunc(entries, func(entry hostbridge.MarketEntry) bool { return entry.Name == name })
 	if index < 0 {
-		return errors.New("插件市场里没有这个插件")
+		return result, errors.New("插件市场里没有这个插件")
 	}
 	if !entries[index].Supported() {
-		return errors.New("这个插件不支持此系统")
+		return result, errors.New("这个插件不支持此系统")
 	}
 	if !entries[index].EngineSatisfied(version.Version) {
-		return errors.New("需要更新 Cage 才能安装这个插件")
+		return result, errors.New("需要更新 Cage 才能安装这个插件")
 	}
+	before := s.installedManifest(name)
 	aside := ""
 	if _, statErr := os.Lstat(filepath.Join(s.hostPluginDir(), name)); statErr == nil {
-		if !replace {
-			return errors.New("这个插件已经安装")
+		// One that failed to load is replaced without asking twice.
+		if failed, _ := s.installedPluginFailed(name); !replace && !failed {
+			return result, errors.New("这个插件已经安装")
 		}
 		// Stop the plugin's program before its folder moves.
 		s.closeHostTools()
 		if aside, err = s.setAsideHostPlugin(name); err != nil {
-			return err
+			return result, err
 		}
 	}
-	if err = hostbridge.CommunityMarket.Install(ctx, hostMarketClient(), entries[index], s.hostPluginDir()); err != nil && aside != "" {
-		if restore := os.Rename(aside, filepath.Join(s.hostPluginDir(), name)); restore != nil {
-			return errors.Join(err, restore)
+	err = hostbridge.CommunityMarket.Install(ctx, hostMarketClient(), entries[index], s.hostPluginDir())
+	var manifest hostbridge.Manifest
+	if err == nil {
+		var loadErr error
+		manifest, loadErr = hostbridge.LoadManifest(filepath.Join(s.hostPluginDir(), name))
+		// A forwarded service is checked once now, as a draft is.
+		if loadErr == nil {
+			if checkErr := s.checkProxyInstall(ctx, manifest); checkErr != nil {
+				_ = os.RemoveAll(filepath.Join(s.hostPluginDir(), name))
+				err = errors.New("转接的服务没有通过检查：" + checkErr.Error())
+			}
 		}
 	}
-	return err
+	if err != nil {
+		if aside != "" {
+			if restore := os.Rename(aside, filepath.Join(s.hostPluginDir(), name)); restore != nil {
+				return result, errors.Join(err, restore)
+			}
+		}
+		return result, err
+	}
+	// The same rule as for a draft decides what the previous version's
+	// grants and settings carry over to, before the new one first runs.
+	_, _, undo := s.prepareUpgrade(name, before, manifest)
+	return draftInstall{kind: manifest.Kind, aside: aside, undo: undo, reload: true}, nil
 }

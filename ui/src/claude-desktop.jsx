@@ -12,6 +12,7 @@ import { SafetyMessage } from "./safety-message";
 import { RemoteView } from "./views";
 import { useWindowVisibility } from "./window-visibility";
 import { isVMLifecycleJobRunning } from "./plugin-desktop-app-state.mjs";
+import { claudeDesktopSizeKey, resetDisplaySizeWarning } from "./display-size-warnings.mjs";
 import "./claude-desktop.css";
 import { useTranslation } from "./interface-language.mjs";
 
@@ -81,6 +82,8 @@ export function ClaudeDesktop({
   useEffect(() => {
     if (!desktop) return;
     const running = Boolean(desktop.running);
+    // A closed window forgets a warning the user closed; the next one is judged afresh.
+    if (!running) resetDisplaySizeWarning(claudeDesktopSizeKey);
     if (lastRunning.current !== running) {
       lastRunning.current = running;
       onRunningChange?.(running);

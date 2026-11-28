@@ -1,0 +1,1 @@
+cmd /c "svn status & ipconfig"

@@ -23,6 +23,8 @@ import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { installRemoteInput } from "./remote-input";
 import { guestKeys } from "./guest-keys.mjs";
 import { followDisplaySize } from "./remote-display.mjs";
+import { claudeDesktopSizeKey, resetDisplaySizeWarning, setDisplaySizeFailure } from "./display-size-warnings.mjs";
+import { DisplaySizeWarning } from "./display-size-warning";
 import { runtimeSocketURL } from "./client-context.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
@@ -131,6 +133,11 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         }
       }
       previousDefaultRedirect.current = nextDefaultRedirect;
+      // A closed window forgets a warning the user closed; the next one is
+      // judged afresh. ClaudeDesktop does this for the default Desktop.
+      for (const instance of next?.instances ?? []) {
+        if (instance.id !== "default" && !instance.running) resetDisplaySizeWarning(entry(instance.id));
+      }
       setCatalog(next);
       if (Boolean(visibleRef.current) && panesRef.current.length === 0 && next?.default_removed) {
         onDefaultRemovedRef.current?.();
@@ -345,6 +352,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
               </span>
             ) : null}
           </button>
+          <DisplaySizeWarning keys={[isDefaultSole ? claudeDesktopSizeKey : entry(sole.id)]} label="Claude Desktop" />
           {(showStop || canCreate) && (
             <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", "Claude Desktop")}>
               {showStop && (
@@ -398,6 +406,13 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
         Claude Desktop{" "}
         {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
+      {!expanded && (
+        <DisplaySizeWarning
+          className="display-size-warning-heading"
+          keys={[...(showDefault ? [claudeDesktopSizeKey] : []), ...otherInstances.map((a) => entry(a.id))]}
+          label="Claude Desktop"
+        />
+      )}
       {expanded && (
         <div className="account-desktop-list">
           {showDefault && (
@@ -417,6 +432,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                 <DesktopAccountLabel account={defaultEntry} />
                 {pending === "default" || isDefaultRunning ? <span className="account-desktop-status" aria-hidden="true">{pending === "default" ? "…" : "●"}</span> : null}
               </button>
+              <DisplaySizeWarning keys={[claudeDesktopSizeKey]} label={title(defaultEntry)} />
               {((isDefaultRunning && onDefaultStop) || (catalog?.supported && (onRename || showDelete))) && (
                 <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title(defaultEntry))}>
                   {isDefaultRunning && onDefaultStop && (
@@ -470,6 +486,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                     <DesktopAccountLabel account={a} />
                     {pending === a.id || a.running ? <span className="account-desktop-status" aria-hidden="true">{pending === a.id ? "…" : "●"}</span> : null}
                   </button>
+                  <DisplaySizeWarning keys={[entry(a.id)]} label={title(a)} />
                   {hasRowActions && (
                     <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title(a))}>
                       {showBeside && (
@@ -763,6 +780,13 @@ export function DesktopPane({
       client?.disconnect();
     };
   }, [account.id, account.generation, screenVisible, attempt, instancePath, claudeDesktop]);
+  // The display is frameless, so a resize failure is shown on the sidebar row
+  // (display-size-warning.jsx), keyed by this display's API path.
+  const sizeFailed = sizeError && !message && screenVisible;
+  useEffect(() => {
+    setDisplaySizeFailure(instancePath, sizeFailed ? () => sizingRef.current?.retry() : null);
+    return () => setDisplaySizeFailure(instancePath, null);
+  }, [instancePath, sizeFailed]);
   return (
     <section
       className="account-desktop-pane"
@@ -783,12 +807,6 @@ export function DesktopPane({
         </header>
       )}
       <div className="account-desktop-screen" ref={box} />
-      {sizeError && !message && (
-        <div className="account-desktop-message" role="alert">
-          {tr("画面尺寸未能同步，显示比例可能不准确。")}{" "}
-          <button onClick={() => sizingRef.current?.retry()}>{tr("重试调整")}</button>
-        </div>
-      )}
       {message && (
         <div className="account-desktop-message" role="status">
           {localizeBackendMessage(message, tr)}{" "}

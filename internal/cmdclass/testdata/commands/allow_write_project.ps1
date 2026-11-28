@@ -1,0 +1,1 @@
+Set-Content -Path src\gen\version.txt -Value 42 -Encoding UTF8

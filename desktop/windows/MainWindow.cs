@@ -691,6 +691,10 @@ internal sealed class MainWindow : Form
                 case "requestNotificationPermission":
                     // Balloon sounds follow Windows' own notification settings.
                     result = new { supported = true, permission = "authorized", canOpenSettings = true, sound = false }; break;
+                case "flashTaskbar":
+                    // A window already in front cannot flash; the page then
+                    // shows a notification instead.
+                    result = new { flashed = Form.ActiveForm != this && TaskbarFlash.Start(Handle) }; break;
                 case "showNotification":
                 {
                     var notifTitle = request.Text("title");

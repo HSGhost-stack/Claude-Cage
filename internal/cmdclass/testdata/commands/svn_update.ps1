@@ -1,0 +1,1 @@
+$svn='C:\Program Files\SVN\bin\svn.exe'; & $svn update --set-depth empty --ignore-externals art

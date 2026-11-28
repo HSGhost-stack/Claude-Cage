@@ -35,6 +35,10 @@ type hostCLIRequest struct {
 	Directory  string
 	TTY        bool
 	Cols, Rows uint16
+
+	// App is the command of a plugin app, from `cage --app`: never a
+	// Claude account (item 7).
+	App string
 }
 
 type hostCLIEvent struct {
@@ -447,7 +451,16 @@ func hostCLISize(cols, rows uint16) bool { return cols > 1 && cols < 600 && rows
 func (s *Server) hostCLIRun(ctx context.Context, c *hostCLIConn, in hostCLIRequest) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	p, err := s.hostCLIStart(ctx, c, in)
+	var p *hostCLIProcess
+	var err error
+	if app, ok := s.hostCLIApp(in); ok {
+		var done bool
+		if p, done, err = s.hostCLIStartApp(ctx, c, in, app); err == nil && done {
+			return c.event(hostCLIEvent{Type: "exit"})
+		}
+	} else {
+		p, err = s.hostCLIStart(ctx, c, in)
+	}
 	if err != nil {
 		return err
 	}

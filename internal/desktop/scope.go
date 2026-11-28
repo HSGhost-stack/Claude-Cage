@@ -6,8 +6,6 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
-
-	"github.com/sylvinus/agent-vm/internal/host"
 )
 
 // Scope is how far the user's answer to AskScope reaches.
@@ -19,24 +17,64 @@ const (
 	Always
 )
 
-// The button labels. Always, which the caller remembers until the user
-// takes it back, is not offered on Windows, whose message box
-// has fixed labels.
+// The button labels. Always is remembered by the caller until the user
+// takes it back; it is left out for a question that must be confirmed every
+// time.
 const (
 	denyLabel   = "拒绝"
 	onceLabel   = "允许一次"
 	alwaysLabel = "始终允许"
 )
 
+// Question is what an approval dialog asks.
+type Question struct {
+	Title   string
+	Message string
+	// NoAlways leaves out "always allow", for a request that must be
+	// confirmed every time.
+	NoAlways bool
+}
+
 // AskScope shows a dialog offering Deny (the default), Once and Always,
 // until ctx ends (a refusal). ok is false when no dialog could be shown: the
 // scope is then Deny and nobody answered. Text always goes as arguments or
 // environment, never as script.
 func AskScope(ctx context.Context, title, msg string) (scope Scope, ok bool) {
+	return AskQuestion(ctx, Question{Title: title, Message: msg}, nil)
+}
+
+// AskScopeShown is AskScope that also calls shown, once, when the dialog
+// appears, so the time the user is given can be counted from then rather
+// than from when the question was queued. shown may be nil.
+func AskScopeShown(ctx context.Context, title, msg string, shown func()) (scope Scope, ok bool) {
+	return AskQuestion(ctx, Question{Title: title, Message: msg}, shown)
+}
+
+// AskQuestion shows q, calling shown once the dialog is on screen. On
+// Windows the dialog is a window of this process (see askWindows); elsewhere
+// shown is called once the dialog's program has started. An answer of
+// Always to a question with NoAlways is taken as Once.
+func AskQuestion(ctx context.Context, q Question, shown func()) (scope Scope, ok bool) {
+	if shown == nil {
+		shown = func() {}
+	}
+	scope, ok = askQuestion(ctx, q, shown)
+	if q.NoAlways && scope == Always {
+		scope = Once
+	}
+	return scope, ok
+}
+
+func askQuestion(ctx context.Context, q Question, shown func()) (scope Scope, ok bool) {
+	title, msg := q.Title, q.Message
 	switch runtime.GOOS {
 	case "darwin":
-		res := run(ctx, "osascript", "-e", "on run argv",
-			"-e", `display dialog (item 2 of argv) with title (item 1 of argv) buttons {"`+denyLabel+`", "`+alwaysLabel+`", "`+onceLabel+`"} default button "`+denyLabel+`" with icon caution`,
+		buttons := `{"` + denyLabel + `", "` + alwaysLabel + `", "` + onceLabel + `"}`
+		if q.NoAlways {
+			buttons = `{"` + denyLabel + `", "` + onceLabel + `"}`
+		}
+		res := runShown(ctx, shown, "osascript", "-e", "on run argv",
+			"-e", `display dialog (item 2 of argv) with title (item 1 of argv) buttons `+buttons+` default button "`+denyLabel+`" with icon caution`,
 			"-e", "end run", title, msg)
 		return macScope(res)
 	case "linux":
@@ -44,31 +82,38 @@ func AskScope(ctx context.Context, title, msg string) (scope Scope, ok bool) {
 			return Deny, false
 		}
 		if _, err := exec.LookPath("zenity"); err == nil {
-			res := run(ctx, "zenity", "--question", "--title", title, "--text", msg,
-				"--ok-label="+onceLabel, "--cancel-label="+denyLabel, "--extra-button="+alwaysLabel, "--default-cancel", "--no-markup")
+			args := []string{"--question", "--title", title, "--text", msg, "--ok-label=" + onceLabel, "--cancel-label=" + denyLabel, "--default-cancel", "--no-markup"}
+			if !q.NoAlways {
+				args = append(args, "--extra-button="+alwaysLabel)
+			}
+			res := runShown(ctx, shown, "zenity", args...)
 			if scope, ok := zenityScope(res); ok {
 				return scope, true
 			}
 		}
 		if _, err := exec.LookPath("kdialog"); err == nil {
-			res := run(ctx, "kdialog", "--title", title, "--warningyesnocancel", msg,
+			if q.NoAlways {
+				res := runShown(ctx, shown, "kdialog", "--title", title, "--warningyesno", msg, "--yes-label", onceLabel, "--no-label", denyLabel)
+				if scope, ok := kdialogScope(res); ok {
+					// Here "no" is the refusal, not "always".
+					if scope == Always {
+						scope = Deny
+					}
+					return scope, true
+				}
+				break
+			}
+			res := runShown(ctx, shown, "kdialog", "--title", title, "--warningyesnocancel", msg,
 				"--yes-label", onceLabel, "--no-label", alwaysLabel, "--cancel-label", denyLabel)
 			if scope, ok := kdialogScope(res); ok {
 				return scope, true
 			}
 		}
 	case "windows":
-		cmd := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsAskScript)
-		cmd.Env = append(os.Environ(), "ASK_TITLE="+title, "ASK_TEXT="+msg)
-		host.HideCommandWindow(cmd)
-		out, err := cmd.Output()
-		return windowsScope(strings.TrimSpace(string(out)), err, ctx.Err() != nil)
+		return askWindows(ctx, q, shown)
 	}
 	return Deny, false
 }
-
-// The second button is the default, so Enter refuses.
-const windowsAskScript = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($env:ASK_TEXT, $env:ASK_TITLE, 'YesNo', 'Warning', 'Button2', 'DefaultDesktopOnly')`
 
 func macScope(res result) (Scope, bool) {
 	switch {
@@ -130,20 +175,6 @@ func kdialogScope(res result) (Scope, bool) {
 	case 1:
 		return Always, true
 	case 2:
-		return Deny, true
-	}
-	return Deny, false
-}
-
-func windowsScope(output string, err error, ended bool) (Scope, bool) {
-	switch {
-	case ended:
-		return Deny, true
-	case err != nil:
-		return Deny, false
-	case output == "Yes":
-		return Once, true
-	case output == "No":
 		return Deny, true
 	}
 	return Deny, false

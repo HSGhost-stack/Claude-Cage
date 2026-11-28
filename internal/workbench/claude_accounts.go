@@ -81,6 +81,8 @@ type claudeAccountList struct {
 	Accounts              []claudeAccount   `json:"accounts"`
 	PendingLogin          string            `json:"pending_login,omitempty"`
 	Scheduling            claudeScheduling  `json:"scheduling"`
+	// Members this version cannot read, kept and written back unchanged.
+	extras claudeRegistryExtras
 }
 
 type claudeScheduling struct {
@@ -165,6 +167,7 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 	if err != nil || json.Unmarshal(data, &list) != nil || list.Accounts == nil {
 		return list, errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
 	}
+	list.captureExtras(data)
 	list.Scheduling = list.Scheduling.defaults()
 	if !list.Scheduling.valid() {
 		return list, errors.New("Claude 调度设置无效，请检查配置文件")
@@ -237,7 +240,11 @@ func (s *Server) saveClaudeAccounts(list claudeAccountList) error {
 	if err := list.prepareCLIAccounts(); err != nil {
 		return err
 	}
-	if err := writePrivate(filepath.Join(s.profile, "claude-accounts.json"), list); err != nil {
+	wire, err := list.wire()
+	if err == nil {
+		err = writePrivate(filepath.Join(s.profile, "claude-accounts.json"), wire)
+	}
+	if err != nil {
 		return errors.New("Claude 账号设置未保存，请检查配置目录权限和磁盘空间")
 	}
 	s.desktopCatalogRevision.Add(1)

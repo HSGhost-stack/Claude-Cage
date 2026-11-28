@@ -21,7 +21,13 @@ export function normalizeNotificationPreferences(raw) {
   };
 }
 
+// The way from the environment to this computer's tools stayed broken past
+// a minute. It is told whatever the notification settings say, since calls
+// from Claude fail meanwhile.
+export const hostChannelDownKind = "host_channel_down";
+
 export function notificationModeForEvent(prefs, kind) {
+  if (kind === hostChannelDownKind) return "always";
   const normalized = normalizeNotificationPreferences(prefs);
   if (kind === "turn_completed") return normalized.turn_completion;
   if (kind === "approval_requested") return normalized.approval;
@@ -42,6 +48,12 @@ export function buildNotificationContent(event, tr = (text, ...values) =>
 ) {
   const parts = [event?.workspace_name, event?.terminal_title].filter((item) => typeof item === "string" && item.trim());
   const label = parts.join(" · ");
+  if (event?.kind === hostChannelDownKind) {
+    return {
+      title: tr("与电脑工具的连接中断"),
+      body: tr("第 {0} 段不通，自动恢复超过 1 分钟仍未成功。可在插件页重新加载，或重启环境。", Number(event.segment) || "?"),
+    };
+  }
   if (event?.kind === "approval_requested") {
     return {
       title: tr("Claude Code 等待确认"),
@@ -83,6 +95,16 @@ export async function dispatchDesktopNotification(
   }
   const normalized = normalizeNotificationPreferences(prefs);
   const { title, body } = buildNotificationContent(event, tr);
+  if (event.kind === hostChannelDownKind && nativeAvailable?.()) {
+    // Flash the taskbar button; a window too old to know how gets a
+    // notification instead.
+    try {
+      const flashed = await native("flashTaskbar", {});
+      if (flashed?.flashed) return { delivered: true, flashed: true };
+    } catch {
+      // Fall through to a notification.
+    }
+  }
   if (nativeAvailable?.()) {
     return native("showNotification", {
       id: event.id || "",

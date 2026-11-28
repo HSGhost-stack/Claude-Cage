@@ -84,6 +84,19 @@ type pluginDraftView struct {
 	ExistingVersion string `json:"existing_version,omitempty"`
 	ExistingSource  string `json:"existing_source,omitempty"`
 	Protected       bool   `json:"protected,omitempty"`
+	// ExistingFailed says the installed version failed to load, and why:
+	// this draft replaces it without asking twice.
+	ExistingFailed  bool   `json:"existing_failed,omitempty"`
+	ExistingProblem string `json:"existing_problem,omitempty"`
+	// Declared says the draft declares its tools, which running it on this
+	// computer needs.
+	Declared bool `json:"declared"`
+	// Changes compares the draft with the installed version.
+	Changes *draftChanges `json:"changes,omitempty"`
+	// DevMode says the plugin is installed in development mode: Claude's
+	// later versions that change nothing but code are installed without
+	// review.
+	DevMode bool `json:"dev_mode,omitempty"`
 }
 
 type pluginDraftsListView struct {
@@ -452,7 +465,7 @@ func extractPlainTar(r io.Reader, dst string) error {
 }
 
 func (s *Server) existingPluginSource(name string) (exists bool, ver string, source string, protected bool) {
-	if name == hostCommandsPlugin {
+	if name == hostCommandsPlugin || name == hostSearchPlugin {
 		return true, "", "builtin", true
 	}
 	target := filepath.Join(s.hostPluginDir(), name)
@@ -503,6 +516,12 @@ func (s *Server) getHostPluginDrafts(w http.ResponseWriter, r *http.Request) {
 		if manifest.Kind == hostbridge.KindHost {
 			target, recommended = hostbridge.DraftTargetLocal, hostbridge.KindHost
 		}
+		failed, problem := false, ""
+		if exists {
+			failed, problem = s.installedPluginFailed(sub.Name)
+		}
+		_, declared := manifest.DeclaredTools()
+		origin, found := s.pluginOriginOf(sub.Name)
 		perms := manifest.Permissions
 		if perms == nil {
 			perms = []string{}
@@ -529,6 +548,11 @@ func (s *Server) getHostPluginDrafts(w http.ResponseWriter, r *http.Request) {
 			ExistingVersion: existingVer,
 			ExistingSource:  existingSource,
 			Protected:       protected,
+			ExistingFailed:  failed,
+			ExistingProblem: problem,
+			Declared:        declared || manifest.IsProxy() || len(manifest.ServerCommand()) == 0,
+			Changes:         s.draftChangesFor(filepath.Join(s.draftReviewDir(), sub.Name), manifest),
+			DevMode:         devModeAvailable(origin, found) && origin.Dev,
 		})
 	}
 	jsonReply(w, pluginDraftsListView{Ready: ready, Drafts: views})
@@ -562,7 +586,10 @@ func (s *Server) getHostPluginDraftFile(w http.ResponseWriter, r *http.Request) 
 		Content          string `json:"content,omitempty"`
 		InstalledExists  bool   `json:"installed_exists,omitempty"`
 		InstalledContent string `json:"installed_content,omitempty"`
-		Changed          bool   `json:"changed"`
+		// CompareContent, for extension.json, is the draft's manifest in the
+		// form InstalledContent shows the installed one, for a line diff.
+		CompareContent string `json:"compare_content,omitempty"`
+		Changed        bool   `json:"changed"`
 	}{
 		ID:      id,
 		Path:    rel,
@@ -574,7 +601,18 @@ func (s *Server) getHostPluginDraftFile(w http.ResponseWriter, r *http.Request) 
 	}
 	installedRel := rel
 	if rel == hostbridge.DraftManifestFile {
-		installedRel = hostbridge.ManifestFile
+		// The installed manifest is plugin.json; both are shown as an
+		// extension.json would be, so only real changes differ.
+		if before := s.installedManifest(id); before != nil {
+			reply.InstalledExists = true
+			reply.InstalledContent = draftForm(*before)
+			if normal, ok := normalizedDraftManifest(data); ok {
+				reply.CompareContent = normal
+			}
+			reply.Changed = reply.CompareContent != reply.InstalledContent
+		}
+		jsonReply(w, reply)
+		return
 	}
 	installedPath := filepath.Join(s.hostPluginDir(), id, filepath.FromSlash(installedRel))
 	if info, err := os.Lstat(installedPath); err == nil && info.Mode().IsRegular() && info.Size() <= draftFileViewLimit {
@@ -627,7 +665,10 @@ func (s *Server) installHostPluginDraft(w http.ResponseWriter, r *http.Request) 
 		requestError(w, errors.New("内置核心插件不允许被草稿覆盖"))
 		return
 	}
-	if exists && !body.Replace {
+	// A version that failed to load is replaced by the next one without
+	// asking twice; a default plugin is still confirmed.
+	failed, _ := s.installedPluginFailed(body.ID)
+	if exists && !body.Replace && !failed {
 		requestError(w, errors.New("同名插件已安装，请确认覆盖后再安装"))
 		return
 	}
@@ -636,49 +677,107 @@ func (s *Server) installHostPluginDraft(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// Check if a market plugin shares this name and requires explicit overwrite confirmation.
-	if exists && !body.ConfirmOverwrite {
+	if exists && !body.ConfirmOverwrite && !failed {
 		entries, _, _ := s.hostMarketEntries(r.Context(), false)
 		if slices.ContainsFunc(entries, func(e hostbridge.MarketEntry) bool { return e.Name == body.ID }) {
 			requestError(w, errors.New("覆盖来自插件市场的同名插件需要二次确认"))
 			return
 		}
 	}
-
-	pluginDir := s.hostPluginDir()
-	if err := os.MkdirAll(pluginDir, 0o700); err != nil {
+	installed, err := s.installDraftCopy(r.Context(), body.ID, body.Kind, body.Digest, false)
+	if err != nil {
+		if installed.reload {
+			s.ensureHostToolsIfReady()
+		}
 		requestError(w, err)
 		return
 	}
-	staging, err := os.MkdirTemp(pluginDir, ".installing-draft-*")
-	if err != nil {
+	if err := s.reloadAndVerify(body.ID, installed.aside, installed.undo); err != nil {
 		requestError(w, err)
 		return
+	}
+	s.recordPluginOrigin(body.ID, pluginOriginDraft, installed.kind)
+	s.finishDraftInstall(body.ID)
+	jsonReply(w, s.hostToolsView())
+}
+
+// ensureHostToolsIfReady starts the tools again where installing does.
+func (s *Server) ensureHostToolsIfReady() {
+	s.mu.Lock()
+	ready := s.ready
+	s.mu.Unlock()
+	if ready || !s.hostToolsView().Enabled {
+		s.ensureHostTools()
+	}
+}
+
+// draftInstall is a draft just put in place: the folder of the version it
+// replaced, if any, and how to restore what that version was granted.
+type draftInstall struct {
+	kind  string
+	aside string
+	undo  func()
+	// reload says the tools were stopped and must start again.
+	reload bool
+}
+
+// installDraftCopy installs the copy of a draft the user was shown, after
+// every check loading it would apply: one inside the environment is run
+// there once first. What the user agreed to for the version it replaces is
+// kept where the new version changes nothing it covers (see prepareUpgrade).
+// In development mode (dev) the running tools are left alone; the caller
+// starts them again once the call that submitted the draft is answered.
+func (s *Server) installDraftCopy(ctx context.Context, id, kind, digest string, dev bool) (draftInstall, error) {
+	result := draftInstall{kind: kind}
+	if !hostbridge.ValidPluginName(id) {
+		return result, errors.New("插件名称无效")
+	}
+	pluginDir := s.hostPluginDir()
+	if err := os.MkdirAll(pluginDir, 0o700); err != nil {
+		return result, err
+	}
+	staging, err := os.MkdirTemp(pluginDir, ".installing-draft-*")
+	if err != nil {
+		return result, err
 	}
 	defer os.RemoveAll(staging)
 
 	// Install the copy the user was shown, never a fresh read: the
 	// environment may have rewritten its folder since.
-	reviewed, err := s.reviewedDraftDir(body.ID, body.Digest)
+	reviewed, err := s.reviewedDraftDir(id, digest)
 	if err != nil {
-		requestError(w, err)
-		return
+		return result, err
 	}
 	if err := copyPlainTree(reviewed, staging); err != nil {
-		requestError(w, errors.New("读取草稿失败："+err.Error()))
-		return
+		return result, errors.New("读取草稿失败：" + err.Error())
 	}
-	if _, copied, err := draftTree(staging); err != nil || copied != body.Digest {
-		requestError(w, errors.New("草稿在审核后发生了变化，请刷新待审核草稿并重新查看"))
-		return
+	if _, copied, err := draftTree(staging); err != nil || copied != digest {
+		return result, errors.New("草稿在审核后发生了变化，请刷新待审核草稿并重新查看")
 	}
-	_, manifestBytes, err := hostbridge.ValidateDraftDir(staging, body.ID, body.Kind, "")
+	manifest, manifestBytes, err := hostbridge.ValidateDraftDir(staging, id, kind, "")
 	if err != nil {
-		requestError(w, errors.New("草稿校验失败："+err.Error()))
-		return
+		if errors.Is(err, hostbridge.ErrNoDeclaration) {
+			return result, errors.New("草稿校验失败：在这台电脑上运行的插件必须在清单里声明它的工具，请让 Claude 用 plugin_validate 的 update_declaration 生成声明后重新提交")
+		}
+		return result, errors.New("草稿校验失败：" + err.Error())
+	}
+	result.kind = manifest.Kind
+	// A forwarded service is reached once and its tools checked; one that is
+	// not running yet is checked once it is (the plugin waits for it).
+	if err := s.checkProxyInstall(ctx, manifest); err != nil {
+		return result, errors.New("转接的服务没有通过检查：" + err.Error())
+	}
+	// A plugin inside the environment is run there once and checked as
+	// loading it will be; one on this computer has its declaration checked,
+	// and its first start, after this review, compares what it offers.
+	check, cancel := context.WithTimeout(ctx, draftLoadTimeout)
+	_, checkErr := s.checkDraftLoad(check, staging, manifest)
+	cancel()
+	if checkErr != nil {
+		return result, errors.New("插件没有通过加载检查：" + forUser(checkErr))
 	}
 	if err := os.WriteFile(filepath.Join(staging, hostbridge.ManifestFile), manifestBytes, 0o644); err != nil {
-		requestError(w, err)
-		return
+		return result, err
 	}
 	// Remove the neutral draft manifest so the installed folder matches the
 	// standard plugin layout cleanly.
@@ -686,51 +785,46 @@ func (s *Server) installHostPluginDraft(w http.ResponseWriter, r *http.Request) 
 
 	// Run a final integrity pass with ArchivePlugin (re-checks manifest, size,
 	// file count, and absence of symlinks).
-	if _, _, err := hostbridge.ArchivePlugin(staging, body.ID); err != nil {
-		requestError(w, errors.New("草稿打包校验失败："+err.Error()))
-		return
+	if _, _, err := hostbridge.ArchivePlugin(staging, id); err != nil {
+		return result, errors.New("草稿打包校验失败：" + err.Error())
 	}
 
-	target := filepath.Join(pluginDir, body.ID)
-	aside := ""
-	if exists {
+	target := filepath.Join(pluginDir, id)
+	_, statErr := os.Lstat(target)
+	exists := statErr == nil
+	before := s.installedManifest(id)
+	if exists && !dev {
 		s.closeHostTools()
-		if aside, err = s.setAsideHostPlugin(body.ID); err != nil {
-			requestError(w, err)
-			return
+		result.reload = true
+	}
+	// "Always allow" is kept only while the new version runs in the same
+	// place with the same permissions; settings only while their ids,
+	// variables and types are the same.
+	_, _, undo := s.prepareUpgrade(id, before, manifest)
+	result.undo = undo
+	if exists {
+		if result.aside, err = s.setAsideHostPlugin(id); err != nil {
+			undo()
+			return result, err
 		}
 	}
 	if err := os.Rename(staging, target); err != nil {
-		if aside != "" {
-			_ = os.Rename(aside, target)
+		if result.aside != "" {
+			_ = os.Rename(result.aside, target)
 		}
-		requestError(w, err)
-		return
+		undo()
+		return result, err
 	}
+	_ = s.recordHostPluginOn(id, true)
+	return result, nil
+}
 
-	// Security invariant: installing or replacing a plugin from a draft ALWAYS
-	// revokes any previous "always allow" grant for that plugin name, even when
-	// declared permissions did not change.
-	_ = s.hostGrantStore().revokePlugin(body.ID)
-	// What the user entered for the plugin it replaces, secrets included, was
-	// entered for that program and is not handed to this one.
-	if exists {
-		s.forgetPluginSettings(body.ID)
+// finishDraftInstall removes the submission of a draft now installed.
+func (s *Server) finishDraftInstall(id string) {
+	_ = os.RemoveAll(filepath.Join(s.draftReviewDir(), id))
+	if err := s.discardSubmittedDraft(s.lifetimeContext(), id); err != nil {
+		diagnostics.Log("warn", "host-tools", fmt.Sprintf("discard installed draft %s error=%v", id, err))
 	}
-	_ = s.recordHostPluginOn(body.ID, true)
-	_ = os.RemoveAll(filepath.Join(s.draftReviewDir(), body.ID))
-	if err := s.discardSubmittedDraft(r.Context(), body.ID); err != nil {
-		diagnostics.Log("warn", "host-tools", fmt.Sprintf("discard installed draft %s error=%v", body.ID, err))
-	}
-
-	s.closeHostTools()
-	s.mu.Lock()
-	ready := s.ready
-	s.mu.Unlock()
-	if ready || !s.hostToolsView().Enabled {
-		s.ensureHostTools()
-	}
-	jsonReply(w, s.hostToolsView())
 }
 
 func (s *Server) discardHostPluginDraft(w http.ResponseWriter, r *http.Request) {

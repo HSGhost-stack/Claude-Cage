@@ -1,0 +1,1 @@
+$v = 2; switch ($v) { 1 { "one" } 2 { svn info } default { "x" } }

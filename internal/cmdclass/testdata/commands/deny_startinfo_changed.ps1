@@ -1,0 +1,1 @@
+$i = New-Object Diagnostics.ProcessStartInfo 'C:\Program Files\SVN\bin\svn.exe','status'; $i.FileName = $args[0]; [Diagnostics.Process]::Start($i)

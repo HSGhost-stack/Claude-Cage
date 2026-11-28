@@ -397,7 +397,7 @@ func (b *workspaceControlBridge) handleExtensions(w http.ResponseWriter, r *http
 	switch body.Action {
 	case "enable", "disable":
 		targetName := resolveExtensionAlias(body.Name)
-		if targetName == hostCommandsPlugin {
+		if targetName == hostCommandsPlugin || targetName == hostSearchPlugin {
 			http.Error(w, "built-in core tools cannot be changed by this action", http.StatusForbidden)
 			return
 		}

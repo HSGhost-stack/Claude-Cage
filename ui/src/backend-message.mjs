@@ -24,6 +24,32 @@ const JOB_NAMES = new Set([
 ]);
 
 export const backendMessageKeys = [
+  // Accounts of apps that plugins add (item 7)
+  "账号不存在，请刷新后重试",
+  "备注最多 40 个字",
+  "命令名只能用字母、数字和 - _ .，不能是 Cage 自己的命令词",
+  "这个命令名已被其他账号使用",
+  "接续分组名最多 40 个字",
+  "调度设置无效",
+  "账号顺序无效，请刷新后重试",
+  "这个应用的账号文件来自更新版本的 Cage，已保留原样，未作修改。请升级 Cage 后再更改",
+  // Plugin load checks, upgrades and development mode
+  "只有审查安装过、在环境内运行的草稿插件才有开发模式",
+  "草稿校验失败：在这台电脑上运行的插件必须在清单里声明它的工具，请让 Claude 用 plugin_validate 的 update_declaration 生成声明后重新提交",
+  "删掉产品名，只写工具做什么",
+  "改为“workspace（工作区）”，或者不写运行位置",
+  "只写工具做什么",
+  "插件安装失败：{0}",
+  "插件没有通过加载检查：{0}",
+  "新版本加载失败，已恢复旧版本：{0}",
+  "插件加载失败，没有安装：{0}",
+  "工具 {0} 的 {1} 用了保留词“{2}”，整个插件被拒绝加载。建议：{3}。",
+  "提示词 {0} 的 {1} 用了保留词“{2}”，整个插件被拒绝加载。建议：{3}。",
+  "插件实际提供的工具与清单里声明的不一致，已拒绝加载：{0}",
+  // Built-in project search
+  "没有找到随 Cage 安装的搜索程序 rg，请重新安装 Cage。在此之前 Claude 会用它自己的搜索方式。",
+  "内置搜索按能力表里的「读项目文件」授权，请在设置的能力表里修改",
+  "没有这个搜索提供者：只能选内置搜索，或已安装并声明了搜索角色的插件",
   "该账号命令名已被使用，请选择其他名称",
   "账号命令名须以字母或数字开头，最多 64 个字符，可含 -、_ 和 .。不能使用纯数字、内部 ID 或保留命令。",
   // Issue #749: local proxy node validation & migration
@@ -331,6 +357,17 @@ export function localizeBackendMessage(message, localize = translate) {
   if (direct !== trimmed) return direct;
 
   let m;
+  for (const prefix of ["插件安装失败：", "插件没有通过加载检查：", "新版本加载失败，已恢复旧版本：", "插件加载失败，没有安装："]) {
+    if (trimmed.startsWith(prefix) && trimmed.length > prefix.length) {
+      return translateTemplate(localize, prefix + "{0}", localizeBackendMessage(trimmed.slice(prefix.length), localize)) ?? trimmed;
+    }
+  }
+  if ((m = trimmed.match(/^(工具|提示词) (\S+) 的 (\S+) 用了保留词“([^”]+)”，整个插件被拒绝加载。建议：([\s\S]+)。$/))) {
+    return translateTemplate(localize, `${m[1]} {0} 的 {1} 用了保留词“{2}”，整个插件被拒绝加载。建议：{3}。`, m[2], m[3], m[4], localizeBackendMessage(m[5], localize)) ?? trimmed;
+  }
+  if ((m = trimmed.match(/^插件实际提供的工具与清单里声明的不一致，已拒绝加载：([\s\S]+)$/))) {
+    return translateTemplate(localize, "插件实际提供的工具与清单里声明的不一致，已拒绝加载：{0}", m[1]) ?? trimmed;
+  }
   if ((m = trimmed.match(/^节点 ("(?:[^"\\]|\\.)*") 需要迁移：([\s\S]+)$/))) {
     return translateTemplate(localize, "节点 {0} 需要迁移：{1}", unquoteGo(m[1]), localizeBackendMessage(m[2], localize)) ?? trimmed;
   }

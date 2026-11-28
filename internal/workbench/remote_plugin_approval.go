@@ -124,7 +124,8 @@ func (c *remoteApprovalConn) ask(ctx context.Context, prompt remoteApprovalPromp
 		c.mu.Unlock()
 	}()
 
-	timeoutSec := int(hostApprovalWait / time.Second)
+	// The asking side gives the time left; the client keeps to it.
+	timeoutSec := int(maxHostApprovalWait / time.Second)
 	if deadline, ok := ctx.Deadline(); ok {
 		if remaining := int(time.Until(deadline).Seconds()); remaining > 0 && remaining < timeoutSec {
 			timeoutSec = remaining
@@ -510,7 +511,10 @@ func serveRemoteApprovalOnce(ctx context.Context, session *remotehost.Session, h
 				_ = send(approvalFrame{Type: "answer", ID: frame.ID, Scope: "deny", Answered: true})
 				continue
 			}
-			wait := hostApprovalWait
+			wait := defaultHostApprovalWait
+			if frame.TimeoutSec > 0 {
+				wait = maxHostApprovalWait
+			}
 			if frame.TimeoutSec > 0 && time.Duration(frame.TimeoutSec)*time.Second < wait {
 				wait = time.Duration(frame.TimeoutSec) * time.Second
 			}

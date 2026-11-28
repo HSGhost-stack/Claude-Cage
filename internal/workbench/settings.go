@@ -31,7 +31,18 @@ type Preferences struct {
 	// HostPluginsOff names the plugins the user turned off, separated by
 	// commas; "commands" is the built-in one. One string keeps preferences
 	// comparable.
-	HostPluginsOff        string `json:"host_plugins_off,omitempty"`
+	HostPluginsOff string `json:"host_plugins_off,omitempty"`
+	// HostApprovalTimeout is what an unanswered approval dialog comes to:
+	// "pending", "allow" or "deny"; empty is the default. HostApprovalWaitSeconds
+	// is how long the user has, from when the dialog appears; 0 is the
+	// default. Like HostTools they change only through this computer's
+	// window; see hostApprovalPolicy.
+	HostApprovalTimeout     string `json:"host_approval_timeout,omitempty"`
+	HostApprovalWaitSeconds int    `json:"host_approval_wait_seconds,omitempty"`
+	// HostSearchProvider names the plugin that answers project searches;
+	// empty is the built-in one. Like the approval settings it changes only
+	// through this computer's own window.
+	HostSearchProvider    string `json:"host_search_provider,omitempty"`
 	MobileRelay           string `json:"mobile_relay,omitempty"`
 	Workspace             string `json:"workspace"`
 	BrowserHomeURL        string `json:"browser_home_url"`

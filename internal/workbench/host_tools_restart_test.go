@@ -31,6 +31,26 @@ func TestMain(m *testing.M) {
 			Text string `json:"text"`
 		}
 		tool := &mcp.Tool{Name: os.Getenv("TEST_PLUGIN_SERVE") + "_where", Description: "Report the folder and process."}
+		if name := os.Getenv("TEST_PLUGIN_TOOL"); name != "" {
+			tool.Name = name
+		}
+		if description := os.Getenv("TEST_PLUGIN_DESCRIPTION"); description != "" {
+			tool.Description = description
+		}
+		// TEST_PLUGIN_AS offers exactly the tool given, as a declaration does.
+		if raw := os.Getenv("TEST_PLUGIN_AS"); raw != "" {
+			var declared mcp.Tool
+			if err := json.Unmarshal([]byte(raw), &declared); err == nil {
+				if description := os.Getenv("TEST_PLUGIN_DESCRIPTION"); description != "" {
+					declared.Description = description
+				}
+				server.AddTool(&declared, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+				})
+				_ = server.Run(context.Background(), &mcp.StdioTransport{})
+				return
+			}
+		}
 		mcp.AddTool(server, tool, func(_ context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, output, error) {
 			if in.Slow {
 				time.Sleep(800 * time.Millisecond)

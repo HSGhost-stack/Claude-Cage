@@ -1,0 +1,1 @@
+Set-Content -Path D:\other\x.txt -Value hi
