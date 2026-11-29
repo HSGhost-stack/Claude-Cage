@@ -50,7 +50,7 @@ internal static class CliUpdateTests
         Check(await active == 0, "EOF failed to release the CLI update");
         var states = Frames(owner);
         Check(states.Select(s => s.Text("phase")).SequenceEqual(["ready", "canceled"]), "EOF committed or lost a terminal state");
-        Check(states[0].GetProperty("officialUpgrade").GetBoolean(), "official replacement confirmation lost");
+        Check(!states[0].GetProperty("officialUpgrade").GetBoolean(), "a fork update announced a switch to the official release");
         Check(updater.Handle("status").GetValueOrDefault("phase") as string == "ready", "disconnect discarded a GUI-prepared verified update");
         using var progress = new MemoryStream();
         await CliUpdate.Write(progress, new() { ["phase"] = "downloading", ["receivedBytes"] = 3L, ["totalBytes"] = 9L, ["archivePath"] = "private", ["sha256"] = "private" });

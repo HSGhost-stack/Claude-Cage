@@ -1,0 +1,106 @@
+name: Publish the fork's Windows release
+# Run by hand from the Actions page on main. It sets the version, builds and
+# tests the Windows installer, signs SHA256SUMS with the update key
+# (repository secret CAGE_UPDATE_SIGNING_KEY) and publishes a GitHub release
+# that installed builds of this fork take as their update.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: New version, x.y.z, higher than every earlier release
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: fork-windows-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'HSGhost-stack/Claude-Cage' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Check the version and the update key
+        env:
+          CAGE_UPDATE_SIGNING_KEY: ${{ secrets.CAGE_UPDATE_SIGNING_KEY }}
+        run: |
+          $v = $env:RELEASE_VERSION
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "The version must be x.y.z, not '$v'." }
+          if (git tag --list "v$v") { throw "v$v is already released." }
+          $current = (Get-Content -LiteralPath VERSION -Raw).Trim() -replace '-.*$', ''
+          if ([version]$v -lt [version]$current) { throw "v$v is lower than VERSION $current." }
+          foreach ($tag in @(git tag --list 'v*')) {
+            $released = $tag.Substring(1) -replace '-.*$', ''
+            if ($released -match '^\d+\.\d+\.\d+$' -and [version]$released -ge [version]$v) { throw "v$v is not higher than the released $tag." }
+          }
+          if (-not $env:CAGE_UPDATE_SIGNING_KEY) { throw 'Add the CAGE_UPDATE_SIGNING_KEY repository secret first.' }
+          $key = [System.Security.Cryptography.ECDsa]::Create()
+          $key.ImportFromPem($env:CAGE_UPDATE_SIGNING_KEY)
+          $catalog = Get-Content -LiteralPath internal/appupdate/catalog/catalog.go -Raw
+          if ($catalog -notmatch 'var UpdateKey = `([^`]*)`') { throw 'UpdateKey is missing from catalog.go.' }
+          $built = ($Matches[1] -replace "`r", '').Trim()
+          $secret = ($key.ExportSubjectPublicKeyInfoPem() -replace "`r", '').Trim()
+          if (-not $built) { throw 'Put the update public key into UpdateKey in catalog.go first.' }
+          if ($built -ne $secret) { throw 'The signing key secret does not belong to the public key built into the app.' }
+      - name: Set the version on main
+        run: |
+          node scripts/fork-set-version.mjs $env:RELEASE_VERSION
+          node scripts/check-version.mjs
+          git diff --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -am "Version $env:RELEASE_VERSION"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not commit the version.' }
+            git push origin HEAD:main
+            if ($LASTEXITCODE -ne 0) { throw 'Could not push the version to main.' }
+          }
+          "CAGE_BUILD_REF=$((git rev-parse HEAD).Trim())" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: ./.github/actions/windows-toolchain
+        with:
+          setup-caches: false
+      - name: Build, test and install the Windows package
+        run: ./scripts/ci-windows-build.ps1
+      - name: Sign the checksum list
+        env:
+          CAGE_UPDATE_SIGNING_KEY: ${{ secrets.CAGE_UPDATE_SIGNING_KEY }}
+        run: |
+          $v = $env:RELEASE_VERSION
+          $built = "_output/releases/$v/windows/Cage-$v-windows-amd64-setup-unsigned.exe"
+          if (-not (Test-Path -LiteralPath $built -PathType Leaf)) { throw "The build left no $built." }
+          $out = Join-Path $env:RUNNER_TEMP 'fork-release'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $name = "Cage-$v-windows-amd64-setup.exe"
+          Copy-Item -LiteralPath $built -Destination (Join-Path $out $name)
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $out $name)).Hash.ToLowerInvariant()
+          $sums = Join-Path $out 'SHA256SUMS'
+          [IO.File]::WriteAllText($sums, "$hash  $name`n")
+          $key = [System.Security.Cryptography.ECDsa]::Create()
+          $key.ImportFromPem($env:CAGE_UPDATE_SIGNING_KEY)
+          $bytes = [IO.File]::ReadAllBytes($sums)
+          $format = [System.Security.Cryptography.DSASignatureFormat]::Rfc3279DerSequence
+          $sha256 = [System.Security.Cryptography.HashAlgorithmName]::SHA256
+          $signature = $key.SignData($bytes, $sha256, $format)
+          if (-not $key.VerifyData($bytes, $signature, $sha256, $format)) { throw 'The new signature does not verify.' }
+          [IO.File]::WriteAllBytes((Join-Path $out 'SHA256SUMS.sig'), $signature)
+          Get-ChildItem -LiteralPath $out | Format-Table Name, Length
+          "RELEASE_FILES=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = $env:RELEASE_VERSION
+          $files = Get-ChildItem -LiteralPath $env:RELEASE_FILES | ForEach-Object FullName
+          $notes = "Windows 安装包。已安装的 Cage 会在应用内提示更新；首次安装请下载 Cage-$v-windows-amd64-setup.exe 并以交互方式运行。SHA256SUMS 由更新密钥签名（SHA256SUMS.sig）。"
+          gh release create "v$v" @files --target $env:CAGE_BUILD_REF --title "Cage $v" --notes $notes
+          if ($LASTEXITCODE -ne 0) { throw 'Could not publish the release.' }

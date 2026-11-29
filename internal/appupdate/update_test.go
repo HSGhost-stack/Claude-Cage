@@ -3,7 +3,12 @@ package appupdate
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -128,16 +133,16 @@ func TestChecksumListMustAgreeAndBelongToSameRelease(t *testing.T) {
 	a := r.Assets[0]
 	c := candidate{Version: "0.2.0", Archive: a, Checksums: asset{Name: "SHA256SUMS", URL: "https://github.com/" + repository + "/releases/download/v0.2.0/SHA256SUMS"}}
 	valid := strings.Repeat("a", 64) + "  " + a.Name + "\n"
-	if _, err := releaseDigest(context.Background(), responseClient(valid, 200), c); err != nil {
+	if _, _, err := releaseDigest(context.Background(), responseClient(valid, 200), c); err != nil {
 		t.Fatal(err)
 	}
 	for _, body := range []string{strings.Repeat("b", 64) + "  " + a.Name, valid + valid, "invalid"} {
-		if _, err := releaseDigest(context.Background(), responseClient(body, 200), c); err == nil {
+		if _, _, err := releaseDigest(context.Background(), responseClient(body, 200), c); err == nil {
 			t.Fatal("invalid list passed")
 		}
 	}
 	c.Checksums.URL = "https://github.com/" + repository + "/releases/download/v0.1.0/SHA256SUMS"
-	if _, err := releaseDigest(context.Background(), responseClient(valid, 200), c); err == nil {
+	if _, _, err := releaseDigest(context.Background(), responseClient(valid, 200), c); err == nil {
 		t.Fatal("cross-version list passed")
 	}
 }
@@ -152,5 +157,66 @@ func TestPrivateReleaseAndMissingProxyDoNotReportCurrent(t *testing.T) {
 	var output bytes.Buffer
 	if code := Run(filepath.Join(t.TempDir(), "config.json"), []string{"check"}, &output); code == 0 || strings.Contains(output.String(), `"phase":"current"`) {
 		t.Fatal(code, output.String())
+	}
+}
+
+// With an update key, a release is taken only with a checksum list that key
+// signed: an unsigned, re-signed or altered list stops the update.
+func TestUpdateKeySignsTheChecksumList(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spki, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	saved := catalog.UpdateKey
+	catalog.UpdateKey = string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: spki}))
+	defer func() { catalog.UpdateKey = saved }()
+
+	name := "Cage-0.2.3-windows-amd64-setup.exe"
+	base := "https://github.com/" + repository + "/releases/download/v0.2.3/"
+	list := strings.Repeat("c", 64) + "  " + name + "\n"
+	sign := func(k *ecdsa.PrivateKey, b string) string {
+		digest := sha256.Sum256([]byte(b))
+		sig, err := ecdsa.SignASN1(rand.Reader, k, digest[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(sig)
+	}
+	serve := func(files map[string]string) *http.Client {
+		return &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			body, ok := files[r.URL.String()]
+			status := 200
+			if !ok {
+				status = 404
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), ContentLength: -1, Request: r}, nil
+		})}
+	}
+	c := candidate{Version: "0.2.3",
+		Archive:   asset{Name: name, URL: base + name, Size: 3, State: "uploaded"},
+		Checksums: asset{Name: "SHA256SUMS", URL: base + "SHA256SUMS"},
+		Signature: asset{Name: catalog.SignatureName, URL: base + catalog.SignatureName}}
+	digest, signed, err := releaseDigest(context.Background(), serve(map[string]string{c.Checksums.URL: list, c.Signature.URL: sign(key, list)}), c)
+	if err != nil || !signed || digest != strings.Repeat("c", 64) {
+		t.Fatalf("signed list: %q %v %v", digest, signed, err)
+	}
+	other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	for label, files := range map[string]map[string]string{
+		"other key": {c.Checksums.URL: list, c.Signature.URL: sign(other, list)},
+		"altered":   {c.Checksums.URL: strings.Repeat("d", 64) + "  " + name + "\n", c.Signature.URL: sign(key, list)},
+		"no sig":    {c.Checksums.URL: list},
+	} {
+		if _, _, err := releaseDigest(context.Background(), serve(files), c); err == nil {
+			t.Fatalf("%s: accepted", label)
+		}
+	}
+	unsignedRelease := release{Tag: "v0.2.3", Assets: []asset{c.Archive, {Name: "SHA256SUMS", URL: base + "SHA256SUMS", Size: 80, State: "uploaded"}}}
+	if got, err := catalog.Select([]release{unsignedRelease}, "0.2.2", "windows", "amd64"); err != nil || got != nil {
+		t.Fatalf("release without a signature offered: %#v %v", got, err)
+	}
+	unsignedRelease.Assets = append(unsignedRelease.Assets, asset{Name: catalog.SignatureName, URL: base + catalog.SignatureName, Size: 72, State: "uploaded"})
+	if got, err := catalog.Select([]release{unsignedRelease}, "0.2.2", "windows", "amd64"); err != nil || got == nil || got.Signature.URL == "" {
+		t.Fatalf("signed release not offered: %#v %v", got, err)
 	}
 }

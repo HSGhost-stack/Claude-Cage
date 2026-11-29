@@ -52,9 +52,9 @@ internal static class UpdateInstaller
             string targetPublisher;
             if (plan.UnsignedSource)
             {
-                if (!string.Equals(plan.Publisher, Authenticode.OfficialPublisherKey, StringComparison.Ordinal))
+                if (!string.Equals(plan.Publisher, Authenticode.UpdateKeyPublisher, StringComparison.Ordinal))
                     throw new IOException("安装计划发布者不匹配");
-                targetPublisher = Authenticode.OfficialPublisherKey;
+                targetPublisher = Authenticode.UpdateKeyPublisher;
             }
             else
             {

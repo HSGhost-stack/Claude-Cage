@@ -79,7 +79,8 @@ internal sealed class AppUpdater : IDisposable
     private void Ready(InstallPlan plan)
     {
         state["latestVersion"] = plan.Version;
-        state["officialUpgrade"] = plan.UnsignedSource;
+        // Updates stay on this fork; none switches to another publisher.
+        state["officialUpgrade"] = false;
         Change("ready", "更新已下载，请保存工作并手动停止环境后安装", true);
     }
 
@@ -109,7 +110,7 @@ internal sealed class AppUpdater : IDisposable
             Change("manual", "当前 Windows 程序未签名或签名无法验证，请从官方发布页下载安装包，退出 Cage 后安装到原位置；配置、凭据、项目和虚拟机磁盘会保留。");
         else
         {
-            state["officialUpgrade"] = record.Text("phase") != "current" && unsignedSource;
+            state["officialUpgrade"] = false;
             Publish();
         }
     }
@@ -213,10 +214,10 @@ internal sealed class AppUpdater : IDisposable
         var started = false;
         try
         {
-            // Signed installs pin strictly to their own certificate. Eligible
-            // unsigned source builds installed via the Cage installer may
-            // upgrade in-place to the pinned official signed release; all other
-            // unsigned builds fall back to manual download without auto-replacing.
+            // Signed installs pin strictly to their own certificate. Unsigned
+            // builds installed via the Cage installer update from this fork's
+            // releases, verified by its update key (see UpdateKeyPublisher);
+            // all other unsigned builds fall back to manual download.
             string? publisher = null;
             var unsignedSource = false;
             try { publisher = await Task.Run(readPublisher, token); }
@@ -225,7 +226,7 @@ internal sealed class AppUpdater : IDisposable
                 report?.Invoke("Windows publisher check failed: " + error.Message);
                 if (await Task.Run(canUpgradeUnsigned, token))
                 {
-                    publisher = Authenticode.OfficialPublisherKey;
+                    publisher = Authenticode.UpdateKeyPublisher;
                     unsignedSource = true;
                 }
             }
@@ -262,6 +263,8 @@ internal sealed class AppUpdater : IDisposable
             if (result != "downloaded" || checkOnly || publisher == null) throw new IOException("未能取得完整的更新安装包");
             archive = UpdatePolicy.DownloadPath(last.Text("archivePath"), Root);
             var version = last.Text("latestVersion"); var digest = last.Text("sha256");
+            if (unsignedSource && last.Text("verifiedBy") != "update-key")
+                throw new IOException("更新包的校验清单没有通过更新密钥签名验证，原应用已保留");
             if (!UpdatePolicy.IsNewer(version, Version)) throw new IOException("安装包版本无效或不高于当前版本");
             cancellation.CancelAfter(TimeSpan.FromMinutes(25));
             Change("verifying", "正在验证 Windows 签名和安装包内容");
@@ -296,14 +299,14 @@ internal sealed class AppUpdater : IDisposable
         var token = cancellation.Token;
         Process? helper = null;
         var helperPath = Path.Combine(Root, "helper-" + Guid.NewGuid() + ".exe");
-        state["officialUpgrade"] = prepared.UnsignedSource;
+        state["officialUpgrade"] = false;
         Change("installing", "正在准备安装更新");
         try
         {
             // Validate the destination before stopping a running environment.
             UpdatePolicy.PlainPath(prepared.Target);
             UpdateRecovery.EnsureNoPendingTransaction(prepared.Target);
-            if (prepared.UnsignedSource && !string.Equals(prepared.Publisher, Authenticode.OfficialPublisherKey, StringComparison.Ordinal))
+            if (prepared.UnsignedSource && !string.Equals(prepared.Publisher, Authenticode.UpdateKeyPublisher, StringComparison.Ordinal))
                 throw new IOException("安装计划发布者不匹配");
             Directory.CreateDirectory(Root); UpdatePolicy.PlainPath(Root);
             File.Copy(Environment.ProcessPath!, helperPath);

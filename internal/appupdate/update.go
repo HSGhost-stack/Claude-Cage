@@ -60,7 +60,11 @@ type State struct {
 	RetryAt        string `json:"retryAt"`
 	ArchivePath    string `json:"archivePath,omitempty"`
 	SHA256         string `json:"sha256,omitempty"`
-	selected       *candidate // original catalog entry, never accepted from JSON or flags
+	// VerifiedBy is "update-key" when SHA256 comes from a checksum list
+	// whose signature by the update key was verified. The native App
+	// installs an unsigned build's update only then.
+	VerifiedBy string     `json:"verifiedBy,omitempty"`
+	selected   *candidate // original catalog entry, never accepted from JSON or flags
 }
 
 // Check uses the same release channel and transport as the native updaters.
@@ -148,7 +152,7 @@ func Run(configPath string, args []string, output io.Writer) int {
 
 func fetchArchive(ctx context.Context, client *http.Client, configPath string, c candidate, localName string, state State, report func(State)) (State, error) {
 	metadata, cancel := context.WithTimeout(ctx, metadataTimeout)
-	digest, err := releaseDigest(metadata, client, c)
+	digest, signed, err := releaseDigest(metadata, client, c)
 	cancel()
 	if err != nil {
 		return state, err
@@ -184,6 +188,9 @@ func fetchArchive(ctx context.Context, client *http.Client, configPath string, c
 		return state, err
 	}
 	state.Phase, state.Message, state.ArchivePath, state.SHA256 = "downloaded", "下载摘要已校验，正在验证应用", archive, digest
+	if signed {
+		state.VerifiedBy = "update-key"
+	}
 	return state, nil
 }
 
@@ -320,23 +327,49 @@ func findRelease(ctx context.Context, client *http.Client, current string) (*can
 	return catalog.Select(releases, current, runtime.GOOS, runtime.GOARCH)
 }
 
-func releaseDigest(ctx context.Context, client *http.Client, c candidate) (string, error) {
+// releaseDigest is the archive's SHA-256 from the release's checksum list.
+// signed says the list's signature by the update key was verified, which a
+// build with an update key requires.
+func releaseDigest(ctx context.Context, client *http.Client, c candidate) (digest string, signed bool, err error) {
 	if c.Checksums.URL == "" {
-		return c.SHA256(nil)
+		if catalog.UpdateKey != "" {
+			return "", false, errors.New("发行版本缺少签名的校验清单")
+		}
+		digest, err = c.SHA256(nil)
+		return digest, false, err
 	}
-	u, err := url.Parse(c.Checksums.URL)
+	b, err := releaseFile(ctx, client, c, c.Checksums.URL, 64<<10)
+	if err != nil {
+		return "", false, err
+	}
+	if catalog.UpdateKey != "" {
+		if c.Signature.URL == "" {
+			return "", false, errors.New("发行版本缺少校验清单的签名")
+		}
+		sig, err := releaseFile(ctx, client, c, c.Signature.URL, 1<<10)
+		if err != nil {
+			return "", false, err
+		}
+		if err = catalog.VerifyChecksums(b, sig); err != nil {
+			return "", false, err
+		}
+		signed = true
+	}
+	digest, err = c.SHA256(b)
+	return digest, signed && err == nil, err
+}
+
+// releaseFile reads a small asset of the candidate's own release.
+func releaseFile(ctx context.Context, client *http.Client, c candidate, raw string, limit int64) ([]byte, error) {
+	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() != "github.com" || !strings.HasPrefix(u.Path, "/"+repository+"/releases/download/v"+c.Version+"/") {
-		return "", errors.New("校验清单不属于同一发行版本")
+		return nil, errors.New("校验清单不属于同一发行版本")
 	}
-	resp, err := request(ctx, client, c.Checksums.URL)
+	resp, err := request(ctx, client, raw)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	b, err := limitedBody(resp, 64<<10)
-	if err != nil {
-		return "", err
-	}
-	return c.SHA256(b)
+	return limitedBody(resp, limit)
 }
 
 // download continues a partial file of the same digest and retries dropped
