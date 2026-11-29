@@ -53,8 +53,17 @@ type proxyInput struct {
 	// Action may repeat the operation named by the request path, which
 	// scripted callers tend to send (#763); a different value is rejected.
 	Action string `json:"action"`
-	// DisconnectRoute confirms a refresh that removes a hop of the route.
-	DisconnectRoute bool `json:"disconnect_route"`
+	// ConfirmRefresh identifies the failed job whose subscription was reviewed.
+	ConfirmRefresh string `json:"confirm_refresh"`
+}
+
+// Keep only the last manually requested conflicting refresh in memory. Its
+// subscription can contain node credentials and must not be sent to the UI.
+type pendingProxyRefresh struct {
+	jobID, sourceID, sourceURL, revision string
+	updated                              time.Time
+	data                                 []byte
+	usage                                string
 }
 
 func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
@@ -204,6 +213,9 @@ var proxyCoreActions = map[string]bool{"import": true, "import-local": true, "re
 // workbench keep their wording, and translation. Checks against saved sources
 // and nodes stay in changeProxy, which runs serialized with other operations.
 func checkProxyInput(action string, in proxyInput) error {
+	if in.ConfirmRefresh != "" && (action != "refresh" || in.Content != "" || in.URL != "" || in.HostDownload) {
+		return errors.New("确认更新时仅需提供来源 id 和首次更新的作业 confirm_refresh")
+	}
 	switch action {
 	case "import":
 		if in.ID != "" {
@@ -328,7 +340,12 @@ func (s *Server) subscriptionClient(host bool) (*http.Client, error) {
 		return nil
 	}}, nil
 }
-func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64) error {
+func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64) (result error) {
+	// A later manual mutation supersedes any outstanding confirmation.
+	// Automatic refreshes compare the source timestamp and applied revision below.
+	if resumeVersion != nil && in.ConfirmRefresh == "" {
+		s.pendingProxyRefresh = nil
+	}
 	p, err := managedproxy.Load(s.profile)
 	if err != nil {
 		return err
@@ -481,7 +498,19 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 				return errors.New("订阅来源不存在")
 			}
 			src := p.Sources[index]
-			if src.URL == "" {
+			if in.ConfirmRefresh != "" {
+				pending := s.pendingProxyRefresh
+				if pending == nil || pending.jobID != in.ConfirmRefresh || pending.sourceID != src.ID ||
+					pending.sourceURL != src.URL || !pending.updated.Equal(src.Updated) || pending.revision != p.Revision {
+					return errors.New("这次更新的确认已过期，请重新更新来源")
+				}
+				data, usage = pending.data, pending.usage
+				defer func() {
+					if result == nil {
+						s.pendingProxyRefresh = nil
+					}
+				}()
+			} else if src.URL == "" {
 				// A local source is updated from new YAML in place. The source ID
 				// and node names keep node IDs, selection and exit bindings (#507).
 				if strings.TrimSpace(in.Content) == "" {
@@ -498,7 +527,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 				in.ID = ""
 			}
 		}
-		if in.URL != "" && action != "import-local" {
+		if in.URL != "" && action != "import-local" && in.ConfirmRefresh == "" {
 			s.setMessage("正在下载节点订阅…")
 			client, e := s.subscriptionClient(in.HostDownload)
 			if e != nil {
@@ -517,12 +546,20 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			}
 		}
 		importSource := p.ImportWithPruned
-		if action == "refresh" && in.DisconnectRoute {
+		if action == "refresh" && in.ConfirmRefresh != "" {
 			// The subscription is already downloaded through the current route;
 			// the network closes below only after the new nodes validate.
 			importSource = p.ImportDroppingRoute
 		}
 		if prunedRelayNodes, err = importSource(in.Name, in.URL, data, in.ID, in.Interval, usage); err != nil {
+			var removed *managedproxy.RouteRemovedError
+			if action == "refresh" && resumeVersion != nil && errors.As(err, &removed) {
+				src := p.Sources[index]
+				s.pendingProxyRefresh = &pendingProxyRefresh{
+					jobID: s.jobs.execution().id, sourceID: src.ID, sourceURL: src.URL,
+					updated: src.Updated, revision: p.Revision, data: data, usage: usage,
+				}
+			}
 			s.proxySourceFailure(in.ID, err)
 			return err
 		}

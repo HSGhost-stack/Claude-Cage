@@ -136,7 +136,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
     loading = useRef(false),
     latest = useRef(null),
     appliedFailure = useRef(null),
-    failedRecovery = useRef(""),
+    failedRefreshJob = useRef(""),
     rememberedRelaysRef = useRef(null),
     measuring = useRef(false),
     portDirty = useRef(false);
@@ -228,7 +228,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
     if (mutating.current) return false;
     mutating.current = true;
     appliedFailure.current = null;
-    failedRecovery.current = "";
+    failedRefreshJob.current = "";
     setError("");
     setNotice("");
     setPending(action);
@@ -248,7 +248,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
         if (current.settings_saved) {
           appliedFailure.current = { message: current.error };
         }
-        failedRecovery.current = current.recovery || "";
+        failedRefreshJob.current = current.recovery === "proxy-route-removed" ? current.id : "";
         throw new Error(current.error);
       }
       if (alive.current) {
@@ -269,7 +269,9 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
         const inChainIntent =
           preferredMode === "chain" ||
           (routeDraft ?? savedHopsFromProxy(updated)).length > 1;
-        if (action === "import" && initializing && importedSource) {
+        if (action === "refresh" && input.confirm_refresh && !updated.selected && !updated.network_open) {
+          setNotice(tr("节点列表已更新，Cage 网络已断开。请选择并应用新节点以恢复联网。"));
+        } else if (action === "import" && initializing && importedSource) {
           setTab("nodes");
           if (importedSource.skipped?.length) {
             setNotice(
@@ -325,7 +327,8 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
   // unless the user accepts disconnecting; the retry clears the whole route.
   const refreshSource = async (input) => {
     if (await mutate("refresh", input)) return true;
-    if (failedRecovery.current !== "proxy-route-removed" || !alive.current) return false;
+    const jobID = failedRefreshJob.current;
+    if (!jobID || !alive.current) return false;
     if (
       !(await onConfirm({
         title: tr("断开网络并更新？"),
@@ -335,13 +338,12 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
       }))
     )
       return false;
-    if (!(await mutate("refresh", { ...input, disconnect_route: true }))) return false;
+    if (!(await mutate("refresh", { id: input.id, confirm_refresh: jobID }))) return false;
     if (alive.current) {
       setTab("nodes");
       setSearch("");
       setSource(input.id);
       setRegion("");
-      setNotice(tr("节点列表已更新，Cage 网络已断开。请选择并应用新节点以恢复联网。"));
     }
     return true;
   };
