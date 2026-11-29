@@ -3281,6 +3281,7 @@
   "经所选节点解析 {0}": "Resolviendo {0} mediante el nodo seleccionado",
   "可用 · {0}": "Disponible · {0}",
   "TLS 握手失败": "Error en el intercambio TLS",
+  "本机网卡无法连接节点": "La tarjeta de red del equipo no puede conectarse al nodo",
   "连接超时": "Tiempo de conexión agotado",
   "返回错误 · {0}": "Respuesta de error · {0}",
   "未返回可用地址": "No se devolvió una dirección utilizable",

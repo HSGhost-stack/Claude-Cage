@@ -3281,6 +3281,7 @@
   "经所选节点解析 {0}": "Résolution de {0} via le nœud sélectionné",
   "可用 · {0}": "Disponible · {0}",
   "TLS 握手失败": "Échec de la négociation TLS",
+  "本机网卡无法连接节点": "La carte réseau de l’hôte ne peut pas se connecter au nœud",
   "连接超时": "Délai de connexion dépassé",
   "返回错误 · {0}": "Réponse d'erreur · {0}",
   "未返回可用地址": "Aucune adresse utilisable renvoyée",

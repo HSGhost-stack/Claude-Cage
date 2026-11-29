@@ -3281,6 +3281,7 @@
   "经所选节点解析 {0}": "Xallinta {0} iyadoo loo marayo node-ka la doortay",
   "可用 · {0}": "La heli karo · {0}",
   "TLS 握手失败": "Is-gacan-qaadka TLS wuu fashilmay",
+  "本机网卡无法连接节点": "Kaadhka shabakadda ee martigeliyaha kuma xidhmi karo barta",
   "连接超时": "Waqtiga xidhiidhka wuu dhammaaday",
   "返回错误 · {0}": "Jawaab khalad ah · {0}",
   "未返回可用地址": "Ciwaan la adeegsan karo lama soo celin",

@@ -100,6 +100,7 @@ func (e *Egress) CheckDNSEndpoints(ctx context.Context, cfg Config, target strin
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("DNS redirect refused") },
 	}
 
+	checkStarted := time.Now()
 	endpoints := cfg.DNSEndpoints()
 	explicit := cleanList(append([]string{cfg.DNSURL}, cfg.DNS.FallbackURLs()...))
 	results := make([]DNSEndpointCheck, 0, len(endpoints))
@@ -116,6 +117,15 @@ func (e *Egress) CheckDNSEndpoints(ctx context.Context, cfg Config, target strin
 			anyOK = true
 		}
 		results = append(results, item)
+	}
+	if !anyOK && coreInterfaceDialRefused(checkStarted) {
+		// Windows refused the core's connection to the node, which the client
+		// sees only as an EOF; no endpoint was reached, so none is at fault.
+		for i := range results {
+			if results[i].Status == DNSCheckConnection && results[i].Detail != "timeout" {
+				results[i].Detail = "interface"
+			}
+		}
 	}
 	return DNSCheckResult{Target: target, OK: anyOK, Endpoints: results}, nil
 }

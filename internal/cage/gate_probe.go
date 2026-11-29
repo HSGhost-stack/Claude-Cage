@@ -120,6 +120,10 @@ var (
 	// ErrRealityAuthFailed reports that the managed proxy core logged a failed
 	// REALITY handshake with a proxy server while the exit probe ran.
 	ErrRealityAuthFailed = errors.New("proxy REALITY authentication failed")
+	// ErrInterfaceDialRefused reports that Windows refused the managed proxy
+	// core's own connection to a proxy server (WSAEADDRNOTAVAIL) while the
+	// exit probe ran, so no request left the host.
+	ErrInterfaceDialRefused = errors.New("proxy core dial refused by the host interface")
 )
 
 type exitProbeStageTiming struct {
@@ -225,6 +229,11 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		}
 		return "", realityAuthError(reported, hop)
 	}
+	if coreInterfaceDialRefused(probeStarted) {
+		// The services only see the EOF that follows the refused dial, which
+		// looks like a handshake or DNS problem but is neither.
+		return "", interfaceDialRefusedError(reported)
+	}
 	if allSchemeMismatch {
 		// A plain HTTP answer proves the node is reachable, so the
 		// connectivity check and the ClientHello hints would not help. Trojan
@@ -318,6 +327,34 @@ func realityAuthError(reported []string, hop string) error {
 	}
 	next := "常见原因是" + node + "的 public-key、short-id 或 servername 与服务端不一致，或代理核心版本与服务端不兼容；这不是目标网站的 TLS 问题，开启“TLS ClientHello 分段传输兼容模式”不会有帮助。请核对该节点的 REALITY 参数后重新导入并应用，或切换代理节点；外网保持关闭。"
 	return usererror.New("代理节点 REALITY 认证", reason, next, ErrRealityAuthFailed)
+}
+
+// coreInterfaceDialRefused reports whether the managed proxy core logged a
+// Windows WSAEADDRNOTAVAIL refusal for its own connection since the given time.
+func coreInterfaceDialRefused(since time.Time) bool {
+	store := diagnostics.Default()
+	if store == nil {
+		return false
+	}
+	events, err := store.EventsSince(since, "proxy")
+	if err != nil {
+		return false
+	}
+	for _, event := range events {
+		if managedproxy.InterfaceDialRefused(event.Message) {
+			return true
+		}
+	}
+	return false
+}
+
+func interfaceDialRefusedError(reported []string) error {
+	reason := "代理核心经本机网卡连接代理节点时被 Windows 拒绝（核心日志：connectex: The requested address is not valid in its context，Winsock 错误 10049），检测请求没有发出本机"
+	if len(reported) > 0 {
+		reason += "；" + strings.Join(reported, "；")
+	}
+	next := "常见原因是代理核心绑定的本机网卡在当前网络下无法发起连接，也可能是节点域名被解析为无效地址（如 0.0.0.0）。这不是加密 DNS 端点或 TLS 握手的问题，更换加密 DNS 端点、开启“TLS ClientHello 分段传输兼容模式”或修改 client-fingerprint 都不会有帮助。可在“诊断”中重启 Cage 核心，或重新连接当前网络、改用有线网络后重试；仍失败时请导出诊断包反馈；外网保持关闭。"
+	return usererror.New("本机网卡连接代理节点", reason, next, ErrInterfaceDialRefused)
 }
 
 // proxyReaches reports whether one GET to endpoint returned HTTP 204 through
@@ -619,6 +656,8 @@ func diagnosticProbeReason(err error) string {
 	switch {
 	case errors.Is(err, ErrRealityAuthFailed):
 		return "reality_auth"
+	case errors.Is(err, ErrInterfaceDialRefused):
+		return "interface_dial"
 	case errors.Is(err, ErrTLSHandshakeFailed) && errors.Is(err, ErrExitProbeTimeout):
 		return "tls_timeout"
 	case errors.Is(err, ErrTLSHandshakeFailed):
