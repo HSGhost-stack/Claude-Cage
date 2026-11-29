@@ -30,6 +30,8 @@ bash mobile/build.sh ios-ipa TEAM_ID
 
 归档与 IPA 保存在 `mobile/.build/ios/device-*/`，导出后会验证设备描述文件与应用签名。
 
+导出使用自动签名：运行前先在 Xcode 的“设置 → 账户”中登录该团队的 Apple ID，钥匙串中有对应的开发证书。命令允许 `xcodebuild` 通过这个账户创建或更新开发描述文件，并注册已连接的 iPhone，因此新电脑、首次导出或更换团队时无需先在 Xcode 中手动运行一次。未登录账户时，归档会提示没有可用的账户或描述文件。
+
 ## Android 构建与签名
 
 准备 JDK 21、Android SDK Platform 35、Build Tools 35.0.0 与 NDK 27.2.12479018，并将 `JAVA_HOME`、`ANDROID_HOME` 指向各自的安装目录。安装 UI 依赖后，可在仓库根目录生成本地开发 APK。
