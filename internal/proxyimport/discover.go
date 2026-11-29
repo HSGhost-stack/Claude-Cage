@@ -67,6 +67,9 @@ const (
 	// profiles/<id>.yaml. The same directory holds Flutter's own JSON files,
 	// such as shared_preferences.json, which are never node configs.
 	FlClash
+	// ClashMi is Clash Mi. profiles.json lists each profile by its file name
+	// under profiles/ and records the one in use as current_id.
+	ClashMi
 )
 
 const encryptedConfigError = "配置文件使用 age 加密，Cage 不会解密私有配置，无法直接导入。请从原客户端或服务商导出明文 Clash/Mihomo YAML 后通过“添加来源”导入，或手动添加节点"
@@ -145,6 +148,7 @@ func Locations(platform, home, dataHome, configHome string) []Location {
 			Location{"FlClash for oixCloud", filepath.Join(dataHome, "com.oixcloud", "FlClash"), OixCloud, ""},
 			Location{"FlClash for oixCloud", filepath.Join(dataHome, "com.follow", "FlClash for oixCloud"), OixCloud, ""},
 			Location{"SakuraCat", filepath.Join(dataHome, "SakuraCat", "SakuraCat"), SakuraCat, ""},
+			Location{"Clash Mi", filepath.Join(dataHome, "clashmi", "clashmi"), ClashMi, ""},
 			Location{"Clash / Mihomo", filepath.Join(home, ".config", "clash"), Plain, ""},
 			Location{"Clash Verge", filepath.Join(home, ".config", "clash-verge"), Verge, ""},
 			Location{"ShadowsocksR", filepath.Join(dataHome, "ShadowsocksR"), Plain, ""})
@@ -461,6 +465,44 @@ func Scan(locations []Location, key []byte) []Config {
 						out = append(out, c)
 					}
 				}
+			}
+		case ClashMi:
+			data, err := readWithin(root, "profiles.json")
+			if err != nil {
+				continue
+			}
+			var index struct {
+				Current  string `json:"current_id"`
+				Profiles []struct {
+					ID     string `json:"id"`
+					Remark string `json:"remark"`
+					URL    string `json:"url"`
+				} `json:"profiles"`
+			}
+			if json.Unmarshal(data, &index) != nil || len(index.Profiles) == 0 {
+				continue
+			}
+			// Clash Mi uses its first profile when current_id names none.
+			current := index.Profiles[0].ID
+			for _, item := range index.Profiles {
+				if item.ID == index.Current {
+					current = item.ID
+					break
+				}
+			}
+			for i, item := range index.Profiles {
+				if i >= 64 {
+					break
+				}
+				ext := strings.ToLower(filepath.Ext(item.ID))
+				if filepath.Base(item.ID) != item.ID || strings.ContainsAny(item.ID, `/\\`) || (ext != ".yaml" && ext != ".yml") {
+					continue
+				}
+				name := item.Remark
+				if name == "" {
+					name = "已保存的配置"
+				}
+				add(filepath.Join("profiles", item.ID), "", name, item.URL, item.ID == current)
 			}
 		case Surge:
 			files, err := os.ReadDir(root)
