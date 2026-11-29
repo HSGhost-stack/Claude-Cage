@@ -53,6 +53,8 @@ type proxyInput struct {
 	// Action may repeat the operation named by the request path, which
 	// scripted callers tend to send (#763); a different value is rejected.
 	Action string `json:"action"`
+	// DisconnectRoute confirms a refresh that removes a hop of the route.
+	DisconnectRoute bool `json:"disconnect_route"`
 }
 
 func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
@@ -514,7 +516,13 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 				return err
 			}
 		}
-		if prunedRelayNodes, err = p.ImportWithPruned(in.Name, in.URL, data, in.ID, in.Interval, usage); err != nil {
+		importSource := p.ImportWithPruned
+		if action == "refresh" && in.DisconnectRoute {
+			// The subscription is already downloaded through the current route;
+			// the network closes below only after the new nodes validate.
+			importSource = p.ImportDroppingRoute
+		}
+		if prunedRelayNodes, err = importSource(in.Name, in.URL, data, in.ID, in.Interval, usage); err != nil {
 			s.proxySourceFailure(in.ID, err)
 			return err
 		}

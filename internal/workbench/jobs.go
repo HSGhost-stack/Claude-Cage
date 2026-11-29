@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"runtime/debug"
 	"strings"
@@ -232,6 +233,10 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 		if errors.As(err, &projectFailure) {
 			m.state.Recovery = projectFailure.Recovery
 			m.state.Workspace = projectFailure.Path
+		}
+		var routeRemoved *managedproxy.RouteRemovedError
+		if errors.As(err, &routeRemoved) {
+			m.state.Recovery = "proxy-route-removed"
 		}
 		var recoveryFailure *jobRecoveryError
 		if m.state.Recovery == "" && errors.As(err, &recoveryFailure) {
