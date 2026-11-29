@@ -175,6 +175,8 @@ type Server struct {
 	// hostToolsRestart, in tests, stands in for starting the tools again
 	// after a plugin is installed.
 	hostToolsRestart func()
+	// safetyProbeControl stands in for the guest safety probe's SSH command in tests.
+	safetyProbeControl func(context.Context, string) ([]byte, error)
 	// tailnetTool stands in for the running Tailscale plugin in tests.
 	tailnetTool             func(context.Context, string, json.RawMessage) (*mcp.CallToolResult, error)
 	hostViewMu              sync.Mutex
