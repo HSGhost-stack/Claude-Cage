@@ -67,3 +67,36 @@ test("dispatchDesktopNotification sends once per event id and passes sound and t
   assert.equal(calls[0].payload.connection_id, "local");
   assert.equal(calls[0].payload.sound, false);
 });
+
+test("a lasting break to this computer's tools flashes the taskbar whatever the settings", async () => {
+  const event = { id: "host-channel-1", kind: "host_channel_down", segment: 2 };
+  assert.equal(shouldDeliverNotification(defaultNotificationPreferences, event, { windowFocused: true }), true);
+  const content = buildNotificationContent(event);
+  assert.match(content.title, /连接中断/);
+  assert.match(content.body, /第 2 段/);
+  const calls = [];
+  const flashing = await dispatchDesktopNotification(event, {
+    prefs: defaultNotificationPreferences,
+    nativeAvailable: () => true,
+    native: async (name, body) => {
+      calls.push([name, body]);
+      return name === "flashTaskbar" ? { flashed: true } : { delivered: true };
+    },
+  });
+  assert.deepEqual(calls.map(([name]) => name), ["flashTaskbar"]);
+  assert.equal(flashing.flashed, true);
+
+  // A window that cannot flash shows a notification instead.
+  calls.length = 0;
+  const notified = await dispatchDesktopNotification({ ...event, id: "host-channel-2" }, {
+    prefs: defaultNotificationPreferences,
+    nativeAvailable: () => true,
+    native: async (name, body) => {
+      calls.push([name, body]);
+      if (name === "flashTaskbar") throw new Error("未知原生操作");
+      return { delivered: true };
+    },
+  });
+  assert.deepEqual(calls.map(([name]) => name), ["flashTaskbar", "showNotification"]);
+  assert.equal(notified.delivered, true);
+});

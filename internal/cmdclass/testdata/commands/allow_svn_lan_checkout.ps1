@@ -1,0 +1,1 @@
+& 'C:\Program Files\SVN\bin\svn.exe' checkout svn://10.20.30.40:3690/ExampleGame/trunk Work

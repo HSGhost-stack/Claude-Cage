@@ -1,0 +1,1 @@
+$svn='C:\Program Files\SVN\bin\svn.exe'; & $svn commit --encoding utf-8 -F 'C:\Exchange\task1\commit_msg.txt' src\ui\FriendList.cs

@@ -36,6 +36,8 @@ type claudePanel struct {
 	DetectionStatus        string               `json:"detection_status"`
 	DetectionError         string               `json:"detection_error,omitempty"`
 	LoginNotice            string               `json:"login_notice,omitempty"`
+	// Registry members this version cannot read; they are kept unchanged.
+	UnknownFields []string `json:"unknown_fields,omitempty"`
 }
 
 func (s *Server) probeClaude(ctx context.Context, guestID string) (claudeGuestSnapshot, error) {
@@ -203,6 +205,7 @@ func (s *Server) claudePanelView(ctx context.Context) (claudePanel, claudeAccoun
 	view.Accounts, view.LoginNotice = make([]claudePanelAccount, len(list.Accounts)), m.loginNotice
 	view.Scheduling = list.Scheduling
 	view.UsagePanelRunning = m.panelRunning
+	view.UnknownFields = list.unknownFields()
 	for i := range view.Accounts {
 		view.Accounts[i].claudeAccount = list.Accounts[i]
 		a := &view.Accounts[i]

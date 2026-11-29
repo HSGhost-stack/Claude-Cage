@@ -1,0 +1,1 @@
+$root = 'E:\Work\ExampleGame\trunk'; Remove-Item -Recurse -Force (Join-Path $root 'Temp')

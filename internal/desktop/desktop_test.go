@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -178,13 +179,52 @@ func TestScopeFromEachDialog(t *testing.T) {
 	check("kdialog deny", s, ok, want{Deny, true})
 	s, ok = kdialogScope(result{err: exited, code: 1, stderr: "qt.qpa: could not connect to display"})
 	check("kdialog no display", s, ok, want{Deny, false})
+}
 
-	s, ok = windowsScope("Yes", nil, false)
-	check("windows yes", s, ok, want{Once, true})
-	s, ok = windowsScope("No", nil, false)
-	check("windows no", s, ok, want{Deny, true})
-	s, ok = windowsScope("", exited, false)
-	check("windows failed", s, ok, want{Deny, false})
-	s, ok = windowsScope("", exited, true)
-	check("windows timeout", s, ok, want{Deny, true})
+func TestDialogIgnoresEarlyClicks(t *testing.T) {
+	var g clickGuard
+	now := time.Now()
+	if g.accept(now) {
+		t.Fatal("a click before the dialog appeared was taken")
+	}
+	g.shown(now)
+	if g.accept(now.Add(clickGuardDelay - time.Millisecond)) {
+		t.Fatal("a click in the first half second was taken")
+	}
+	if !g.accept(now.Add(clickGuardDelay)) {
+		t.Fatal("a click after half a second was ignored")
+	}
+}
+
+func TestDialogButtons(t *testing.T) {
+	all := dialogButtons(Question{})
+	if len(all) != 3 || all[0].scope != Deny || all[1].scope != Once || all[2].scope != Always {
+		t.Fatalf("buttons %+v", all)
+	}
+	for _, b := range all {
+		if strings.Contains(b.label, "&") {
+			t.Fatalf("%q has a keyboard mnemonic", b.label)
+		}
+	}
+	if some := dialogButtons(Question{NoAlways: true}); len(some) != 2 || some[1].scope != Once {
+		t.Fatalf("without always: %+v", some)
+	}
+	l := layoutDialog(1.5, 3, strings.Repeat("line\n", 40))
+	if len(l.buttonX) != 3 || l.buttonX[2]+l.buttonWidth > l.width || l.buttonY+l.buttonHeight > l.height || l.textY+l.textHeight > l.buttonY {
+		t.Fatalf("layout %+v", l)
+	}
+	if windowsText("a\nb\r\nc") != "a\r\nb\r\nc" {
+		t.Fatal("line ends")
+	}
+}
+
+func TestRunShownCallsStartedOnce(t *testing.T) {
+	started := 0
+	res := runShown(context.Background(), func() { started++ }, "sh", "-c", "exit 0")
+	if res.err != nil || started != 1 {
+		t.Fatalf("err %v started %d", res.err, started)
+	}
+	if res := runShown(context.Background(), func() { started++ }, "/nonexistent/program"); res.err == nil || started != 1 {
+		t.Fatalf("a program that never started was reported as shown")
+	}
 }

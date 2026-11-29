@@ -1,0 +1,639 @@
+{
+  "after_reads": {
+    "claude-accounts.json": "8f433101bdf5377f09eaf9172fe1f063774b884b000d58d40ded213c97da392b",
+    "host-cli-account.json": "5f72e2ac5ca06e42e09c8fef15c4ec19247344ec1cd30770ef64de3ca066e473",
+    "mobile-cli-sessions/0f8fad5b-d9cb-469f-a165-70867728950e.json": "e5b0380e07c5de01827f51e0d63684fc487f1c733bbf631cd93066591ee1d1ac"
+  },
+  "cli_list": {
+    "code": 0,
+    "error": "",
+    "output": "#   ID                        NAME      EMAIL                  STATUS\n#1  111111111111111111111111  sarah     sarah@example.test     ready\n#8  222222222222222222222222  备用        bob@example.test       ready\n#3  333333333333333333333333  home      default@example.test   ready\n#9  444444444444444444444444  dana.lee  dana.lee@example.test  需授权\n#6  666666666666666666666666  eve       eve@example.test       ready [CLI]\n"
+  },
+  "desktop_instances": {
+    "body": {
+      "accounts": [
+        {
+          "account_id": "111111111111111111111111",
+          "id": "111111111111111111111111",
+          "number": 1,
+          "label": "工作",
+          "running": false,
+          "dedicated": false
+        },
+        {
+          "account_id": "222222222222222222222222",
+          "id": "222222222222222222222222",
+          "number": 8,
+          "label": "备用",
+          "running": false,
+          "dedicated": false
+        },
+        {
+          "account_id": "333333333333333333333333",
+          "id": "333333333333333333333333",
+          "number": 3,
+          "label": "家里",
+          "running": false,
+          "dedicated": false
+        },
+        {
+          "account_id": "444444444444444444444444",
+          "id": "444444444444444444444444",
+          "number": 9,
+          "label": "",
+          "running": false,
+          "dedicated": true
+        },
+        {
+          "account_id": "666666666666666666666666",
+          "id": "666666666666666666666666",
+          "number": 6,
+          "label": "测试号",
+          "running": false,
+          "dedicated": true
+        }
+      ],
+      "default_removed": false,
+      "instances": [
+        {
+          "account_id": "333333333333333333333333",
+          "id": "default",
+          "number": 3,
+          "label": "家里",
+          "running": false,
+          "dedicated": false
+        },
+        {
+          "account_id": "444444444444444444444444",
+          "id": "dddddddddddddddddddddddd",
+          "number": 9,
+          "label": "设计",
+          "running": false,
+          "dedicated": true
+        }
+      ],
+      "redirects": {
+        "cccccccccccccccccccccccc": "dddddddddddddddddddddddd"
+      },
+      "supported": true
+    },
+    "code": 200
+  },
+  "explicit": {
+    "111111111111111111111111": {
+      "error": "",
+      "selection": {
+        "ID": "111111111111111111111111",
+        "GuestID": "111111111111111111111111",
+        "Subject": "ab760aeb2c37b11658f6ae0ce81da5f2d84d5073a4993232368a36bec2d74203"
+      }
+    },
+    "222222222222222222222222": {
+      "error": "",
+      "selection": {
+        "ID": "222222222222222222222222",
+        "GuestID": "2222222222222222222222ff",
+        "Subject": "2cc390783eaa0e037f8795c86182eb4a5d7abc00ddf75f00b9caa32e9108161e"
+      }
+    },
+    "333333333333333333333333": {
+      "error": "",
+      "selection": {
+        "ID": "333333333333333333333333",
+        "GuestID": "default",
+        "Subject": "73fd555a5e2045a0d6fc4c17d043bacda4750030a65a2f13e931d940f54fcdf3"
+      }
+    },
+    "444444444444444444444444": {
+      "error": "所选 Claude 账号需要重新登录",
+      "selection": {
+        "ID": "",
+        "GuestID": "",
+        "Subject": ""
+      }
+    },
+    "666666666666666666666666": {
+      "error": "",
+      "selection": {
+        "ID": "666666666666666666666666",
+        "GuestID": "666666666666666666666666",
+        "Subject": "6fcb22b4898e7d7faa53b966b40d7c4c38e1562e150ddcaac918767a1f632d8b"
+      }
+    }
+  },
+  "headroom": {
+    "111111111111111111111111": {
+      "available": true,
+      "room": -1
+    },
+    "222222222222222222222222": {
+      "available": false,
+      "room": 0
+    },
+    "333333333333333333333333": {
+      "available": true,
+      "room": -1
+    },
+    "444444444444444444444444": {
+      "available": true,
+      "room": -1
+    },
+    "666666666666666666666666": {
+      "available": true,
+      "room": -1
+    }
+  },
+  "load": {
+    "error": "",
+    "list": {
+      "desktop_redirects": {
+        "cccccccccccccccccccccccc": "dddddddddddddddddddddddd"
+      },
+      "desktop_labels": {
+        "dddddddddddddddddddddddd": "设计"
+      },
+      "dismissed_defaults": [
+        "9999999999999999999999999999999999999999999999999999999999999999"
+      ],
+      "last_number": 9,
+      "accounts": [
+        {
+          "number": 1,
+          "id": "111111111111111111111111",
+          "name": "sarah",
+          "label": "工作",
+          "source": "managed",
+          "enabled": true,
+          "status": "ready",
+          "email": "sarah@example.test",
+          "organization": "org-1",
+          "plan": "max",
+          "handoff_group": "team",
+          "quota": {
+            "five_hour": {
+              "used_percentage": 30,
+              "resets_at": 4102444800,
+              "observed_at": 1700000000
+            },
+            "seven_day": {
+              "used_percentage": 55.5,
+              "resets_at": 4102444800,
+              "observed_at": 1700000000
+            },
+            "observed_at": 1700000000
+          },
+          "checked_at": 1700000000,
+          "usage_status": "reported",
+          "usage_checked_at": 1700000000
+        },
+        {
+          "number": 8,
+          "id": "222222222222222222222222",
+          "name": "备用",
+          "label": "备用",
+          "source": "managed",
+          "profile_id": "2222222222222222222222ff",
+          "enabled": true,
+          "status": "ready",
+          "email": "bob@example.test",
+          "organization": "org-1",
+          "plan": "pro",
+          "handoff_group": "team",
+          "quota": {
+            "seven_day": {
+              "used_percentage": 100,
+              "resets_at": 4102444800,
+              "observed_at": 1700000000
+            },
+            "observed_at": 1700000000
+          }
+        },
+        {
+          "desktop_instance_id": "default",
+          "desktop_status": "ready",
+          "number": 3,
+          "id": "333333333333333333333333",
+          "name": "home",
+          "label": "家里",
+          "source": "default",
+          "enabled": false,
+          "status": "ready",
+          "email": "default@example.test"
+        },
+        {
+          "desktop_instance_id": "dddddddddddddddddddddddd",
+          "desktop_status": "ready",
+          "code_unlinked": true,
+          "proxy_node_id": "555555555555555555555555",
+          "number": 9,
+          "id": "444444444444444444444444",
+          "name": "dana.lee",
+          "label": "",
+          "source": "managed",
+          "enabled": true,
+          "status": "signed_out",
+          "email": "dana.lee@example.test",
+          "organization": "org-2",
+          "handoff_group": "team"
+        },
+        {
+          "desktop_dedicated_network": true,
+          "number": 6,
+          "id": "666666666666666666666666",
+          "name": "eve",
+          "label": "测试号",
+          "source": "managed",
+          "enabled": true,
+          "status": "ready",
+          "email": "eve@example.test",
+          "organization": "org-1",
+          "handoff_group": "other"
+        }
+      ],
+      "pending_login": "777777777777777777777777",
+      "scheduling": {
+        "mode": "sequential",
+        "switch_policy": "allow"
+      }
+    }
+  },
+  "named": {
+    "account-2": {
+      "error": "找不到这个 Cage 账号名称。运行 cage account list 查看名称，或使用 cage claude 传入提示词和 Claude 子命令。",
+      "selection": {
+        "ID": "",
+        "GuestID": "",
+        "Subject": ""
+      }
+    },
+    "account-7": {
+      "error": "找不到这个 Cage 账号名称。运行 cage account list 查看名称，或使用 cage claude 传入提示词和 Claude 子命令。",
+      "selection": {
+        "ID": "",
+        "GuestID": "",
+        "Subject": ""
+      }
+    },
+    "dana-lee": {
+      "error": "找不到这个 Cage 账号名称。运行 cage account list 查看名称，或使用 cage claude 传入提示词和 Claude 子命令。",
+      "selection": {
+        "ID": "",
+        "GuestID": "",
+        "Subject": ""
+      }
+    },
+    "dana.lee": {
+      "error": "所选 Claude 账号需要重新登录",
+      "selection": {
+        "ID": "",
+        "GuestID": "",
+        "Subject": ""
+      }
+    },
+    "eve": {
+      "error": "",
+      "selection": {
+        "ID": "666666666666666666666666",
+        "GuestID": "666666666666666666666666",
+        "Subject": "6fcb22b4898e7d7faa53b966b40d7c4c38e1562e150ddcaac918767a1f632d8b"
+      }
+    },
+    "home": {
+      "error": "",
+      "selection": {
+        "ID": "333333333333333333333333",
+        "GuestID": "default",
+        "Subject": "73fd555a5e2045a0d6fc4c17d043bacda4750030a65a2f13e931d940f54fcdf3"
+      }
+    },
+    "sarah": {
+      "error": "",
+      "selection": {
+        "ID": "111111111111111111111111",
+        "GuestID": "111111111111111111111111",
+        "Subject": "ab760aeb2c37b11658f6ae0ce81da5f2d84d5073a4993232368a36bec2d74203"
+      }
+    },
+    "备用": {
+      "error": "",
+      "selection": {
+        "ID": "222222222222222222222222",
+        "GuestID": "2222222222222222222222ff",
+        "Subject": "2cc390783eaa0e037f8795c86182eb4a5d7abc00ddf75f00b9caa32e9108161e"
+      }
+    }
+  },
+  "panel": {
+    "body": {
+      "scheduling": {
+        "mode": "sequential",
+        "switch_policy": "allow"
+      },
+      "usage_panel_running": false,
+      "usage_unavailable_reason": "请先启动 Cage 环境后再查询额度",
+      "accounts": [
+        {
+          "number": 1,
+          "id": "111111111111111111111111",
+          "name": "sarah",
+          "label": "工作",
+          "source": "managed",
+          "enabled": true,
+          "status": "ready",
+          "email": "sarah@example.test",
+          "organization": "org-1",
+          "plan": "max",
+          "handoff_group": "team",
+          "quota": {
+            "five_hour": {
+              "used_percentage": 30,
+              "resets_at": 4102444800,
+              "observed_at": 1700000000
+            },
+            "seven_day": {
+              "used_percentage": 55.5,
+              "resets_at": 4102444800,
+              "observed_at": 1700000000
+            },
+            "observed_at": 1700000000
+          },
+          "checked_at": 1700000000,
+          "usage_status": "reported",
+          "usage_checked_at": 1700000000
+        },
+        {
+          "number": 8,
+          "id": "222222222222222222222222",
+          "name": "备用",
+          "label": "备用",
+          "source": "managed",
+          "profile_id": "2222222222222222222222ff",
+          "enabled": true,
+          "status": "ready",
+          "email": "bob@example.test",
+          "organization": "org-1",
+          "plan": "pro",
+          "handoff_group": "team",
+          "quota": {
+            "seven_day": {
+              "used_percentage": 100,
+              "resets_at": 4102444800,
+              "observed_at": 1700000000
+            },
+            "observed_at": 1700000000
+          }
+        },
+        {
+          "desktop_instance_id": "default",
+          "desktop_status": "ready",
+          "number": 3,
+          "id": "333333333333333333333333",
+          "name": "home",
+          "label": "家里",
+          "source": "default",
+          "enabled": false,
+          "status": "ready",
+          "email": "default@example.test"
+        },
+        {
+          "desktop_instance_id": "dddddddddddddddddddddddd",
+          "desktop_status": "ready",
+          "code_unlinked": true,
+          "proxy_node_id": "555555555555555555555555",
+          "number": 9,
+          "id": "444444444444444444444444",
+          "name": "dana.lee",
+          "label": "",
+          "source": "managed",
+          "enabled": true,
+          "status": "signed_out",
+          "email": "dana.lee@example.test",
+          "organization": "org-2",
+          "handoff_group": "team"
+        },
+        {
+          "desktop_dedicated_network": true,
+          "number": 6,
+          "id": "666666666666666666666666",
+          "name": "eve",
+          "label": "测试号",
+          "source": "managed",
+          "enabled": true,
+          "status": "ready",
+          "email": "eve@example.test",
+          "organization": "org-1",
+          "handoff_group": "other"
+        }
+      ],
+      "detection_status": "offline"
+    },
+    "code": 200
+  },
+  "pick": {
+    "affinity/balanced": "666666666666666666666666",
+    "affinity/sequential": "111111111111111111111111",
+    "after-first/balanced": "666666666666666666666666",
+    "after-first/sequential": "111111111111111111111111",
+    "busy-first/balanced": "666666666666666666666666",
+    "busy-first/sequential": "111111111111111111111111",
+    "empty/balanced": "111111111111111111111111",
+    "empty/sequential": "111111111111111111111111",
+    "logging-in/balanced": "666666666666666666666666",
+    "logging-in/sequential": "666666666666666666666666"
+  },
+  "reads_kept_bytes": true,
+  "resolve": {
+    "": {
+      "error": "请提供 cage account list 中的账号编号",
+      "id": ""
+    },
+    "#2": {
+      "error": "找不到该 Claude 账号，请运行 cage account list",
+      "id": ""
+    },
+    "02": {
+      "error": "找不到该 Claude 账号，请运行 cage account list",
+      "id": ""
+    },
+    "111111111111111111111111": {
+      "error": "",
+      "id": "111111111111111111111111"
+    },
+    "7": {
+      "error": "找不到该 Claude 账号，请运行 cage account list",
+      "id": ""
+    },
+    "SARAH": {
+      "error": "",
+      "id": "111111111111111111111111"
+    },
+    "bob@example.test": {
+      "error": "",
+      "id": "222222222222222222222222"
+    },
+    "dana-lee": {
+      "error": "找不到该 Claude 账号，请运行 cage account list",
+      "id": ""
+    },
+    "dana.lee": {
+      "error": "",
+      "id": "444444444444444444444444"
+    },
+    "eve": {
+      "error": "",
+      "id": "666666666666666666666666"
+    },
+    "missing": {
+      "error": "找不到该 Claude 账号，请运行 cage account list",
+      "id": ""
+    },
+    "sarah": {
+      "error": "",
+      "id": "111111111111111111111111"
+    },
+    "备用": {
+      "error": "",
+      "id": "222222222222222222222222"
+    },
+    "家里": {
+      "error": "",
+      "id": "333333333333333333333333"
+    }
+  },
+  "saved": {
+    "desktop_redirects": {
+      "cccccccccccccccccccccccc": "dddddddddddddddddddddddd"
+    },
+    "desktop_labels": {
+      "dddddddddddddddddddddddd": "设计"
+    },
+    "dismissed_defaults": [
+      "9999999999999999999999999999999999999999999999999999999999999999"
+    ],
+    "last_number": 9,
+    "accounts": [
+      {
+        "number": 1,
+        "id": "111111111111111111111111",
+        "name": "sarah",
+        "label": "工作",
+        "source": "managed",
+        "enabled": true,
+        "status": "ready",
+        "email": "sarah@example.test",
+        "organization": "org-1",
+        "plan": "max",
+        "handoff_group": "team",
+        "quota": {
+          "five_hour": {
+            "used_percentage": 30,
+            "resets_at": 4102444800,
+            "observed_at": 1700000000
+          },
+          "seven_day": {
+            "used_percentage": 55.5,
+            "resets_at": 4102444800,
+            "observed_at": 1700000000
+          },
+          "observed_at": 1700000000
+        },
+        "checked_at": 1700000000,
+        "usage_status": "reported",
+        "usage_checked_at": 1700000000
+      },
+      {
+        "number": 8,
+        "id": "222222222222222222222222",
+        "name": "备用",
+        "label": "备用",
+        "source": "managed",
+        "profile_id": "2222222222222222222222ff",
+        "enabled": true,
+        "status": "ready",
+        "email": "bob@example.test",
+        "organization": "org-1",
+        "plan": "pro",
+        "handoff_group": "team",
+        "quota": {
+          "seven_day": {
+            "used_percentage": 100,
+            "resets_at": 4102444800,
+            "observed_at": 1700000000
+          },
+          "observed_at": 1700000000
+        }
+      },
+      {
+        "desktop_instance_id": "default",
+        "desktop_status": "ready",
+        "number": 3,
+        "id": "333333333333333333333333",
+        "name": "home",
+        "label": "家里",
+        "source": "default",
+        "enabled": false,
+        "status": "ready",
+        "email": "default@example.test"
+      },
+      {
+        "desktop_instance_id": "dddddddddddddddddddddddd",
+        "desktop_status": "ready",
+        "code_unlinked": true,
+        "proxy_node_id": "555555555555555555555555",
+        "number": 9,
+        "id": "444444444444444444444444",
+        "name": "dana.lee",
+        "label": "",
+        "source": "managed",
+        "enabled": true,
+        "status": "signed_out",
+        "email": "dana.lee@example.test",
+        "organization": "org-2",
+        "handoff_group": "team"
+      },
+      {
+        "desktop_dedicated_network": true,
+        "number": 6,
+        "id": "666666666666666666666666",
+        "name": "eve",
+        "label": "测试号",
+        "source": "managed",
+        "enabled": true,
+        "status": "ready",
+        "email": "eve@example.test",
+        "organization": "org-1",
+        "handoff_group": "other"
+      }
+    ],
+    "pending_login": "777777777777777777777777",
+    "scheduling": {
+      "mode": "sequential",
+      "switch_policy": "allow"
+    }
+  },
+  "session": {
+    "account": {
+      "ID": "111111111111111111111111",
+      "GuestID": "111111111111111111111111",
+      "Subject": "ab760aeb2c37b11658f6ae0ce81da5f2d84d5073a4993232368a36bec2d74203"
+    },
+    "candidates": [],
+    "candidates_with_eve_in_team": [
+      {
+        "id": "666666666666666666666666",
+        "label": "测试号"
+      }
+    ],
+    "executions": [
+      {
+        "cli_id": "6ba7b811-9dad-41d1-80b4-00c04fd430c8",
+        "account": {
+          "ID": "666666666666666666666666",
+          "GuestID": "666666666666666666666666",
+          "Subject": "6fcb22b4898e7d7faa53b966b40d7c4c38e1562e150ddcaac918767a1f632d8b"
+        },
+        "config": "/home/user/.local/share/cage/claude-accounts/666666666666666666666666/config"
+      }
+    ]
+  }
+}

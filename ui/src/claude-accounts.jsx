@@ -4,6 +4,7 @@ import { api } from "./api";
 import { InlineSelect } from "./inline-select";
 import crabIcon from "./claude-account-crab.svg";
 import "./claude-accounts.css";
+import { ClaudeUnknownFields } from "./claude-unknown-fields";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 
 // Ordinary reads never start an upstream usage query.
@@ -38,7 +39,7 @@ export function useClaudeAccounts() {
   return { accounts: registry?.accounts ?? null, detected: registry?.detected,
     detectionStatus: registry?.detection_status, detectionError: registry?.detection_error,
     usageRunning: registry?.usage_panel_running, usageUnavailable: registry?.usage_unavailable_reason,
-    scheduling: registry?.scheduling || {mode:"balanced",switch_policy:"ask"}, loginNotice: registry?.login_notice, error, load };
+    scheduling: registry?.scheduling || {mode:"balanced",switch_policy:"ask"}, loginNotice: registry?.login_notice, unknownFields: registry?.unknown_fields, error, load };
 }
 
 const statusLabels = {
@@ -664,6 +665,7 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
     {enrollmentID && <div className="claude-add-profile"><span role="status">{tr("正在等待 Claude 授权…")}</span><button onClick={() => perform(cancelLogin)}>{tr("取消授权")}</button></div>}
     {(actionError || error) && <p className="account-error" role="alert">{actionError || error}</p>}
     {loginNotice && <p className="claude-profile-note" role="status">{loginNotice}</p>}
+    <ClaudeUnknownFields fields={store.unknownFields} />
     {detectionError && <p className="account-error" role="alert">{detectionError}</p>}
     {usageUnavailable && !environment && <p className="claude-profile-note" role="status">{usageUnavailable}</p>}
     {!running ? <p className="claude-profile-note">{tr("启动 Cage 环境后可检测普通终端的登录，也可登录新账号。")}</p> :

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, Blocks, Check, ChevronDown, ChevronRight, CircleAlert, Clock, Copy, Download, FileCode2, Folder, FolderOpen, Globe2,
-  Keyboard, LoaderCircle, Monitor, PanelLeft, Power, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, SquareTerminal, Store, Trash2, TriangleAlert, Wrench,
+  Keyboard, LoaderCircle, Monitor, PanelLeft, Plug, Power, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, SquareTerminal, Store, Trash2, TriangleAlert, Wrench,
 } from "lucide-react";
 import { api, writeClipboard } from "./api";
 import { getClientContext, isRemoteClient, runtimeURL } from "./client-context.mjs";
@@ -11,6 +11,9 @@ import "./host-plugins.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { formatMarketAuthor, localizedPluginText } from "./plugin-i18n.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
+import { DisplaySizeWarning } from "./display-size-warning";
+import { desktopAppPath } from "./plugin-desktop-app";
+import { declaresTools, grantOutcome, lineDiff, marketPermissionChange, permissionChange, settingsOutcome } from "./plugin-review.mjs";
 
 const permissions = {
   files: { title: "读写文件", text: "读取或修改这台电脑上的文件。", icon: FolderOpen },
@@ -19,9 +22,21 @@ const permissions = {
   input: { title: "控制键盘和鼠标", text: "模拟键盘输入和鼠标操作。", icon: Keyboard },
   network: { title: "访问网络", text: "从这台电脑连接网络上的服务。", icon: Globe2 },
 };
-const builtIn = { commands: { title: "命令", description: "在已打开的项目文件夹中运行命令，较长的命令可在后台运行并稍后读取结果。" } };
-const toolNotes = { run_command: "在项目文件夹中运行一条命令", command_job: "读取或停止后台运行的命令" };
-const knownIcons = { commands: SquareTerminal, clock: Clock };
+const builtIn = {
+  commands: { title: "命令", description: "在已打开的项目文件夹中运行命令，较长的命令可在后台运行并稍后读取结果。" },
+  search: { title: "项目搜索", description: "在已共享的项目里按内容或文件名搜索，直接在这台电脑上运行，比在环境里递归搜索快得多。" },
+};
+const toolNotes = {
+  run_command: "在项目文件夹中运行一条命令",
+  command_job: "读取或停止后台运行的命令",
+  search_files: "按内容搜索项目文件",
+  find_files: "按文件名或路径找项目文件",
+  search_excludes: "查看或修改搜索的排除规则",
+};
+// Built-in plugins' own tools; a third-party plugin's tool of the same name
+// is described by the plugin.
+const builtInTools = { commands: ["run_command", "command_job"], search: ["search_files", "find_files", "search_excludes"] };
+const knownIcons = { commands: SquareTerminal, search: Search, clock: Clock };
 const sources = { builtin: "内置", default: "默认预装", local: "手动安装", catalog: "随应用附带", market: "插件市场" };
 const runtimeNames = { uv: "uv", uvx: "uv", npx: "Node.js (npx)", node: "Node.js", python3: "Python 3", python: "Python", powershell: "PowerShell" };
 const platformNames = { darwin: "macOS", windows: "Windows", linux: "Linux" };
@@ -59,6 +74,13 @@ function contributions(item) {
   for (const app of contributes.desktop_apps || []) {
     list.push({ key: `app:${app.id}`, icon: Monitor, title: translate("应用「{0}」", app.title || app.id),
       text: translate("在环境中安装并运行厂商的官方桌面应用，默认使用最新版本，可在侧栏打开、更新或卸载。应用的登录与数据保留在环境里。") });
+  }
+  for (const server of contributes.mcp_servers || []) {
+    if (!server.proxy) continue;
+    const { host, path, port, port_file: portFile } = server.proxy;
+    const address = `http://${host?.includes(":") ? `[${host}]` : host}${port ? `:${port}` : ""}${path || "/"}`;
+    list.push({ key: `proxy:${server.id}`, icon: Plug, title: translate("转接本机 MCP"),
+      text: translate("连接这台电脑上已经在运行的 MCP 服务 {0}，不运行插件的代码。", portFile ? `${address} (${portFile})` : address) });
   }
   for (const view of contributes.views || []) {
     const hosts = [...new Set((view.open_urls || []).map(urlHost))];
@@ -276,8 +298,10 @@ export function pluginEntries(model) {
   }
   const installed = view.plugins.map(plugin => {
     const offer = offers.get(plugin.name);
-    // listing is the market's card for an installed plugin; offer only when it is newer.
-    return { name: plugin.name, plugin, offer: offer?.source === "market" && offer.update ? offer : null,
+    // listing is the market's card for an installed plugin; offer only when it is
+    // newer, or when the installed version failed to load (installed again as is).
+    const reinstall = offer?.source === "market" && !offer.update && Boolean(plugin.failed) && offer.supported;
+    return { name: plugin.name, plugin, offer: offer?.source === "market" && (offer.update || reinstall) ? offer : null, reinstall,
       listing: offer?.source === "market" ? offer : null,
       source: plugin.built_in ? "builtin" : plugin.default ? "default" : offers.get(plugin.name)?.source || "local",
       icon: plugin.icon ? runtimeURL(`/host-tools/icon?name=${encodeURIComponent(plugin.name)}`) : "" };
@@ -300,6 +324,7 @@ function entryInfo(entry, view) {
       : !plugin.supported ? { tone: "problem", label: unsupportedLabel(plugin) }
       : plugin.needs_settings ? { tone: "waiting", label: "需要配置" }
       : !view.enabled ? { tone: "", label: "未开启" }
+      : plugin.proxy?.state === "waiting" ? { tone: "waiting", label: "等待服务" }
       : plugin.loaded ? { tone: "online", label: "运行中" }
       : view.running ? { tone: "", label: "未加载" } : { tone: "waiting", label: "等待启动" };
   } else if (!item.supported) state = { tone: "problem", label: unsupportedLabel(item) };
@@ -333,6 +358,35 @@ export function PluginIcon({ name, src, builtIn: isBuiltIn, size: pixels = 36 })
   );
 }
 
+// ProxyDetails describes a plugin that forwards an MCP service already
+// running on this computer: where Cage connects, and each shared project's
+// connection.
+function ProxyDetails({ proxy }) {
+  const tr = useTranslation();
+  const host = proxy.host?.includes(":") ? `[${proxy.host}]` : proxy.host;
+  return (
+    <section className="plugin-banner" role="status" aria-label={tr("转接本机 MCP")}>
+      <Plug size={17} />
+      <div>
+        <strong>{tr("转接本机 MCP")}</strong>
+        <p>{tr("这个插件没有自己的代码：Cage 直接连接这台电脑上已经在运行的 MCP 服务，把它的工具以插件的名字提供给每个共享项目里的 Claude。")}</p>
+        <p>{tr("服务地址")} <code>{`http://${host}${proxy.path || "/"}`}</code></p>
+        <p>{proxy.port_file ? tr("端口：每次连接前从项目里的 {0} 读取（字段 {1}）", proxy.port_file, proxy.port_field) : tr("端口：固定为 {0}", proxy.port)}</p>
+        <p>{tr("服务断开时，调用最多等待 {0} 秒重连", proxy.wait_seconds)}</p>
+        {proxy.state === "waiting" && <p>{tr("还没有连上过这个服务。服务启动后会自动检查并启用，大约每 10 秒探测一次。")}</p>}
+        {proxy.projects?.length > 0 && <ul className="plugin-proxy-projects">
+          {proxy.projects.map(project => <li key={project.dir}>
+            <code>{project.dir}</code>{" "}
+            {project.connected ? tr("已连接，{0} 个工具", project.tools) : !project.registered ? tr("没有端口文件，未提供给这个项目") : tr("未连接")}
+          </li>)}
+        </ul>}
+        {proxy.skipped?.length > 0 && <p>{tr("已跳过无法提供的工具：{0}", proxy.skipped.join(", "))}</p>}
+        <p>{tr("服务本身不受 Cage 出网保护的拦截。如果它提供能执行任意代码的工具，这些代码以你的权限在那个程序里运行，也能联网。")}</p>
+      </div>
+    </section>
+  );
+}
+
 function StateChip({ state }) {
   return <span className={`plugin-state ${state.tone}`}><i />{translate(state.label)}</span>;
 }
@@ -341,6 +395,12 @@ function StateChip({ state }) {
 async function installPlugin(model, entry, onConfirm) {
   const offer = entry.offer;
   const replace = Boolean(entry.plugin);
+  const changed = replace ? marketPermissionChange(entry.plugin.permissions, offer.permissions) : { added: [], removed: [] };
+  const changeNote = changed.added.length || changed.removed.length
+    ? translate("权限有变化：新增 {0}；移除 {1}。原有的「始终允许」会撤销，之后重新询问。", changed.added.length ? permissionText(changed.added) : translate("无"), changed.removed.length ? permissionText(changed.removed) : translate("无"))
+    : replace && entry.plugin.always ? translate("权限没变，原有的「始终允许」会保留。") : "";
+  const failedNote = entry.reinstall ? translate("已安装的版本没能加载，会直接用市场上的同一版本替换它。") : "";
+  const undeclaredNote = offer.kind !== "guest" && !declaresTools(offer) ? translate("这个插件没有在清单里声明它的工具：装好第一次运行之前，无法核对它会提供哪些工具。") : "";
   const adds = contributionText(offer);
   const runs = offer.kind === "guest"
     ? translate("插件在 Cage 环境中以普通用户身份运行，它声明需要：{0}。", permissionText(offer.permissions))
@@ -348,9 +408,9 @@ async function installPlugin(model, entry, onConfirm) {
   // A plugin with tools can be allowed for good at install: the user's nod is remembered.
   const offerAlways = !replace && offer.source === "market" && purposes(offer).includes("Claude 工具");
   const answer = offer.source === "market" ? await onConfirm({
-    title: replace ? translate("更新「{0}」到 {1}？", pluginTitle(offer), offer.version) : translate("安装「{0}」？", pluginTitle(offer)),
-    body: [runs, adds && translate("它还会添加：{0}。", adds), translate("只安装你信任的插件。"), replace && translate("旧版本会移到数据目录的 plugins-removed 中保留。")].filter(Boolean).join(" "),
-    confirm: replace ? "更新" : "安装",
+    title: entry.reinstall ? translate("重新安装「{0}」？", pluginTitle(offer)) : replace ? translate("更新「{0}」到 {1}？", pluginTitle(offer), offer.version) : translate("安装「{0}」？", pluginTitle(offer)),
+    body: [runs, adds && translate("它还会添加：{0}。", adds), failedNote, changeNote, undeclaredNote, translate("只安装你信任的插件。"), replace && translate("旧版本会移到数据目录的 plugins-removed 中保留。")].filter(Boolean).join(" "),
+    confirm: entry.reinstall ? "重新安装" : replace ? "更新" : "安装",
     ...(offerAlways ? { check: "安装后始终允许它的工具，不再逐次询问" } : {}),
   }) : true;
   if (!answer) return false;
@@ -415,6 +475,7 @@ export function PluginPagesNav({ pages, selected, floatingOpen = [], desktopRunn
             {page.title}
             {isRunning ? <span className="account-desktop-status" aria-hidden="true">●</span> : null}
           </button>
+          <DisplaySizeWarning keys={[desktopAppPath(page.plugin, page.app.id)]} label={page.title} />
           {isRunning && onDesktopStop && (
             <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", page.title)}>
               <button
@@ -472,7 +533,7 @@ function SidebarSection({ title, count, open, onToggle, action, children }) {
 function PluginRow({ entry, view, selected, busy, onSelect, onInstall }) {
   const tr = useTranslation();
   const info = entryInfo(entry, view);
-  const action = !entry.plugin ? info.item.supported && "安装" : entry.offer?.supported && "更新";
+  const action = !entry.plugin ? info.item.supported && "安装" : entry.offer?.supported && (entry.reinstall ? "重新安装" : "更新");
   const installing = busy === `install:${entry.name}`;
   return (
     <div className={`plugin-row ${selected ? "selected" : ""} ${entry.plugin?.enabled === false ? "off" : ""}`}>
@@ -591,7 +652,7 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
           {!shown.length && <p className="plugin-sidebar-hint">{query ? tr("没有匹配的插件") : tr("还没有安装插件")}</p>}
         </SidebarSection>}
       </div>
-      {error && view && <p className="plugin-sidebar-error" role="alert">{tr(error)}</p>}
+      {error && view && <p className="plugin-sidebar-error" role="alert">{localizeBackendMessage(error, tr)}</p>}
     </aside>
   );
 }
@@ -612,7 +673,7 @@ function MarketCard({ entry, view, busy, onOpen, onInstall }) {
         aria-describedby={`market-author-${entry.name}`}>
         <PluginIcon name={entry.name} src={entry.icon} size={44} />
         <span className="plugin-card-text">
-          <span className="plugin-row-title"><strong>{info.title}</strong><small>{update ? `${entry.plugin.version || "?"} → ${offer.version}` : offer.version}</small></span>
+          <span className="plugin-row-title"><strong>{info.title}</strong><small>{update && !entry.reinstall ? `${entry.plugin.version || "?"} → ${offer.version}` : offer.version}</small></span>
           <span className="plugin-byline" id={`market-author-${entry.name}`}>{marketByline(offer)}</span>
           <span className="plugin-card-description">{pluginText(offer)}</span>
           <PurposeTags item={offer} />
@@ -625,7 +686,7 @@ function MarketCard({ entry, view, busy, onOpen, onInstall }) {
         {entry.plugin && !update ? <span className="plugin-state online"><i />{tr("已安装")}</span>
           : !offer.supported ? <span className="plugin-state problem" title={offer.problem || undefined}><i />{unsupportedLabel(offer)}</span>
           : <button type="button" className="primary" disabled={Boolean(busy)} onClick={onInstall}>
-            {installing ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />}{installing ? update ? tr("正在更新") : tr("正在安装") : update ? tr("更新") : tr("安装")}
+            {installing ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />}{installing ? update ? tr("正在更新") : tr("正在安装") : entry.reinstall ? tr("重新安装") : update ? tr("更新") : tr("安装")}
           </button>}
       </footer>
     </article>
@@ -711,44 +772,36 @@ function CopyField({ value, label }) {
 
 // Grants shows whether the plugin's tools are asked about on each call or
 // allowed for good. The same grant covers calls from Claude and from the
-// plugin's own pages. Commands are allowed per open project, in the
-// confirmation window or here; Windows's window offers only allow and deny.
-function Grants({ model, plugin, onConfirm }) {
+// plugin's own pages. Commands are judged by the capability table in
+// settings, for every project.
+function Grants({ model, plugin }) {
   const tr = useTranslation();
   const { busy, change } = model;
-  const [choice, setChoice] = useState("");
   const key = `always:${plugin.name}`;
-  if (plugin.built_in && plugin.name === "commands") {
-    const projects = plugin.always_projects || [];
-    const open = (model.view?.folders || []).filter(folder => !projects.includes(folder));
-    const project = open.includes(choice) ? choice : open[0] || "";
-    const revoke = async project => {
-      if (!project && !await onConfirm({ title: "撤销全部项目的授权？", body: "之后在任何项目中运行命令都会重新询问。", confirm: "全部撤销" })) return;
-      await change({ plugin: plugin.name, always: false, ...(project ? { project } : {}) }, key);
-    };
-    const allow = async () => {
-      if (!project || !await onConfirm({ title: "在这个项目中始终允许运行命令？", confirm: "始终允许",
-        body: translate("之后 Claude 在 {0} 中运行命令时不再询问。命令以你的系统账户权限在这台电脑上运行，可以随时在这里撤销。", project) })) return;
-      await change({ plugin: plugin.name, always: true, project }, key);
-    };
+  if (plugin.built_in && plugin.name === "search") {
     return (
       <section className="plugin-grants" aria-label={tr("授权")}>
         <div className="plugin-grants-head">
-          <div><strong>{tr("授权")}</strong><p>{tr("在确认窗口中选择“始终允许”，或在下方选择已打开的项目，在这些项目中运行命令就不再询问。")}</p></div>
-          {projects.length > 1 && <button type="button" disabled={Boolean(busy)} onClick={() => revoke("")}>{tr("全部撤销")}</button>}
+          <div><strong>{tr("授权")}</strong><p>{tr("搜索按能力表里的「读项目文件」授权，默认始终允许，不弹窗。只能搜已共享的项目文件夹，不跟随指向项目外的链接，结果会脱敏。")}</p></div>
         </div>
-        {open.length > 0 && <div className="plugin-grant-add">
-          <select value={project} disabled={Boolean(busy)} onChange={event => setChoice(event.target.value)} aria-label={tr("选择项目")}>
-            {open.map(folder => <option key={folder} value={folder}>{folder}</option>)}
-          </select>
-          <button type="button" disabled={Boolean(busy)} onClick={allow}>{tr("始终允许")}</button>
-        </div>}
-        {projects.length ? <ul className="plugin-grant-projects">
-          {projects.map(project => <li key={project}>
-            <Folder size={15} aria-hidden="true" /><code title={project}>{project}</code>
-            <button type="button" disabled={Boolean(busy)} onClick={() => revoke(project)} aria-label={tr("撤销 {0} 的授权", (project))}>{tr("撤销")}</button>
-          </li>)}
-        </ul> : <p className="plugin-grants-empty">{tr("还没有始终允许的项目，每次运行命令都会询问。")}</p>}
+      </section>
+    );
+  }
+  if (plugin.proxy) {
+    return (
+      <section className="plugin-grants" aria-label={tr("授权")}>
+        <div className="plugin-grants-head">
+          <div><strong>{tr("授权")}</strong><p>{tr("转接插件按能力表里的「本机开发服务」授权，默认始终允许，不弹窗，结果会脱敏。服务的端口不会加入命令能连接的端口：是 Cage 自己去连，命令仍然连不上它。")}</p></div>
+        </div>
+      </section>
+    );
+  }
+  if (plugin.built_in && plugin.name === "commands") {
+    return (
+      <section className="plugin-grants" aria-label={tr("授权")}>
+        <div className="plugin-grants-head">
+          <div><strong>{tr("授权")}</strong><p>{tr("命令按能力授权：命令里实际调用的每个程序都会归到一项能力，全部属于始终允许就直接运行，有需要询问的就弹窗，有被拒绝或无法识别的就整条拒绝。在设置的「电脑操作确认」里查看和修改能力表，对所有项目生效。")}</p></div>
+        </div>
       </section>
     );
   }
@@ -761,6 +814,18 @@ function Grants({ model, plugin, onConfirm }) {
           <div>
             <strong>{tr("授权")}</strong>
             <p>{tr("这个插件在环境内运行，没有声明权限，调用它的工具不需要确认。")}</p>
+          </div>
+        </div>
+      </section>
+    );
+  }
+  if ((plugin.permissions || []).includes("network")) {
+    return (
+      <section className="plugin-grants" aria-label={tr("授权")}>
+        <div className="plugin-grants-head">
+          <div>
+            <strong>{tr("授权")}</strong>
+            <p>{tr("这个插件会联网，每次调用都会弹出「申请联网」窗口由你批准，不能始终允许。联网从这台电脑直接发出，不改变模型的出口。")}</p>
           </div>
         </div>
       </section>
@@ -870,6 +935,34 @@ function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
   );
 }
 
+// DevMode is a draft plugin's development mode: later versions Claude
+// submits that change nothing but code are installed without review.
+function DevMode({ model, plugin }) {
+  const tr = useTranslation();
+  const { busy, change } = model;
+  const dev = plugin.dev_mode;
+  const when = dev.last_reload ? new Date(dev.last_reload).toLocaleString(activeInterfaceLanguage()) : "";
+  return (
+    <div className="plugin-banner" role="status">
+      <RefreshCw size={17} />
+      <div>
+        <strong>{tr("开发模式")}</strong>
+        <p>{dev.on
+          ? tr("Claude 重新提交这个草稿时，只要权限、运行位置、设置项、页面可打开的网址和桌面应用都没变，新版本会自动安装并重载；有变化时仍要你审查。")
+          : tr("默认关闭：Claude 提交的每个新版本都要你审查后才会安装。打开右侧开关后，只改了代码的新版本会自动安装并重载。")}</p>
+        {dev.on && when && <p>{tr("上次自动重载：{0}（版本 {1}）", when, dev.last_version || "?")}</p>}
+      </div>
+      <label className={`plugin-enable ${dev.on ? "on" : ""}`}>
+        <span className="plugin-switch small">
+          <input role="switch" type="checkbox" checked={dev.on} disabled={Boolean(busy)} aria-label={tr("开发模式")}
+            onChange={() => change({ plugin: plugin.name, dev_mode: !dev.on }, `dev:${plugin.name}`)} />
+          <span aria-hidden="true" />
+        </span>
+      </label>
+    </div>
+  );
+}
+
 function Detail({ model, name, onConfirm, onPage }) {
   const tr = useTranslation();
   const { view, busy, change } = model;
@@ -943,7 +1036,7 @@ function Detail({ model, name, onConfirm, onPage }) {
               {installing ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{!offer.supported ? unsupportedLabel(offer) : installing ? tr("正在安装…") : tr("安装")}
             </button>}
             {plugin && offer && <button type="button" className="primary" disabled={Boolean(busy) || !offer.supported} onClick={() => installPlugin(model, entry, onConfirm)}>
-              {installing ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{!offer.supported ? unsupportedLabel(offer) : installing ? tr("正在更新…") : tr("更新到 {0}", (offer.version))}
+              {installing ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{!offer.supported ? unsupportedLabel(offer) : installing ? tr("正在更新…") : entry.reinstall ? tr("重新安装") : tr("更新到 {0}", (offer.version))}
             </button>}
             {plugin && !offer && plugin.default_update && <button type="button" className="primary" disabled={Boolean(busy)} onClick={updateDefault}>
               {busy === `restore:${name}` ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{busy === `restore:${name}` ? tr("正在更新…") : tr("更新到 {0}", plugin.default_update)}
@@ -956,8 +1049,10 @@ function Detail({ model, name, onConfirm, onPage }) {
         </div>
       </header>
       {plugin && !on && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
-        <strong>{plugin.built_in && name === "commands" ? tr("命令已停用") : tr("插件已停用")}</strong>
-        <p>{plugin.built_in && name === "commands" ? tr("Claude 将不能在这台电脑上运行命令。打开上方开关即可恢复。") : tr("插件不会运行，Claude 也看不到它提供的工具。打开上方开关即可恢复。")}</p>
+        <strong>{plugin.built_in && name === "commands" ? tr("命令已停用") : plugin.built_in && name === "search" ? tr("搜索已停用") : tr("插件已停用")}</strong>
+        <p>{plugin.built_in && name === "commands" ? tr("Claude 将不能在这台电脑上运行命令。打开上方开关即可恢复。")
+          : plugin.built_in && name === "search" ? tr("Claude 会改用它自己的搜索方式，读共享项目会慢很多。打开上方开关即可恢复。")
+          : tr("插件不会运行，Claude 也看不到它提供的工具。打开上方开关即可恢复。")}</p>
       </div></div>}
       {plugin && on && plugin.needs_settings && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
         <strong>{tr("插件需要配置")}</strong>
@@ -965,7 +1060,13 @@ function Detail({ model, name, onConfirm, onPage }) {
       </div>{tab !== "settings" && <button type="button" onClick={() => setTab("settings")}>{tr("填写设置")}</button>}</div>}
       {plugin?.problem && !plugin.needs_settings && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div>
         <strong>{plugin.missing_program ? tr("需要本机安装 {0}", plugin.missing_program) : tr("插件无法加载")}</strong>
-        <p>{plugin.missing_program ? missingProgramGuide(plugin.missing_program) : plugin.problem}</p>
+        <p>{plugin.missing_program ? missingProgramGuide(plugin.missing_program) : localizeBackendMessage(plugin.problem, tr)}</p>
+      </div></div>}
+      {plugin?.proxy && on && <ProxyDetails proxy={plugin.proxy} />}
+      {plugin?.dev_mode && <DevMode model={model} plugin={plugin} />}
+      {(plugin || offer)?.kind === "host" && !declaresTools(plugin || offer) && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
+        <strong>{tr("没有声明工具")}</strong>
+        <p>{tr("这个插件没有在清单里声明它的工具：装好第一次运行之前，无法核对它会提供哪些工具。声明了工具的插件，实际提供的工具和声明不一致时会被拒绝加载。")}</p>
       </div></div>}
       {offer?.problem && <div className="plugin-banner problem" role="status"><TriangleAlert size={17} /><div><strong>{plugin ? tr("暂时无法更新") : tr("暂时无法安装")}</strong><p>{offer.problem}</p></div></div>}
       <nav className="plugin-tabs" role="tablist" aria-label={tr("{0} 的内容", (info.title))}>
@@ -988,7 +1089,9 @@ function Detail({ model, name, onConfirm, onPage }) {
           </> : tab !== "permissions" ? tools.length ? <ul className="plugin-tool-list">
             {tools.map(tool => <li key={tool.name}>
               <span className="plugin-tool-icon"><Wrench size={15} /></span>
-              <div><code>{tool.name}</code><p>{toolNotes[tool.name] ? tr(toolNotes[tool.name]) : tool.description || tr("没有说明")}</p></div>
+              <div><code>{tool.name}</code><p>{plugin?.built_in && builtInTools[plugin.name]?.includes(tool.name) && toolNotes[tool.name] ? tr(toolNotes[tool.name])
+                : tool.for_role ? tr("供 Cage 的项目搜索调用，不直接提供给 Claude")
+                : toolNotes[tool.name] && !plugin ? tr(toolNotes[tool.name]) : tool.description || tr("没有说明")}</p></div>
             </li>)}
           </ul> : <div className="plugin-empty compact">
             <Wrench size={22} />
@@ -1011,7 +1114,7 @@ function Detail({ model, name, onConfirm, onPage }) {
             <div><dt>{tr("标识符")}</dt><dd><code>{name}</code></dd></div>
             {info.version && <div><dt>{tr("版本")}</dt><dd>{info.version}</dd></div>}
             <div><dt>{tr("来源")}</dt><dd>{translate(sources[entry.source])}</dd></div>
-            {(plugin || offer).kind && <div><dt>{tr("运行位置")}</dt><dd>{(plugin || offer).kind === "guest" ? (isRemoteClient() ? tr("远程 Cage 环境") : tr("Cage 环境")) : (isRemoteClient() ? tr("远程主机") : tr("这台电脑"))}</dd></div>}
+            {(plugin || offer).kind && <div><dt>{tr("运行位置")}</dt><dd>{plugin?.proxy ? tr("这台电脑上已在运行的服务") : (plugin || offer).kind === "guest" ? (isRemoteClient() ? tr("远程 Cage 环境") : tr("Cage 环境")) : (isRemoteClient() ? tr("远程主机") : tr("这台电脑"))}</dd></div>}
             {runtimeLabel && <div><dt>{tr("运行环境")}</dt><dd>{runtimeLabel}</dd></div>}
             {platformList && <div><dt>{tr("支持系统")}</dt><dd>{platformList}</dd></div>}
             <div><dt>{tr("状态")}</dt><dd>{plugin ? tr(info.state.label) : offer.supported ? tr("未安装") : unsupportedLabel(offer)}</dd></div>
@@ -1092,7 +1195,7 @@ function SettingsPage({ model, status, onConfirm }) {
         </div>
       </section>
       <ul className="plugin-facts">
-        <li><ShieldCheck size={18} /><div><strong>{tr("每次操作都先征求同意")}</strong><p>{remote ? tr("需要确认时会在你本机弹出原生确认框并标明远程主机名称，可选择允许一次或始终允许。") : tr("系统会弹窗显示插件、工具和参数，你可以只允许一次，或在本次运行期间都允许。")}</p></div></li>
+        <li><ShieldCheck size={18} /><div><strong>{tr("每次操作都先征求同意")}</strong><p>{remote ? tr("需要确认时会在你本机弹出原生确认框并标明远程主机名称，可选择允许一次或始终允许。") : tr("需要确认时会在这台电脑上弹出确认框，列出要做的操作和需要的能力，可以拒绝、允许一次或始终允许（所有项目通用，可在设置里撤销）。被直接拒绝的操作不会弹窗；少数敏感操作每次都要确认。")}</p></div></li>
         <li><TriangleAlert size={18} /><div><strong>{tr("不受环境隔离保护")}</strong><p>{tr("插件以你的系统账户权限运行。只安装你信任的插件。")}</p></div></li>
         <li><CircleAlert size={18} /><div><strong>{tr("试验功能")}</strong><p>{tr("此功能仍在试验阶段，默认关闭。")}</p></div></li>
       </ul>
@@ -1201,6 +1304,25 @@ function SettingsPage({ model, status, onConfirm }) {
   );
 }
 
+const fileStatusNames = { added: "新增", removed: "已删除", changed: "已修改" };
+const surfaceNames = { settings: "设置项", openUrls: "页面可打开的网址", desktopApps: "桌面应用", proxy: "转接的服务" };
+
+// DraftFileBody shows a draft's file: as a line diff against the installed
+// version when that differs, whole otherwise or when either is too long.
+function DraftFileBody({ data }) {
+  const tr = useTranslation();
+  const diff = useMemo(() => data.installed_exists && data.changed && data.installed_content !== undefined
+    ? lineDiff(data.installed_content || "", data.compare_content || data.content || "") : null, [data]);
+  if (!diff) return <pre className="plugin-draft-code"><code>{data.content}</code></pre>;
+  if (diff.tooLarge) return <>
+    <p className="plugin-draft-preview-note">{tr("文件超过 4000 行，显示整个文件，不逐行比较。")}</p>
+    <pre className="plugin-draft-code"><code>{data.content}</code></pre>
+  </>;
+  return <pre className="plugin-draft-code plugin-draft-diff"><code>{diff.rows.map((row, index) => (
+    <span key={index} className={`diff-${row.type}`}>{row.type === "add" ? "+ " : row.type === "del" ? "- " : "  "}{row.text}{"\n"}</span>
+  ))}</code></pre>;
+}
+
 function DraftCard({ draft, model, onConfirm, onPage }) {
   const tr = useTranslation();
   const { busy, readDraftFile, installDraft, discardDraft } = model;
@@ -1228,16 +1350,25 @@ function DraftCard({ draft, model, onConfirm, onPage }) {
     }
   };
 
+  const grant = grantOutcome(draft, kind), kept = settingsOutcome(draft, kind);
+  const changed = permissionChange(draft, kind);
   const onInstall = async () => {
-    const overwriteNote = draft.exists
-      ? translate("同名插件已安装，旧版本会移到 plugins-removed 中保留，且原有的「始终允许」授权会被强制撤销。")
-      : "";
+    const overwriteNote = draft.existing_failed
+      ? translate("已安装的版本没能加载，这个版本会直接替换它，旧版本移到 plugins-removed 中保留。")
+      : draft.exists ? translate("同名插件已安装，旧版本会移到 plugins-removed 中保留。") : "";
+    const grantNote = grant === "kept" ? translate("权限和运行位置都没变，原有的「始终允许」会保留。")
+      : grant === "revoked" ? translate("权限或运行位置有变化，原有的「始终允许」会撤销，之后重新询问。") : "";
+    const settingsNote = kept === "kept" ? translate("设置项没变，你填写的设置会保留。")
+      : kept === "cleared" ? translate("设置项或运行位置有变化，你填写的设置（含密钥）会清空，需要重新填写。") : "";
     const runNote = kind === "host"
       ? translate("你将以「主机插件」身份在这台电脑上运行它，调用前会逐次弹窗询问。请先展开并确认源码可信。")
       : translate("插件将在 Cage 环境内以普通用户身份运行。");
+    const devNote = kind === "guest"
+      ? translate("开发模式默认关闭，可在插件页开启：开启后，Claude 重新提交这个草稿时，只要权限、运行位置、设置项、页面可打开的网址和桌面应用都没变，就会自动安装并重载，不再逐版审查；有变化时仍要你审查。")
+      : translate("在这台电脑上运行的插件，每个新版本都要你审查后才会安装。");
     const confirmed = await onConfirm({
-      title: draft.exists ? translate("覆盖安装草稿「{0}」？", title) : translate("安装自定义插件「{0}」？", title),
-      body: [runNote, overwriteNote].filter(Boolean).join(" "),
+      title: draft.existing_failed ? translate("替换装载失败的「{0}」？", title) : draft.exists ? translate("覆盖安装草稿「{0}」？", title) : translate("安装自定义插件「{0}」？", title),
+      body: [runNote, overwriteNote, grantNote, settingsNote, devNote].filter(Boolean).join(" "),
       confirm: draft.exists ? "覆盖并重载" : "安装并重载",
       danger: kind === "host" || draft.existing_source === "default",
     });
@@ -1269,7 +1400,7 @@ function DraftCard({ draft, model, onConfirm, onPage }) {
             <h3>{title}</h3>
             <code>{draft.name}</code>
             {draft.version && <small>v{draft.version}</small>}
-            {draft.exists && <span className="plugin-state waiting"><i />{draft.existing_version ? tr("将更新 {0}", draft.existing_version) : tr("同名已安装")}</span>}
+            {draft.exists && <span className={`plugin-state ${draft.existing_failed ? "problem" : "waiting"}`}><i />{draft.existing_failed ? tr("替换装载失败的版本") : draft.existing_version ? tr("将更新 {0}", draft.existing_version) : tr("同名已安装")}</span>}
           </div>
           <p className="plugin-card-lead">{draft.description}</p>
           {draft.summary && <p className="plugin-draft-summary">{tr("提交说明：{0}", draft.summary)}</p>}
@@ -1293,6 +1424,26 @@ function DraftCard({ draft, model, onConfirm, onPage }) {
         </div>
       )}
 
+      {draft.existing_failed && (
+        <div className="plugin-banner problem" role="status">
+          <TriangleAlert size={16} />
+          <div><strong>{tr("已安装的版本没能加载")}</strong><p>{draft.existing_problem ? localizeBackendMessage(draft.existing_problem, tr) : tr("插件无法加载")}</p><p>{tr("安装这个版本会直接替换它，不需要先卸载。")}</p></div>
+        </div>
+      )}
+
+      {changed.any && (
+        <div className="plugin-banner problem" role="alert">
+          <ShieldCheck size={16} />
+          <div>
+            <strong>{tr("权限有变化")}</strong>
+            {changed.added.length > 0 && <p>{tr("新增：{0}", permissionText(changed.added))}</p>}
+            {changed.removed.length > 0 && <p>{tr("移除：{0}", permissionText(changed.removed))}</p>}
+            {changed.moved && <p>{tr("运行位置从「{0}」改为「{1}」", draft.changes.previous_kind === "host" ? tr("这台电脑（主机）") : tr("Cage 环境"), kind === "host" ? tr("这台电脑（主机）") : tr("Cage 环境"))}</p>}
+            {changed.surface.length > 0 && <p>{tr("其他变化：{0}", changed.surface.map(item => tr(surfaceNames[item] || item)).join(tr("、")))}</p>}
+          </div>
+        </div>
+      )}
+
       {draft.warnings?.length > 0 && (
         <div className="plugin-banner" role="status">
           <CircleAlert size={16} />
@@ -1307,10 +1458,12 @@ function DraftCard({ draft, model, onConfirm, onPage }) {
             <button type="button" role="radio" aria-checked={kind === "guest"} disabled={Boolean(busy)} onClick={() => setKind("guest")}>
               {tr("Cage 环境内（推荐）")}
             </button>
-            <button type="button" role="radio" aria-checked={kind === "host"} disabled={Boolean(busy)} onClick={() => setKind("host")}>
+            <button type="button" role="radio" aria-checked={kind === "host"} disabled={Boolean(busy) || !draft.declared}
+              title={draft.declared ? undefined : tr("在这台电脑上运行的插件必须在清单里声明它的工具")} onClick={() => setKind("host")}>
               {tr("这台电脑（主机）")}
             </button>
           </div>
+          {!draft.declared && <small className="plugin-draft-hint">{tr("这个草稿没有声明工具，只能在 Cage 环境内运行。")}</small>}
         </div>
         <div>
           <span className="plugin-draft-label">{tr("声明权限")}</span>
@@ -1335,8 +1488,26 @@ function DraftCard({ draft, model, onConfirm, onPage }) {
           <TriangleAlert size={16} />
           <div>
             <strong>{tr("主机插件风险提示")}</strong>
-            <p>{tr("主机插件以你的系统账户在这台电脑上运行，不受环境隔离保护。请仔细检查下方所有文件后再安装；安装后默认逐次弹窗确认，且原有授权会被清空。")}</p>
+            <p>{tr("主机插件以你的系统账户在这台电脑上运行，不受环境隔离保护。请仔细检查下方所有文件后再安装；安装后默认逐次弹窗确认。它每个新版本都要你审查，第一次运行时实际提供的工具必须和清单里声明的一致。")}</p>
           </div>
+        </div>
+      )}
+
+      {draft.changes && (
+        <div className="plugin-draft-files">
+          <span className="plugin-draft-label">{tr("与已安装版本 {0} 的差异", draft.changes.previous_version || "?")}</span>
+          {draft.changes.files.length ? <div className="plugin-draft-file-list">
+            {draft.changes.files.map(file => (
+              <button key={file.path} type="button" className={`plugin-draft-file-chip ${selectedFile === file.path ? "active" : ""}`}
+                disabled={file.status === "removed"} onClick={() => openFile(file.path)}>
+                <FileCode2 size={13} /><code>{file.path}</code><small>{tr(fileStatusNames[file.status])}</small>
+              </button>
+            ))}
+          </div> : <p className="plugin-draft-preview-note">{tr("文件与已安装版本完全一致。")}</p>}
+          {(draft.changes.tools_added.length + draft.changes.tools_removed.length + draft.changes.tools_changed.length) > 0 && (
+            <p className="plugin-draft-preview-note">{tr("声明的工具：新增 {0}；移除 {1}；修改 {2}",
+              draft.changes.tools_added.join(", ") || tr("无"), draft.changes.tools_removed.join(", ") || tr("无"), draft.changes.tools_changed.join(", ") || tr("无"))}</p>
+          )}
         </div>
       )}
 
@@ -1363,7 +1534,7 @@ function DraftCard({ draft, model, onConfirm, onPage }) {
             {fileState.loading ? <p className="plugin-draft-preview-note">{tr("正在读取文件…")}</p>
               : fileState.error ? <p className="error-message">{fileState.error}</p>
               : !fileState.data?.text ? <p className="plugin-draft-preview-note">{tr("二进制文件，暂不支持文本预览。")}</p>
-              : <pre className="plugin-draft-code"><code>{fileState.data.content}</code></pre>}
+              : <DraftFileBody data={fileState.data} />}
           </div>
         )}
       </div>
@@ -1417,7 +1588,7 @@ export function HostPluginsPanel({ model, page, status, onConfirm, onPage }) {
   if (!view) return <div className="plugin-panel">{error ? <p role="alert" className="error-message">{tr(error)}</p> : <p role="status" className="plugin-loading"><LoaderCircle size={16} className="spin" />{tr("正在读取插件…")}</p>}</div>;
   return (
     <div className="plugin-panel">
-      {error && <p role="alert" className="plugin-banner problem"><TriangleAlert size={17} /><span>{tr(error)}</span></p>}
+      {error && <p role="alert" className="plugin-banner problem"><TriangleAlert size={17} /><span>{localizeBackendMessage(error, tr)}</span></p>}
       {page.kind === "plugin" ? <Detail key={page.name} model={model} name={page.name} onConfirm={onConfirm} onPage={onPage} />
         : page.kind === "market" ? <Market model={model} onConfirm={onConfirm} onPage={onPage} />
         : page.kind === "drafts" ? <DraftsPage model={model} status={status} onConfirm={onConfirm} onPage={onPage} />

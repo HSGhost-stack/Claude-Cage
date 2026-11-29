@@ -103,11 +103,22 @@ type result struct {
 }
 
 func run(ctx context.Context, name string, args ...string) result {
+	return runShown(ctx, nil, name, args...)
+}
+
+// runShown is run that calls started, if set, once the program is running.
+func runShown(ctx context.Context, started func(), name string, args ...string) result {
 	cmd := exec.CommandContext(ctx, name, args...)
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = time.Second
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil {
+		if started != nil {
+			started()
+		}
+		err = cmd.Wait()
+	}
 	res := result{stdout: stdout.String(), stderr: stderr.String(), err: err, code: -1}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {

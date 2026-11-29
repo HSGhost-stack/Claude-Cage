@@ -1,4 +1,7 @@
 import { DesktopList } from "./account-desktops";
+import { DisplaySizeWarning } from "./display-size-warning";
+import { AppAccountsNav } from "./app-accounts";
+import { claudeDesktopSizeKey } from "./display-size-warnings.mjs";
 import { HostPluginsNav, HostPluginsSidebar, PluginPagesNav } from "./host-plugins";
 import { shortcut } from "./platform.mjs";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -254,6 +257,7 @@ export function WorkspaceSidebar({
   plugins,
   onClaudeAccounts,
   claudeAccountsOpen,
+  appAccounts,
   onClaudeWeb,
   onClaudeDesktop,
   defaultDesktopRunning,
@@ -396,6 +400,7 @@ export function WorkspaceSidebar({
               Claude Desktop
               {defaultDesktopRunning ? <span className="account-desktop-status" aria-hidden="true">●</span> : null}
             </button>
+            <DisplaySizeWarning keys={[claudeDesktopSizeKey]} label="Claude Desktop" />
             {defaultDesktopRunning && onDefaultDesktopStop && (
               <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", "Claude Desktop")}>
                 <button
@@ -416,6 +421,7 @@ export function WorkspaceSidebar({
           aria-current={claudeAccountsOpen ? "page" : undefined}>
           <UsersRound size={17} />{tr("Claude 账号管理")}
         </button>
+        {appAccounts?.apps?.length > 0 && <AppAccountsNav apps={appAccounts.apps} selected={appAccounts.selected} onOpen={appAccounts.onOpen} />}
         {(plugins || onTailscale) && (
           <>
             <div className="sidebar-nav-divider" aria-hidden="true" />

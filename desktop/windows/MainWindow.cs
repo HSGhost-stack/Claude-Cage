@@ -617,8 +617,8 @@ internal sealed class MainWindow : Form
                     break;
                 case "appReference":
                     var appReference = request.Text("kind") switch {
-                        "source" => "https://github.com/Lee-xeo/Claude-Cage/commits/main",
-                        "releases" => "https://github.com/Lee-xeo/Claude-Cage/releases",
+                        "source" => "https://github.com/HSGhost-stack/Claude-Cage/commits/main",
+                        "releases" => "https://github.com/HSGhost-stack/Claude-Cage/releases",
                         _ => throw new InvalidDataException("未知的项目页面")
                     };
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(appReference) { UseShellExecute = true });
@@ -691,6 +691,10 @@ internal sealed class MainWindow : Form
                 case "requestNotificationPermission":
                     // Balloon sounds follow Windows' own notification settings.
                     result = new { supported = true, permission = "authorized", canOpenSettings = true, sound = false }; break;
+                case "flashTaskbar":
+                    // A window already in front cannot flash; the page then
+                    // shows a notification instead.
+                    result = new { flashed = Form.ActiveForm != this && TaskbarFlash.Start(Handle) }; break;
                 case "showNotification":
                 {
                     var notifTitle = request.Text("title");

@@ -1,0 +1,1 @@
+Remove-Item src\temp\old.txt

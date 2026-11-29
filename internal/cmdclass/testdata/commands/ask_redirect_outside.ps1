@@ -1,0 +1,1 @@
+svn status > C:\out.txt

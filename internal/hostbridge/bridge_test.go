@@ -266,11 +266,11 @@ func TestBackgroundCommandIsReadLater(t *testing.T) {
 	if err != nil || started.Job == "" || !started.Running {
 		t.Fatalf("start: %+v %v", started, err)
 	}
-	finished, err := jobs.read(ctx, jobInput{Job: started.Job, Wait: 20})
+	finished, _, err := jobs.read(ctx, jobInput{Job: started.Job, Wait: 20})
 	if err != nil || finished.Running || finished.ExitCode != 4 || !strings.Contains(finished.Output, "first") || !strings.Contains(finished.Output, "second") {
 		t.Fatalf("finished: %+v %v", finished, err)
 	}
-	if _, err := jobs.read(ctx, jobInput{Job: "job-999"}); err == nil {
+	if _, _, err := jobs.read(ctx, jobInput{Job: "job-999"}); err == nil {
 		t.Fatal("an unknown job was read")
 	}
 }
@@ -290,7 +290,7 @@ func TestBackgroundCommandShowsOutputWhileRunningAndCanBeStopped(t *testing.T) {
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		now, err := jobs.read(ctx, jobInput{Job: started.Job})
+		now, _, err := jobs.read(ctx, jobInput{Job: started.Job})
 		if err != nil || !now.Running {
 			t.Fatalf("while running: %+v %v", now, err)
 		}
@@ -303,7 +303,7 @@ func TestBackgroundCommandShowsOutputWhileRunningAndCanBeStopped(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	begun := time.Now()
-	stopped, err := jobs.read(ctx, jobInput{Job: started.Job, Stop: true})
+	stopped, _, err := jobs.read(ctx, jobInput{Job: started.Job, Stop: true})
 	if err != nil || stopped.Running || stopped.ExitCode != -1 || time.Since(begun) > 10*time.Second {
 		t.Fatalf("stopped: %+v %v after %s", stopped, err, time.Since(begun))
 	}
@@ -416,7 +416,7 @@ func TestBackgroundJobIncrementalOffsetReading(t *testing.T) {
 	var first commandOutput
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		first, err = jobs.read(ctx, jobInput{Job: started.Job})
+		first, _, err = jobs.read(ctx, jobInput{Job: started.Job})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -431,7 +431,7 @@ func TestBackgroundJobIncrementalOffsetReading(t *testing.T) {
 	if first.NextOffset <= 0 {
 		t.Fatalf("expected positive next_offset, got %+v", first)
 	}
-	rest, err := jobs.read(ctx, jobInput{Job: started.Job, Wait: 10, Offset: first.NextOffset})
+	rest, _, err := jobs.read(ctx, jobInput{Job: started.Job, Wait: 10, Offset: first.NextOffset})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +441,7 @@ func TestBackgroundJobIncrementalOffsetReading(t *testing.T) {
 	if strings.Contains(rest.Output, "part1") || !strings.Contains(rest.Output, "part2") {
 		t.Fatalf("incremental read should only include new output: %+v", rest)
 	}
-	if _, err := jobs.read(ctx, jobInput{Job: started.Job, Offset: -1}); err == nil {
+	if _, _, err := jobs.read(ctx, jobInput{Job: started.Job, Offset: -1}); err == nil {
 		t.Fatal("negative offset was accepted")
 	}
 }

@@ -1,0 +1,1 @@
+. .\tools\setup.ps1

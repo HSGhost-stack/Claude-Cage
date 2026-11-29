@@ -281,6 +281,9 @@ func (s *Server) ensureProjectShare(path string) (returned error) {
 	}
 	s.projectShares[path] = share
 	s.mu.Unlock()
+	// The search role's state names the shared folders; the routing hook
+	// in the environment reads it.
+	go s.syncHostToolsConfigNow(s.lifetimeContext())
 	return nil
 }
 

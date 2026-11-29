@@ -117,3 +117,38 @@
 .settings-page .notification-test-row .footnote {
   margin: 0;
 }
+
+.settings-page .host-capability-settings {
+  margin-top: 32px;
+}
+
+.settings-page .host-capability-locked {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted, inherit);
+  white-space: nowrap;
+}
+
+.settings-page .host-capability-settings input[type="text"] {
+  min-width: 180px;
+}
+
+.settings-page .host-capability-programs ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-page .host-capability-programs li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-page .host-capability-programs .notification-row-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}

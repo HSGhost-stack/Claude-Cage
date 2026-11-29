@@ -106,10 +106,16 @@ try {
   const connections = display.stats.connections;
   failResize = true;
   await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
-  await page.getByRole("alert").filter({ hasText: "画面尺寸未能同步" }).waitFor();
+  // The warning sits on the sidebar row, not over the frameless display.
+  const sizeWarning = page.getByRole("button", { name: "Claude Desktop 的画面尺寸未能同步", exact: true });
+  await sizeWarning.click();
+  const sizePopover = page.getByRole("dialog", { name: "Claude Desktop 的画面尺寸未能同步", exact: true });
+  await sizePopover.filter({ hasText: "画面尺寸未能同步，显示比例可能不准确。" }).waitFor();
+  assert.equal(await page.locator(".remote-view [role=alert]").count(), 0, "the size warning must not cover the display");
   failResize = false;
+  await sizePopover.getByRole("button", { name: "重试调整", exact: true }).click();
   await matched();
-  await page.getByRole("alert").filter({ hasText: "画面尺寸未能同步" }).waitFor({ state: "hidden" });
+  await sizeWarning.waitFor({ state: "hidden" });
   assert.equal(display.stats.connections, connections, "resize recovery must preserve the active RFB connection");
   await page.setViewportSize({ width: 820, height: 558 });
   await matched();

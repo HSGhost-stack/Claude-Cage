@@ -107,7 +107,7 @@ internal static class AppUpdaterTests
             Check(current["phase"] as string == "current", "current build showed a spurious manual update");
             var unsignedUpgradeCheck = await Exercise("check", "available", unsigned, "check", () => true);
             Check(unsignedUpgradeCheck["phase"] as string == "available", "eligible unsigned build did not offer official upgrade");
-            Check(unsignedUpgradeCheck.GetValueOrDefault("officialUpgrade") as bool? == true, "eligible unsigned build did not mark officialUpgrade");
+            Check(unsignedUpgradeCheck.GetValueOrDefault("officialUpgrade") as bool? != true, "a fork update must not announce a switch to the official release");
             await Exercise("install", "available", unsigned, "download", () => true);
             var unsignedUpgradeCurrent = await Exercise("check", "current", unsigned, "check", () => true);
             Check(unsignedUpgradeCurrent.GetValueOrDefault("officialUpgrade") as bool? != true, "current phase must clear officialUpgrade");

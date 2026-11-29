@@ -1,0 +1,1 @@
+git clone https://github.com/example/tool.git Tools\tool

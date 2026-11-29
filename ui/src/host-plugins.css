@@ -476,3 +476,7 @@ p.plugin-grants-empty { margin-top: 10px; }
 .plugin-draft-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--paper); font-size: 0.8214rem; }
 .plugin-draft-preview-note { margin: 0; padding: 12px; color: var(--muted); font-size: 0.8571rem; }
 .plugin-draft-code { margin: 0; padding: 12px 14px; max-height: 360px; overflow: auto; font-size: 0.8214rem; line-height: 1.55; color: var(--ink); white-space: pre; user-select: text; }
+.plugin-draft-hint { display: block; margin-top: 6px; color: var(--muted); font-size: 0.7857rem; }
+.plugin-draft-diff .diff-add { display: block; background: color-mix(in srgb, var(--success) 14%, transparent); }
+.plugin-draft-diff .diff-del { display: block; background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.plugin-draft-diff .diff-same { display: block; }

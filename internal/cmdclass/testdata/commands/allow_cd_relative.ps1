@@ -1,0 +1,1 @@
+Set-Location 'E:\Work\ExampleGame'; Get-ChildItem -Recurse trunk\src -Filter *.cs | Select-Object -First 3

@@ -1,0 +1,1 @@
+$svn='C:\Program Files\SVN\bin\svn.exe'; & $svn log -l 5 -v src

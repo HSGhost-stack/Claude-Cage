@@ -22,6 +22,16 @@ func userShell() string {
 	return "/bin/sh"
 }
 
+// probeShell is the shell the health check starts: the quickest one here.
+const probeShell = "sh"
+
+// shellNote ends run_command's description.
+const shellNote = unixShellNote
+
+// defaultShell is the shell a command runs in when Claude names none: ""
+// here, for the user's own shell.
+var defaultShell = func() string { return "" }
+
 func normalizeShell(raw string) (string, error) {
 	switch name := strings.ToLower(strings.TrimSpace(raw)); name {
 	case "", "default":
@@ -147,4 +157,21 @@ func lookProgram(name string, env []string) string {
 
 func resolveHostCommand(_ context.Context, name string, env []string) (string, []string, error) {
 	return lookProgram(name, env), nil, nil
+}
+
+// ShellKind says which syntax a command for shell is written in: "bash"
+// for the POSIX shells, or "" for a default shell whose syntax is another
+// (fish, for one), which is not followed.
+func ShellKind(shell string) (kind, program string, err error) {
+	switch shell {
+	case "bash", "sh", "zsh":
+		return "bash", "", nil
+	case "":
+		switch filepath.Base(userShell()) {
+		case "bash", "sh", "zsh", "dash", "ksh":
+			return "bash", "", nil
+		}
+		return "", "", nil
+	}
+	return "", "", fmt.Errorf("unsupported shell %q", shell)
 }

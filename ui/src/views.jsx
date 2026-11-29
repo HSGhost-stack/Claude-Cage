@@ -23,6 +23,7 @@ import { installRemoteInput } from "./remote-input";
 import { desktopTextInput } from "./desktop-text-input.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { followDisplaySize } from "./remote-display.mjs";
+import { claudeDesktopSizeKey, setDisplaySizeFailure } from "./display-size-warnings.mjs";
 import { guestKeys } from "./guest-keys.mjs";
 import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
 import { PausedSession } from "./paused-session";
@@ -234,6 +235,14 @@ export const RemoteView = forwardRef(function RemoteView(
       rfb.current = null;
     };
   }, [attempt, screenVisible, desktop]);
+  // Claude Desktop's display is frameless: its warning goes to the sidebar row
+  // (display-size-warning.jsx) instead of covering the application.
+  const sizeFailed = sizeError && screenVisible && connection === "connected";
+  useEffect(() => {
+    if (!desktop) return;
+    setDisplaySizeFailure(claudeDesktopSizeKey, sizeFailed ? () => displayResize.current?.retry() : null);
+    return () => setDisplaySizeFailure(claudeDesktopSizeKey, null);
+  }, [desktop, sizeFailed]);
   useEffect(() => {
     if (focused && screenVisible && connection === "connected") {
       const t = setTimeout(() => { if (!document.activeElement?.closest(".chrome")) rfb.current?.focus(); }, 80);
@@ -243,7 +252,7 @@ export const RemoteView = forwardRef(function RemoteView(
   return (
     <div className={`remote-view ${visible ? "" : "concealed"}`}>
       <div className="remote-canvas" ref={box} />
-      {sizeError && connection === "connected" && (
+      {!desktop && sizeError && connection === "connected" && (
         <div className="remote-size-warning connection-banner" role="alert">
           {translate("画面尺寸未能同步，显示比例可能不准确。")}
           <button onClick={() => displayResize.current?.retry()}>{translate("重试调整")}</button>

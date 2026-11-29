@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/sylvinus/agent-vm/internal/accounts"
 )
 
 // Engines is the application version a plugin needs.
@@ -26,6 +28,8 @@ type Contributes struct {
 	URIHandlers []URIHandler `json:"uriHandlers,omitempty"`
 	Settings    []Setting    `json:"settings,omitempty"`
 	DesktopApps []DesktopApp `json:"desktopApps,omitempty"`
+	// Accounts are applications whose accounts Cage keeps. See AccountsApp.
+	Accounts []AccountsApp `json:"accounts,omitempty"`
 }
 
 // Setting is a value the user enters for the plugin, such as an address or
@@ -70,6 +74,7 @@ func ValidSettingValue(value string) bool {
 var (
 	settingsSince      = [3]int{0, 2, 0}
 	floatingViewsSince = [3]int{0, 2, 1}
+	proxySince         = [3]int{0, 2, 2}
 )
 
 var settingEnv = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
@@ -110,12 +115,21 @@ func (s Setting) check() error {
 	return nil
 }
 
-// MCPServer is a program that speaks MCP on its standard input and output.
+// MCPServer is a program that speaks MCP on its standard input and output,
+// or, with Proxy instead of Command, an MCP service already running on this
+// computer that Cage connects to itself.
 type MCPServer struct {
 	ID string `json:"id"`
 	// Command is the program and its arguments. A relative program path is
 	// taken from the plugin's directory.
-	Command []string `json:"command"`
+	Command []string `json:"command,omitempty"`
+	// Proxy makes the plugin a manifest only: no program of its own runs.
+	// See ProxyTarget.
+	Proxy *ProxyTarget `json:"proxy,omitempty"`
+	// Tools, if set, declares the tools the server offers, as its
+	// tools/list answers them. See DeclaredTool. A pointer, so that a
+	// server declaring no tools at all keeps its empty list.
+	Tools *[]DeclaredTool `json:"tools,omitempty"`
 }
 
 // Presentation modes for a plugin view.
@@ -246,6 +260,16 @@ func (m *Manifest) check() error {
 			return fmt.Errorf("unknown permission %q", permission)
 		}
 	}
+	for i, role := range m.Roles {
+		switch {
+		case !slices.Contains(KnownRoles, role) || slices.Contains(m.Roles[:i], role):
+			return fmt.Errorf("unknown or repeated role %q", role)
+		case role == accounts.Role && m.Kind != KindGuest:
+			return fmt.Errorf("role %q is for plugins that run in the environment", role)
+		case role != accounts.Role && m.Kind == KindGuest:
+			return fmt.Errorf("role %q is for plugins that run on this computer", role)
+		}
+	}
 	if len(m.Categories) > 3 {
 		return fmt.Errorf("at most three categories")
 	}
@@ -290,8 +314,26 @@ func (m *Manifest) check() error {
 		switch {
 		case !validID(server.ID) || slices.Contains(servers, server.ID):
 			return fmt.Errorf("mcpServers: id %q is not valid or is repeated", server.ID)
-		case len(server.Command) == 0 || server.Command[0] == "":
+		case server.Proxy != nil && len(server.Command) > 0:
+			return fmt.Errorf("mcpServers %s: give either command or proxy, not both", server.ID)
+		case server.Proxy == nil && (len(server.Command) == 0 || server.Command[0] == ""):
 			return fmt.Errorf("mcpServers %s: command is missing", server.ID)
+		}
+		if server.Proxy != nil {
+			if err := m.checkProxy(server); err != nil {
+				return err
+			}
+		}
+		if server.Tools != nil {
+			if server.Proxy != nil {
+				return fmt.Errorf("mcpServers %s: a forwarded service's tools come from the service and are not declared", server.ID)
+			}
+			if floor, ok := engineFloor(m.Engines.Cage); !ok || slices.Compare(floor[:], declaredToolsSince[:]) < 0 {
+				return fmt.Errorf("mcpServers %s: declared tools need engines.cage of at least %d.%d.%d", server.ID, declaredToolsSince[0], declaredToolsSince[1], declaredToolsSince[2])
+			}
+			if err := checkDeclaredTools(m.Name, server.ID, *server.Tools); err != nil {
+				return err
+			}
 		}
 		servers = append(servers, server.ID)
 	}
@@ -346,6 +388,9 @@ func (m *Manifest) check() error {
 	if err := m.checkDesktopApps(schemes); err != nil {
 		return err
 	}
+	if err := m.checkAccounts(); err != nil {
+		return err
+	}
 	if len(m.Contributes.Settings) > 0 {
 		if floor, ok := engineFloor(m.Engines.Cage); !ok || slices.Compare(floor[:], settingsSince[:]) < 0 {
 			return fmt.Errorf("settings need engines.cage of at least %d.%d.%d", settingsSince[0], settingsSince[1], settingsSince[2])
@@ -395,6 +440,20 @@ func (m Manifest) requiredEngineFloor() [3]int {
 		if len(m.Contributes.DesktopApps) > 0 {
 			bump(desktopAppsSince)
 		}
+		for _, server := range m.Contributes.MCPServers {
+			if server.Tools != nil {
+				bump(declaredToolsSince)
+			}
+		}
+		if m.ProxyTarget() != nil {
+			bump(proxySince)
+		}
+		if len(m.Contributes.Accounts) > 0 {
+			bump(accountsSince)
+		}
+	}
+	if len(m.Roles) > 0 {
+		bump(rolesSince)
 	}
 	return need
 }

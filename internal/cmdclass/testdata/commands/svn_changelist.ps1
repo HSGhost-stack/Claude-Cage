@@ -1,0 +1,1 @@
+$svn='C:\Program Files\SVN\bin\svn.exe'; & $svn changelist "修复好友列表刷新" src\ui\FriendList.cs src\ui\FriendList.json

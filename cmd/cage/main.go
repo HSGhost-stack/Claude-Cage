@@ -21,6 +21,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/cli"
 	"github.com/sylvinus/agent-vm/internal/containerenv"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/sylvinus/agent-vm/internal/egress"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/hostproxy"
@@ -44,6 +45,10 @@ cage claude [args...]   Run Claude Code with the default account in the current
 cage <name> [args...]   Use the named Cage account for this invocation.
                    Example: cage sarah -p "Review this project"
                    Project invocations share the current folder automatically.
+cage <app> [account] [args...]   Open an account of an app a plugin adds: a desktop
+                   app opens in the workbench, a terminal app runs here.
+                   Without an account, one is picked by the app's scheduling.
+cage --app <app> [account] [args...]   The same, when a Cage account has the app's name
 cage start         Start Cage in the background and wait for its local environment
                    --reset re-clones the VM; files and logins on its disk are lost
 cage status        Show the state of the background service and the environment
@@ -115,6 +120,16 @@ func run() int {
 		"AGENT_VM_UNSAFE_DISABLE_SECURITY_PROMPTS",
 	} {
 		os.Unsetenv(name)
+	}
+	// The egress protection's elevated installer and its test program are
+	// this binary too; they need nothing else set up.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case egress.HelperCommand:
+			return egress.HelperMain(os.Args[2:])
+		case egress.CanaryCommand:
+			return egress.CanaryMain(os.Args[2:])
+		}
 	}
 	// The shared commands otherwise name agent-vm and suggest its installer.
 	cli.Command = "claude-cage"

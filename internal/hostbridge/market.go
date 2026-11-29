@@ -32,11 +32,12 @@ type Market struct {
 	IconPrefix string
 }
 
-// CommunityMarket is the public plugin repository.
+// CommunityMarket is the public plugin repository: this fork's own market,
+// HSGhost-stack/cage-plugins, which started as a fork of the upstream one.
 var CommunityMarket = Market{
-	IndexURL:      "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/index.json",
-	ArchivePrefix: "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/dist/",
-	IconPrefix:    "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/",
+	IndexURL:      "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/index.json",
+	ArchivePrefix: "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/dist/",
+	IconPrefix:    "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/plugins/",
 }
 
 // MarketEntry is one plugin in the list.

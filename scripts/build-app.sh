@@ -58,6 +58,7 @@ source scripts/macos-build-env.sh
 macos_prepare_caches
 macos_check_toolchain
 bash scripts/fetch-proxy-core.sh
+bash scripts/fetch-search-core.sh
 if ! make cage VERSION="$version"; then
   cat >&2 <<'EOF'
 make cage failed. If the error is a Go toolchain or module download (proxy.golang.org, sum.golang.org,
@@ -92,6 +93,7 @@ if [[ "$(uname -m)" == x86_64 ]]; then
 fi
 node scripts/bundle-cloud-kit.mjs "$bundle/Contents/Resources"
 cp _output/proxy-core/mihomo "$bundle/Contents/Resources/mihomo"
+cp _output/search-core/rg "$bundle/Contents/Resources/rg"
 for executable in "$bundle/Contents/MacOS/Cage" "$bundle/Contents/Resources/CageUpdateInstaller" "$bundle/Contents/Resources/cage" "$bundle/Contents/Resources/mihomo"; do
   minimum="$(otool -l "$executable" | awk '$1 == "minos" {print $2}')"
   if [[ -z "$minimum" ]] || ! awk -v version="$minimum" 'BEGIN {split(version,v,"."); exit !(v[1] < 14 || (v[1] == 14 && v[2] == 0 && v[3]+0 == 0))}'; then
@@ -101,6 +103,8 @@ for executable in "$bundle/Contents/MacOS/Cage" "$bundle/Contents/Resources/Cage
 done
 mkdir -p "$bundle/Contents/Resources/licenses/mihomo"
 cp _output/proxy-core/LICENSE _output/proxy-core/NOTICE "$bundle/Contents/Resources/licenses/mihomo/"
+mkdir -p "$bundle/Contents/Resources/licenses/ripgrep"
+cp _output/search-core/{COPYING,LICENSE-MIT,UNLICENSE,NOTICE} "$bundle/Contents/Resources/licenses/ripgrep/"
 node scripts/collect-app-licenses.mjs "$bundle/Contents/Resources/licenses"
 # 先编译再运行图标生成器：仅装 Command Line Tools 时，Swift 解释器的 JIT 可能解析不到 AppKit 符号（#687）
 xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} desktop/Icon.swift -o "$build_stage/cage-icon"
@@ -140,6 +144,7 @@ else
   account_signing+=(--entitlements packaging/macos/cage-app.entitlements)
 fi
 "${sign[@]}" "$bundle/Contents/Resources/mihomo"
+"${sign[@]}" "$bundle/Contents/Resources/rg"
 "${sign[@]}" "$bundle/Contents/Resources/CageUpdateInstaller"
 "${account_signing[@]}" "$bundle/Contents/MacOS/Cage"
 "${account_signing[@]}" "$bundle"

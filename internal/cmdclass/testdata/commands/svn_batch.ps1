@@ -1,0 +1,1 @@
+$svn='C:\Program Files\SVN\bin\svn.exe'; & $svn status src\ui; & $svn diff src\ui\InventoryPanel.cs; & $svn changelist "修复列表刷新" src\ui\InventoryPanel.cs

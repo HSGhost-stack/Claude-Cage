@@ -1,0 +1,1 @@
+$h = @{ a = 1; b = (svn info --show-item url) }; $h.b

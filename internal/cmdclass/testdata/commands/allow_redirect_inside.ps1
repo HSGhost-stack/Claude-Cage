@@ -1,0 +1,1 @@
+svn status > src\out.txt 2>&1

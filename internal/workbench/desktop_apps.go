@@ -50,6 +50,29 @@ type desktopAppTarget struct {
 	dir    string
 	app    hostbridge.DesktopApp
 	id     string
+	// account, if set, makes this an account's own instance of the
+	// application (item 7): it runs the default instance's installation
+	// with the account's home folder.
+	account *appAccountLaunch
+}
+
+// appAccountLaunch is what an account's instance runs with.
+type appAccountLaunch struct {
+	app    string // the plugin application whose account it is
+	id     string // the account
+	record string // the default instance, whose installation it runs
+	home   string // the account's home, as linuxTemplate renders it
+	args   []string
+	env    map[string]string
+	spec   pluginApp
+}
+
+// recordID is the instance whose installation record the target runs.
+func (t desktopAppTarget) recordID() string {
+	if t.account != nil {
+		return t.account.record
+	}
+	return t.id
 }
 
 // desktopAppTarget finds an application of an enabled plugin that this
@@ -362,15 +385,15 @@ type desktopAppState struct {
 	Error   string `json:"error,omitempty"`
 }
 
-const desktopAppSnapshot = `python3 -I - %s <<'APP_STATE'
+const desktopAppSnapshot = `python3 -I - %s %s <<'APP_STATE'
 import json, subprocess, sys
 from pathlib import Path
-instance = sys.argv[1]
+instance, installed = sys.argv[1], sys.argv[2]
 def run(*args):
     return subprocess.run(args, capture_output=True, text=True).stdout.strip()
 record = {}
 try:
-    record = json.loads(Path('/usr/local/lib/desktop-apps/' + instance + '/app.json').read_text())
+    record = json.loads(Path('/usr/local/lib/desktop-apps/' + installed + '/app.json').read_text())
 except (OSError, ValueError):
     pass
 unit = 'desktop-' + instance + '.service'
@@ -394,6 +417,17 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 	target, ok := s.desktopAppTarget(r.PathValue("plugin"), r.PathValue("app"))
 	if !ok {
 		http.Error(w, "插件未启用，或这个版本的 Cage 还不能运行它的应用", http.StatusNotFound)
+		return
+	}
+	s.serveDesktopApp(w, r, target, action)
+}
+
+// serveDesktopApp serves an action on the default instance of a plugin
+// application or on an account's own instance of it.
+func (s *Server) serveDesktopApp(w http.ResponseWriter, r *http.Request, target desktopAppTarget, action string) {
+	var ok bool
+	if target.account != nil && (action == "install" || action == "update" || action == "remove") {
+		http.Error(w, "请在应用自己的页面安装、更新或卸载", http.StatusBadRequest)
 		return
 	}
 	var size displaySize
@@ -421,7 +455,7 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 	case "status":
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		b, err := s.guestQuick(ctx, fmt.Sprintf(desktopAppSnapshot, target.id))
+		b, err := s.guestQuick(ctx, fmt.Sprintf(desktopAppSnapshot, target.id, target.recordID()))
 		var state desktopAppState
 		if err != nil || json.Unmarshal(b, &state) != nil || state.ID != target.id {
 			http.Error(w, "读取应用状态失败，请确认环境仍在运行", http.StatusBadGateway)
@@ -537,6 +571,11 @@ func (s *Server) runDesktopAppSession(ctx context.Context, t desktopAppTarget, a
 		if err := s.runDesktopAppSupport(ctx, t); err != nil {
 			return err
 		}
+		if t.account != nil {
+			if err := s.prepareAppAccountHome(ctx, t.account.spec, t.account.id); err != nil {
+				return err
+			}
+		}
 		key, err := s.account.desktopKey()
 		if err != nil {
 			return err
@@ -581,6 +620,13 @@ func (s *Server) runDesktopApp(ctx context.Context, t desktopAppTarget, action s
 	ctx, cancel := context.WithTimeout(ctx, 100*time.Second)
 	defer cancel()
 	command := fmt.Sprintf("exec /bin/bash -c %s -- %s %s", shellescape.Quote(linuxAppDesktop), t.id, action)
+	if t.account != nil {
+		launch, err := json.Marshal(map[string]any{"args": t.account.args, "env": t.account.env})
+		if err != nil {
+			return err
+		}
+		command += " " + t.account.record + " " + shellescape.Quote(t.account.home) + " " + base64.StdEncoding.EncodeToString(launch)
+	}
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
 	cmd.Stdin = bytes.NewReader(key)
 	var output bytes.Buffer

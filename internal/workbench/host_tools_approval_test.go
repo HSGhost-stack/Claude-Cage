@@ -123,8 +123,13 @@ func TestHostGrantIsRememberedAndTakenBack(t *testing.T) {
 func TestHostApprovalRefusals(t *testing.T) {
 	request := hostbridge.CommandRequest{Command: "ls", Dir: "/p/a", Project: "/p/a"}
 	var asked atomic.Int32
-	if err := approvalsAnswering(desktop.Deny, true, &asked, nil).approve(context.Background(), request); err == nil {
-		t.Fatal("a denied command was approved")
+	if err := approvalsAnswering(desktop.Deny, true, &asked, nil).approve(context.Background(), request); err == nil || !strings.Contains(err.Error(), "用户在电脑上拒绝了") {
+		t.Fatalf("a denied command: %v", err)
+	}
+	gone, leave := context.WithCancel(context.Background())
+	leave()
+	if err := approvalsAnswering(desktop.Deny, true, &asked, nil).approve(gone, request); err == nil || !strings.Contains(err.Error(), "调用已经结束") {
+		t.Fatalf("caller gone: %v", err)
 	}
 	if err := approvalsAnswering(desktop.Deny, false, &asked, nil).approve(context.Background(), request); err == nil || !strings.Contains(err.Error(), "no approval dialog") {
 		t.Fatalf("without a dialog: %v", err)
@@ -198,28 +203,19 @@ func TestHostApprovalForAPluginIsSeparateFromProjects(t *testing.T) {
 	}
 }
 
-// Commands can be allowed for good on the plugin's page, one open project at
-// a time: Windows's dialog has only allow and deny.
-func TestCommandsAreAllowedForAProjectOnThePluginPage(t *testing.T) {
+// Commands are no longer allowed for one project on the plugin page: the
+// capability table says what they may do, for every project. Grants
+// earlier versions kept can still be taken back.
+func TestCommandsAreAllowedByCapabilityNotProject(t *testing.T) {
 	project := t.TempDir()
-	real, err := filepath.EvalSymlinks(project)
-	if err != nil {
-		t.Fatal(err)
-	}
 	s := &Server{profile: t.TempDir(), projectShares: map[string]*projectShare{project: {}}}
-	if err := s.setHostPluginAlways(hostCommandsPlugin, filepath.Join(t.TempDir(), "elsewhere"), true); err == nil {
-		t.Fatal("commands were allowed for a folder that is not an open project")
+	if err := s.setHostPluginAlways(hostCommandsPlugin, project, true); err == nil {
+		t.Fatal("commands were allowed for one project")
 	}
-	if err := s.setHostPluginAlways(hostCommandsPlugin, project, true); err != nil {
+	if err := s.hostGrantStore().grant(hostGrantProject+project, []string{"commands"}); err != nil {
 		t.Fatal(err)
 	}
-	if projects := s.hostGrantStore().projects(); len(projects) != 1 || projects[0] != real {
-		t.Fatalf("allowed projects %q, want %q", projects, real)
-	}
-	if !s.hostGrantStore().allowed(hostGrantProject+real, []string{"commands"}) {
-		t.Fatal("the grant does not let commands through")
-	}
-	if err := s.setHostPluginAlways(hostCommandsPlugin, real, false); err != nil || len(s.hostGrantStore().projects()) != 0 {
-		t.Fatalf("taking the grant back: %v %q", err, s.hostGrantStore().projects())
+	if err := s.setHostPluginAlways(hostCommandsPlugin, "", false); err != nil || len(s.hostGrantStore().projects()) != 0 {
+		t.Fatalf("taking old grants back: %v %q", err, s.hostGrantStore().projects())
 	}
 }

@@ -251,3 +251,48 @@ func TestResolveWindowsGitBashSkipsStandaloneSystem32Stub(t *testing.T) {
 		t.Fatalf("System32 bash.exe stub should not be selected, got %q", got)
 	}
 }
+
+func TestResolvePwshLooksOnPathThenWhereItsInstallerPutsIt(t *testing.T) {
+	base := t.TempDir()
+	// This process's own PATH is searched last; keep a real pwsh out of it.
+	t.Setenv("PATH", filepath.Join(base, "nothing"))
+	onPath := filepath.Join(base, "tools")
+	installed := filepath.Join(base, "pf", "PowerShell", "7")
+	for _, dir := range []string{onPath, installed} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "pwsh.exe"), []byte{}, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, ok := resolvePwsh([]string{"PATH=" + onPath, "ProgramFiles=" + filepath.Join(base, "pf")})
+	if !ok || !strings.EqualFold(got, filepath.Join(onPath, "pwsh.exe")) {
+		t.Fatalf("with pwsh on PATH: %q, %v", got, ok)
+	}
+	// Installed after Cage started, so not on the PATH it has.
+	got, ok = resolvePwsh([]string{"PATH=" + filepath.Join(base, "nothing"), "ProgramFiles=" + filepath.Join(base, "pf")})
+	if !ok || !strings.EqualFold(got, filepath.Join(installed, "pwsh.exe")) {
+		t.Fatalf("installed but not on PATH: %q, %v", got, ok)
+	}
+	if got, ok := resolvePwsh([]string{"PATH=" + filepath.Join(base, "nothing"), "ProgramFiles=" + filepath.Join(base, "empty")}); ok {
+		t.Fatalf("found %q where there is none", got)
+	}
+}
+
+func TestPowerShellCommandsStartWithTheEncodingSetup(t *testing.T) {
+	cmd, err := shellCommand("svn status", "powershell")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cmd.Args[len(cmd.Args)-1]; got != psEncodingPrefix+"svn status" {
+		t.Fatalf("powershell got %q", got)
+	}
+	cmd, err = shellCommand("dir", "cmd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(cmd.Args, func(arg string) bool { return strings.Contains(arg, "OutputEncoding") }) {
+		t.Fatalf("cmd got the PowerShell setup: %q", cmd.Args)
+	}
+}

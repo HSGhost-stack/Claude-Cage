@@ -12,6 +12,13 @@ internal static class Authenticode
     public const string OfficialPublisherKey = "4D26DB6B8D67E016770E2A8530A4BE81D8D82F5778ED9FC368119B6A3F795839";
     public const string OfficialPublisherOrganization = "CN\nLI SHI HAO";
 
+    // UpdateKeyPublisher stands for this fork's update key in place of a
+    // certificate: an unsigned build installed with the Cage installer takes
+    // the fork's releases, whose SHA256SUMS the backend accepts only when the
+    // update key's signature verifies (verifiedBy "update-key"). The archive
+    // is then held to that digest, and no Authenticode publisher is required.
+    public const string UpdateKeyPublisher = "update-key";
+
     private static readonly Lazy<(string Key, string Organization)> Own = new(() => Identity(Environment.ProcessPath!, currentApp: true));
 
     public static string OwnPublisher() => Identity(Environment.ProcessPath!, currentApp: true).Key;
@@ -61,6 +68,7 @@ internal static class Authenticode
     // after the signing certificate is renewed.
     public static void SamePublisher(string path, string expected)
     {
+        if (string.Equals(expected, UpdateKeyPublisher, StringComparison.Ordinal)) return;
         var actual = Identity(path, currentApp: false);
         if (string.Equals(actual.Key, expected, StringComparison.Ordinal)) return;
         if (string.Equals(expected, OfficialPublisherKey, StringComparison.Ordinal) &&

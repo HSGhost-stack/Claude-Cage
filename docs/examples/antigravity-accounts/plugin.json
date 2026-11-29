@@ -1,0 +1,55 @@
+{
+  "name": "antigravity-accounts",
+  "displayName": "Antigravity Accounts",
+  "version": "1.0.0",
+  "description": "Keeps several Antigravity accounts side by side, each in its own window, and reports who is signed in and how much model quota is left.",
+  "engines": { "cage": ">=0.2.2" },
+  "kind": "guest",
+  "permissions": [],
+  "categories": ["productivity"],
+  "roles": ["accounts"],
+  "contributes": {
+    "mcpServers": [
+      {
+        "id": "adapter",
+        "command": ["python3", "server.py"],
+        "tools": [
+          {
+            "name": "account_identity",
+            "description": "Reports who is signed in to one Antigravity account, read from the files in its home folder.",
+            "inputSchema": { "type": "object", "required": ["account"], "properties": { "account": { "type": "object" } } }
+          },
+          {
+            "name": "account_quota",
+            "description": "Reports how much quota is left for each model of one Antigravity account, read from the files in its home folder.",
+            "inputSchema": { "type": "object", "required": ["account"], "properties": { "account": { "type": "object" } } }
+          },
+          {
+            "name": "account_events",
+            "description": "Reports the recent request failures of one Antigravity account, such as a model's quota running out.",
+            "inputSchema": { "type": "object", "required": ["account"], "properties": { "account": { "type": "object" } } }
+          }
+        ]
+      }
+    ],
+    "accounts": [
+      {
+        "app": "antigravity",
+        "title": "Antigravity",
+        "desktopApp": "antigravity-app/antigravity",
+        "login": { "kind": "desktop" },
+        "home": {
+          "shared": [
+            { "path": "~/.gemini/GEMINI.md", "kind": "file" },
+            { "path": "~/.antigravity/extensions", "kind": "dir" }
+          ]
+        },
+        "quota": { "kinds": ["model"] },
+        "searchClient": {
+          "mcpConfig": { "format": "json", "file": "~/.gemini/antigravity/mcp_config.json", "key": ["mcpServers"] },
+          "route": { "instructions": "~/.gemini/GEMINI.md" }
+        }
+      }
+    ]
+  }
+}

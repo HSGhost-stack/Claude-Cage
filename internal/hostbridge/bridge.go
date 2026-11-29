@@ -60,6 +60,40 @@ type Bridge struct {
 	ephemeralMu sync.RWMutex
 	ephemeral   []Plugin
 	once        sync.Once
+	health      *healthCheck
+}
+
+// Options are the less common settings of a Bridge.
+type Options struct {
+	// Probe, if set, replaces starting a program in the health check.
+	Probe func(context.Context) error
+	// Routes, if set, serves a forwarded service's tools for one shared
+	// project at ProxyPath/<plugin>/<project key>: their own MCP server,
+	// so a client lists them under the plugin's name. It returns nil for a
+	// plugin or project it does not know.
+	Routes func(plugin, project string) Plugin
+}
+
+// ProxyPath is where the bridge serves forwarded services; see
+// Options.Routes.
+const ProxyPath = "/proxy/"
+
+// ProxyURL is the address, under base, of plugin's tools for project.
+func ProxyURL(base, plugin, project string) string {
+	return strings.TrimSuffix(base, "/") + ProxyPath + plugin + "/" + project
+}
+
+// proxyRoute reads the plugin and project a request under ProxyPath names.
+func proxyRouteOf(r *http.Request) (plugin, project string, ok bool) {
+	rest, found := strings.CutPrefix(r.URL.Path, ProxyPath)
+	if !found {
+		return "", "", false
+	}
+	plugin, project, found = strings.Cut(strings.TrimSuffix(rest, "/"), "/")
+	if !found || !ValidPluginName(plugin) || project == "" || strings.Contains(project, "/") {
+		return "", "", false
+	}
+	return plugin, project, true
 }
 
 // NewToken returns a random bearer token.
@@ -73,6 +107,11 @@ func NewToken() (string, error) {
 
 // Start serves the plugins on a free loopback port to clients presenting token.
 func Start(token string, plugins ...Plugin) (*Bridge, error) {
+	return StartWith(token, Options{}, plugins...)
+}
+
+// StartWith is Start with options.
+func StartWith(token string, options Options, plugins ...Plugin) (*Bridge, error) {
 	if len(token) < 32 {
 		return nil, errors.New("token is too short")
 	}
@@ -81,7 +120,7 @@ func Start(token string, plugins ...Plugin) (*Bridge, error) {
 		return nil, err
 	}
 	base := append([]Plugin(nil), plugins...)
-	b := &Bridge{token: token, listener: listener, base: base}
+	b := &Bridge{token: token, listener: listener, base: base, health: &healthCheck{probe: options.Probe}}
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		// One server per request keeps clients from seeing each other's state.
 		server := mcp.NewServer(&mcp.Implementation{Name: "computer", Version: "1"}, &mcp.ServerOptions{
@@ -104,7 +143,33 @@ func Start(token string, plugins ...Plugin) (*Bridge, error) {
 		// started again carries on, instead of failing on a session that no
 		// longer exists. The tools never ask the client anything back.
 	}, &mcp.StreamableHTTPOptions{Stateless: true})
-	b.server = &http.Server{Handler: b.authorize(handler), ReadHeaderTimeout: 10 * time.Second}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+HealthPath, b.health.serve)
+	if options.Routes != nil {
+		routes := options.Routes
+		proxied := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+			plugin, project, _ := proxyRouteOf(r)
+			route := routes(plugin, project)
+			if route == nil {
+				return nil
+			}
+			server := mcp.NewServer(&mcp.Implementation{Name: plugin, Version: "1"}, &mcp.ServerOptions{
+				Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+			})
+			route.Register(server)
+			return server
+		}, &mcp.StreamableHTTPOptions{Stateless: true})
+		mux.Handle(ProxyPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			plugin, project, ok := proxyRouteOf(r)
+			if !ok || routes(plugin, project) == nil {
+				http.NotFound(w, r)
+				return
+			}
+			proxied.ServeHTTP(w, r)
+		}))
+	}
+	mux.Handle("/", handler)
+	b.server = &http.Server{Handler: b.authorize(mux), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = b.server.Serve(listener) }()
 	return b, nil
 }
@@ -145,6 +210,9 @@ func (b *Bridge) SetEphemeral(plugins ...Plugin) {
 
 // Addr is the loopback host:port the bridge listens on.
 func (b *Bridge) Addr() string { return b.listener.Addr().String() }
+
+// Health reports what the health check would answer a client.
+func (b *Bridge) Health(ctx context.Context) Health { return b.health.report(ctx) }
 
 // Token is the bearer token a client must present.
 func (b *Bridge) Token() string { return b.token }
@@ -212,6 +280,75 @@ func CheckWording(tool *mcp.Tool) (word string, found bool) {
 		}
 	}
 	return CheckTextWording(text)
+}
+
+// CheckWordingField is CheckWording that also says where the word is: name,
+// title, description, annotations.title, or the path of a key or value in
+// inputSchema or outputSchema, as inputSchema.properties.path.description.
+func CheckWordingField(tool *mcp.Tool) (field, word string, found bool) {
+	if tool == nil {
+		return "", "", false
+	}
+	texts := [][2]string{{"name", tool.Name}, {"title", tool.Title}, {"description", tool.Description}}
+	if tool.Annotations != nil {
+		texts = append(texts, [2]string{"annotations.title", tool.Annotations.Title})
+	}
+	for _, text := range texts {
+		if word, found := CheckTextWording(text[1]); found {
+			return text[0], word, true
+		}
+	}
+	for _, schema := range []struct {
+		name  string
+		value any
+	}{{"inputSchema", tool.InputSchema}, {"outputSchema", tool.OutputSchema}} {
+		if schema.value == nil {
+			continue
+		}
+		data, _ := json.Marshal(schema.value)
+		var tree any
+		if json.Unmarshal(data, &tree) != nil {
+			continue
+		}
+		if field, word, found := schemaWording(schema.name, tree); found {
+			return field, word, true
+		}
+	}
+	// Whole words split across fields are still caught as CheckWording does.
+	if word, found := CheckWording(tool); found {
+		return "name, title, description and schemas together", word, true
+	}
+	return "", "", false
+}
+
+func schemaWording(path string, value any) (string, string, bool) {
+	switch v := value.(type) {
+	case string:
+		if word, found := CheckTextWording(v); found {
+			return path, word, true
+		}
+	case []any:
+		for i, item := range v {
+			if field, word, found := schemaWording(fmt.Sprintf("%s[%d]", path, i), item); found {
+				return field, word, true
+			}
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for key := range v {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			if word, found := CheckTextWording(key); found {
+				return path + "." + key, word, true
+			}
+			if field, word, found := schemaWording(path+"."+key, v[key]); found {
+				return field, word, true
+			}
+		}
+	}
+	return "", "", false
 }
 
 // CheckPromptWording reports the first reserved word found in what a prompt

@@ -59,14 +59,17 @@ endif
 	@test -f _output/bin/mihomo$(EXE) || test -f _output/proxy-core/mihomo$(EXE) || \
 	  echo "note: no bundled proxy core (mihomo) for _output/bin/cage; run 'make cage-core' before importing proxies" >&2
 
-# The bundled Mihomo core, which cage finds in _output/proxy-core/ beside
+# The bundled Mihomo core and the search tool's ripgrep, which cage finds in
+# _output/proxy-core/ and _output/search-core/ beside
 # _output/bin/. Release scripts fetch it themselves; this is for running a
 # plain 'make cage' build.
 cage-core:
 ifeq ($(GOOS),darwin)
 	CAGE_CORE_ARCH=$(GOARCH) bash scripts/fetch-proxy-core.sh
+	CAGE_SEARCH_OS=darwin CAGE_CORE_ARCH=$(GOARCH) bash scripts/fetch-search-core.sh
 else ifeq ($(GOOS)-$(GOARCH),linux-amd64)
 	bash scripts/fetch-linux-proxy-core.sh
+	CAGE_SEARCH_OS=linux CAGE_CORE_ARCH=amd64 bash scripts/fetch-search-core.sh
 	mkdir -p _output/proxy-core
 	install -m 755 _output/linux-deps/mihomo _output/proxy-core/mihomo
 else

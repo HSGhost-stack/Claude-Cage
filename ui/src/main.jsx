@@ -37,6 +37,7 @@ import { HostPluginsPanel, pluginPages, pluginPageTitle, useHostPlugins } from "
 import { PluginView, FloatingPluginView } from "./plugin-view";
 import { PluginDesktopApp, desktopAppPath } from "./plugin-desktop-app";
 import { WorkspaceSidebar } from "./workspace-sidebar";
+import { AppAccountsPanel, useAppAccounts } from "./app-accounts";
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
 import { SessionAccount } from "./session-account";
 import { TerminalMenu } from "./terminal-menu";
@@ -114,6 +115,7 @@ function App() {
     return () => document.removeEventListener("scroll", onScroll, { capture: true });
   }, []);
   const claudeProfiles = useClaudeAccounts();
+  const [appAccountsApp, setAppAccountsApp] = useState("");
   const [managementPage, setManagementPage] = useState("");
   const [pluginPage, setPluginPage] = useState(null);
   const [pluginSidebar, setPluginSidebar] = useState(false);
@@ -205,6 +207,7 @@ function App() {
   const status = clientStatus && startRequest
     ? { ...clientStatus, job: { running: true, kind: "start", message: "正在启动 Cage 环境…" } }
     : clientStatus;
+  const appAccounts = useAppAccounts(Boolean(status?.vm_running));
   const { active } = layout;
   const setActive = id => setLayout(previous => focusTab(previous, id));
   const workspaceBox = useRef(null);
@@ -1900,6 +1903,8 @@ function App() {
           <WorkspaceSidebar
             onClaudeAccounts={() => setManagementPage("claude-accounts")}
             claudeAccountsOpen={managementPage === "claude-accounts"}
+            appAccounts={{ apps: appAccounts.plugins, selected: managementPage === "app-accounts" ? appAccountsApp : "",
+              onOpen: (app) => { setAppAccountsApp(app); setManagementPage("app-accounts"); } }}
             tailscaleOpen={managementPage === "tailscale"}
             plugins={pluginsAvailable ? { model: hostPlugins, open: pluginSidebar, page: managementPage === "plugins" ? pluginPage : null,
               onConfirm: confirm, onOpen: () => setPluginSidebar(true), onBack: leavePlugins, onPage: openPluginPage,
@@ -2033,7 +2038,7 @@ function App() {
               {!(managementPage === "plugin-view" && openPage?.kind === "desktop-app") && (
                 <header className="chrome management-header">
                   {sidebarButton()}
-                  <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : tr("Claude 账号管理")}</h1>
+                  <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : managementPage === "app-accounts" ? tr("{0} 账号", appAccounts.plugins.find(a => a.app === appAccountsApp)?.title || appAccountsApp) : tr("Claude 账号管理")}</h1>
                 </header>
               )}
               <div className="management-content">
@@ -2050,6 +2055,9 @@ function App() {
                   onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }} />
                 : managementPage === "plugin-view" ? <PluginView key={`${currentClient.connection_id || "local"}:${pluginView}`} plugin={openPage?.plugin || pluginView.split("/")[0]} view={openPage?.view || { id: pluginView.split("/")[1] || "" }}
                   onConfirm={confirm} onNotify={notify} onOpenUrl={async url => Boolean(await openBrowserPage(url, false))} />
+                : managementPage === "app-accounts" ? <AppAccountsPanel appId={appAccountsApp} store={appAccounts} running={status.vm_running} onConfirm={confirm}
+                  onTerminal={showTerminal} visible={!settingsOpen && windowVisible} keyboard={status.keyboard}
+                  systemClipboard={browser.capabilities?.systemClipboard !== false} onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })} />
                 : managementPage === "plugins" ? pluginPage && <HostPluginsPanel model={hostPlugins} page={pluginPage} onPage={openPluginPage} status={status} onConfirm={confirm} /> : managementPage === "tailscale" ? <TailscalePanel status={status}
                   onOpenBrowser={async url => Boolean(await openBrowserPage(url, false))}
                   onOpenLogin={async (value) => {

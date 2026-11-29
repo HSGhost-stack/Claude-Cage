@@ -8,6 +8,7 @@ import { SafetyMessage } from "./safety-message";
 import { useWindowVisibility } from "./window-visibility";
 import { useTranslation } from "./interface-language.mjs";
 import { derivePluginDesktopAppState } from "./plugin-desktop-app-state.mjs";
+import { resetDisplaySizeWarning } from "./display-size-warnings.mjs";
 import "./claude-desktop.css";
 
 export const desktopAppPath = (plugin, app) =>
@@ -93,6 +94,8 @@ export function PluginDesktopApp({ plugin, app, titleId, sidebarCollapsed = fals
   useEffect(() => {
     if (!state) return;
     const isRunning = Boolean(state.running);
+    // A closed window forgets a warning the user closed; the next one is judged afresh.
+    if (!isRunning) resetDisplaySizeWarning(path);
     if (lastRunning.current !== isRunning) {
       lastRunning.current = isRunning;
       onRunningChange?.(isRunning);

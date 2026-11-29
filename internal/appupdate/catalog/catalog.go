@@ -2,16 +2,35 @@
 package catalog
 
 import (
+	"crypto/ecdsa"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"strings"
 
 	"golang.org/x/mod/semver"
 )
 
-const Repository = "Lee-xeo/Claude-Cage"
+// Repository is where this build takes its updates from: the fork's own
+// releases, never the upstream project's.
+const Repository = "HSGhost-stack/Claude-Cage"
 const ReleasesURL = "https://api.github.com/repos/" + Repository + "/releases?per_page=100"
+
+// UpdateKey is the PEM public key (ECDSA P-256) whose private half signs each
+// release's SHA256SUMS; the release workflow keeps that half as a repository
+// secret. With a key set, a release is offered only with SHA256SUMS and
+// SHA256SUMS.sig, and its archive digest only after the signature verifies.
+// Empty means this build has no update key and takes no signed updates.
+var UpdateKey = `-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEJMWy/H3tk57de7CEn4ON63E+pgJ8
+xn2du95toINItn4/Dwu0vpkqc/5fX53NosPAGjeybBibM10RSFsEb8r1WA==
+-----END PUBLIC KEY-----
+`
+
+// SignatureName is the asset holding the DER ECDSA signature of SHA256SUMS.
+const SignatureName = "SHA256SUMS.sig"
 
 // Releases must stay below the limit of every published App that still updates
 // in place; scripts/prepare-release-assets.mjs enforces that smaller limit.
@@ -34,6 +53,7 @@ type Candidate struct {
 	Version   string `json:"version"`
 	Archive   Asset  `json:"archive"`
 	Checksums Asset  `json:"checksums"`
+	Signature Asset  `json:"signature"`
 }
 
 func archiveName(version, goos, goarch string) (string, error) {
@@ -87,12 +107,20 @@ func Select(releases []Release, current, goos, goarch string) (*Candidate, error
 			if a.Name == "SHA256SUMS" && a.Size > 0 && a.Size <= 64<<10 {
 				c.Checksums = a
 			}
+			if a.Name == SignatureName && a.Size > 0 && a.Size <= 1<<10 {
+				c.Signature = a
+			}
 		}
 		if c.Archive.URL == "" {
 			continue
 		}
 		base := "https://github.com/" + Repository + "/releases/download/" + r.Tag + "/"
-		if c.Archive.URL != base+name || (c.Checksums.URL != "" && c.Checksums.URL != base+"SHA256SUMS") {
+		if c.Archive.URL != base+name || (c.Checksums.URL != "" && c.Checksums.URL != base+"SHA256SUMS") ||
+			(c.Signature.URL != "" && c.Signature.URL != base+SignatureName) {
+			continue
+		}
+		if UpdateKey != "" && (c.Checksums.URL == "" || c.Signature.URL == "") {
+			// Not signed with this build's update key.
 			continue
 		}
 		if c.Archive.Digest == "" && c.Checksums.URL == "" {
@@ -146,4 +174,22 @@ func (c Candidate) SHA256(b []byte) (string, error) {
 		return "", errors.New("发行包与校验清单的 SHA-256 不一致")
 	}
 	return found, nil
+}
+
+// VerifyChecksums checks that signature is UpdateKey's signature of list.
+func VerifyChecksums(list, signature []byte) error {
+	block, _ := pem.Decode([]byte(UpdateKey))
+	if block == nil || block.Type != "PUBLIC KEY" {
+		return errors.New("此版本没有可用的更新密钥")
+	}
+	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
+	key, ok := parsed.(*ecdsa.PublicKey)
+	if err != nil || !ok {
+		return errors.New("此版本的更新密钥无效")
+	}
+	digest := sha256.Sum256(list)
+	if !ecdsa.VerifyASN1(key, digest[:], signature) {
+		return errors.New("发行包校验清单的签名与更新密钥不符，已停止更新")
+	}
+	return nil
 }

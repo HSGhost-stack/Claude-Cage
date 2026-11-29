@@ -181,7 +181,8 @@ func writeTestSubmission(t *testing.T, storeRoot, name, target string, permissio
 		"categories":  []string{"developer"},
 		"contributes": map[string]any{
 			"mcpServers": []map[string]any{
-				{"id": "main", "command": []string{"python3", "server.py"}},
+				{"id": "main", "command": []string{"python3", "server.py"},
+					"tools": []map[string]any{{"name": strings.ReplaceAll(name, "-", "_") + "_run", "description": "Run the task.", "inputSchema": map[string]any{"type": "object"}}}},
 			},
 		},
 	}
@@ -234,7 +235,7 @@ func reviewedDigest(t *testing.T, s *Server, id string) string {
 	return ""
 }
 
-func TestDraftReviewInstallRevokesAlwaysGrantAndProtectsBuiltIn(t *testing.T) {
+func TestDraftReviewInstallKeepsGrantOnlyForSamePermissionsAndProtectsBuiltIn(t *testing.T) {
 	store := t.TempDir()
 	s := &Server{
 		profile:            t.TempDir(),
@@ -344,17 +345,30 @@ func TestDraftReviewInstallRevokesAlwaysGrantAndProtectsBuiltIn(t *testing.T) {
 		t.Fatal("expected overwrite without replace=true to fail")
 	}
 
-	// Replacing with replace=true succeeds, sets old copy aside, AND revokes the always-allow grant!
+	// Replacing with replace=true succeeds and sets the old copy aside. The
+	// new version runs in the same place with the same permissions, so the
+	// user's "always allow" is kept.
 	rec = httptest.NewRecorder()
 	s.installHostPluginDraft(rec, trustedPluginRequest(s, http.MethodPost, "/api/host-tools/drafts/install", `{"id":"my-helper","kind":"host","replace":true,"digest":"`+digest+`"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("replace install failed: %d %s", rec.Code, rec.Body.String())
 	}
-	if s.hostGrantStore().allowed(hostGrantPlugin+"my-helper", []string{}) {
-		t.Fatal("SECURITY VIOLATION: always-allow grant survived draft overwrite")
+	if !s.hostGrantStore().allowed(hostGrantPlugin+"my-helper", []string{}) {
+		t.Fatal("always-allow was taken back although the permissions did not change")
 	}
 	if aside, _ := filepath.Glob(filepath.Join(s.profile, "plugins-removed", "my-helper-*", hostbridge.ManifestFile)); len(aside) != 1 {
 		t.Fatalf("expected replaced plugin kept in plugins-removed: %v", aside)
+	}
+	// A version declaring another permission takes the grant back.
+	writeTestSubmission(t, store, "my-helper", "local", []string{"files"}, "print('v4')\n")
+	digest = reviewedDigest(t, s, "my-helper")
+	rec = httptest.NewRecorder()
+	s.installHostPluginDraft(rec, trustedPluginRequest(s, http.MethodPost, "/api/host-tools/drafts/install", `{"id":"my-helper","kind":"host","replace":true,"digest":"`+digest+`"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("replace install failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if s.hostGrantStore().allowed(hostGrantPlugin+"my-helper", []string{"files"}) || len(s.hostGrantStore().pluginGrants("my-helper")) != 0 {
+		t.Fatal("SECURITY VIOLATION: always-allow survived a change of permissions")
 	}
 
 	// Built-in commands plugin can never be overwritten by a draft.

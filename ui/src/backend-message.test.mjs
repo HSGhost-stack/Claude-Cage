@@ -83,3 +83,17 @@ test("Russian ErrLocalProxyNode and daily refresh interval match issue #749 expe
   assert.match(ruErr, /\p{Script=Cyrillic}/u);
   assert.doesNotMatch(ruErr, /\p{Script=Han}/u);
 });
+
+test("plugin load failures are localized with the tool, field, word and suggestion kept", () => {
+  const catalog = JSON.parse(read("./locales/fr.json"));
+  const localize = (source, ...values) => formatMessage(Object.hasOwn(catalog, source) ? catalog[source] : source, ...values);
+  const wording = "插件没有通过加载检查：工具 repeat_text 的 inputSchema.properties.path.description 用了保留词“vm”，整个插件被拒绝加载。建议：改为“workspace（工作区）”，或者不写运行位置。";
+  const fr = localizeBackendMessage(wording, localize);
+  assert.doesNotMatch(fr, /\p{Script=Han}/u, fr);
+  for (const kept of ["repeat_text", "inputSchema.properties.path.description", "vm", "workspace"]) assert.ok(fr.includes(kept), `${kept} missing in ${fr}`);
+  const prompt = localizeBackendMessage("提示词 note 的 description 用了保留词“guest”，整个插件被拒绝加载。建议：只写工具做什么。", localize);
+  assert.doesNotMatch(prompt, /\p{Script=Han}/u, prompt);
+  const declaration = localizeBackendMessage("新版本加载失败，已恢复旧版本：插件实际提供的工具与清单里声明的不一致，已拒绝加载：tool a is offered but not declared", localize);
+  assert.doesNotMatch(declaration, /\p{Script=Han}/u, declaration);
+  assert.ok(declaration.includes("tool a is offered but not declared"));
+});

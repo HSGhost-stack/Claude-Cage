@@ -138,6 +138,9 @@ func servePlugin(kind string) {
 			})
 		}
 	}
+	if kind == "search_provider" {
+		serveSearchProvider(server)
+	}
 	_ = server.Run(context.Background(), &mcp.StdioTransport{})
 }
 
@@ -620,7 +623,7 @@ func TestPluginPromptsAreForwardedAndFallbackGenerated(t *testing.T) {
 	for _, err := range failures {
 		failureText += err.Error() + "\n"
 	}
-	for _, want := range []string{`prompt bad_prompt mentions "vm"`, "prompt name commands is already in use"} {
+	for _, want := range []string{`prompt bad_prompt, field description, mentions "vm"`, "prompt name commands is already in use"} {
 		if !strings.Contains(failureText, want) {
 			t.Errorf("expected failure containing %q, got:\n%s", want, failureText)
 		}

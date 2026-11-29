@@ -1,0 +1,1 @@
+Copy-Item src\a.txt C:\temp\

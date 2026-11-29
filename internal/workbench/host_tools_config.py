@@ -1,33 +1,66 @@
-# Adds one MCP server to every Claude client of this user: Claude Code reads
-# it over HTTP, the desktop app starts a small relay program instead.
-# ENTRY and RELAY (JSON strings) are defined by the lines placed before this
-# script; the server's name is the first argument and "add" or "remove" the
-# second.
+# Gives every client of this user the tools on the user's computer, through
+# one adapter per client. Three layers:
+#   - the tools themselves, on one MCP server reached through a small relay
+#     program: while the way to the server is known to be broken, the relay
+#     answers at once with which part is broken instead of letting a call
+#     hang, and it answers project searches of this environment's own
+#     folders itself;
+#   - shared state every adapter reads: the relay's endpoint, the channel
+#     check (computer.status.json) and the search role's state
+#     (search.status.json), which names the role's tools, never a provider;
+#   - an adapter per client, which does two things: register the server in
+#     that client's configuration, and route that client's own recursive
+#     searches to the search tools, falling back to the client's tools
+#     wherever the search tools cannot be used.
+#
+# Every adapter, now and later (Codex, Antigravity, ...), MUST register the
+# search tools for its client and route that client's searches to them with
+# the same fallback rule: reading shared projects any other way is far too
+# slow. See docs/plugins.md.
+#
+# Entries an earlier version wrote, which pointed Claude Code at the server
+# directly, are replaced.
+#
+# Plugins that forward a service already running on the computer (a game
+# engine's editor, say) are servers of their own, one per shared project:
+# each project's client is given the plugin under the plugin's name, scoped
+# to that project (for Claude Code, the local scope: projects[<folder>] in
+# .claude.json, which wins over a server of the same name in the project's
+# own .mcp.json), through the same relay, so a client reaches the service of
+# the project it was started in.
+#
+# ENTRY, RELAY, SEARCH (strings), ROUTE (the routing hook's source) and
+# MANAGED (the managed-settings drop-in folder, or "") are defined by the
+# lines placed before this script, and PROXIES (a JSON list of
+# {name, key, project, url}) when the forwarded plugins are to be brought
+# in line, and CLIENTS (a JSON list of {app, mcpConfig, route}) when the
+# clients account plugins declare are; the server's name is the first
+# argument and "add" or "remove" the second.
+#
+# Account plugins (Codex, Antigravity, ...) declare their client instead of
+# bringing code into this program, which may run sudo: where the client
+# keeps its MCP servers (a JSON object or a TOML table) and its global
+# instructions file, and optionally one setting that turns its own search
+# tool off. DeclaredClient registers the server and keeps a managed block
+# in the instructions, in the real home and every account's home
+# (~/.local/share/cage/apps/<app>/accounts/<id>/home). Such a client has no
+# hook, so routing rests on the instructions and that setting.
 import json
 import os
+import shlex
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-
-def profile_files(home):
-    files = [home / ".claude.json"]
-    accounts = home / ".local/share/cage/claude-accounts"
-    files += [d / ".claude.json" for d in sorted(accounts.glob("*/config")) if d.is_dir()]
-    desktops = home / ".local/share/desktop-profiles"
-    files += [d / ".claude.json" for d in sorted(desktops.glob("*/code")) if d.is_dir()]
-    return files
+# The managed-settings drop-in that installs the routing hook for Claude
+# Code, the Claude Code inside Claude Desktop included.
+ROUTE_SETTINGS = "50-project-search.json"
+ROUTE_PROGRAM = "search_route.py"
+SYSTEM_MANAGED = "/etc/claude-code/managed-settings.d"
 
 
-def desktop_config_dirs(home):
-    dirs = []
-    default = home / ".config/Claude"
-    if default.is_dir():
-        dirs.append(default)
-    desktops = home / ".local/share/desktop-profiles"
-    dirs += [d for d in sorted(desktops.glob("*/data")) if d.is_dir()]
-    return dirs
-
+# --- shared state --------------------------------------------------------
 
 def write_private(path, text, mode=0o600):
     """Replaces path in one step; returns whether its content changed."""
@@ -47,6 +80,40 @@ def write_private(path, text, mode=0o600):
         os.unlink(temporary)
         raise
     return True
+
+
+def state_dir(home):
+    return home / ".local/share/mcp-relay"
+
+
+def relay_files(home, name):
+    return state_dir(home) / "relay.py", home / ".config/mcp-relay" / (name + ".json")
+
+
+def status_file(home, name):
+    """Where the check of the way to the server records its outcome."""
+    return state_dir(home) / (name + ".status.json")
+
+
+def search_status_file(home):
+    """Where the search role's state is kept for the relay and the hooks."""
+    return state_dir(home) / "search.status.json"
+
+
+def route_program(home):
+    return state_dir(home) / ROUTE_PROGRAM
+
+
+def relay_entry(home, name):
+    """The entry that starts the relay for this server."""
+    program, endpoint = relay_files(home, name)
+    return {"command": "/usr/bin/python3", "args": [str(program), str(endpoint)]}
+
+
+def ours(entry, local):
+    """Whether an existing entry of this name was written here: the relay
+    entry, or the direct HTTP entry an earlier version wrote."""
+    return lambda current: isinstance(current, dict) and (current.get("url") == entry["url"] or current.get("args") == local["args"])
 
 
 def add_server(path, name, entry, ours):
@@ -91,34 +158,742 @@ def remove_server(path, name, ours):
     return write_private(path, json.dumps(data, indent=2), path.stat().st_mode & 0o777)
 
 
-def relay_files(home, name):
-    return home / ".local/share/mcp-relay/relay.py", home / ".config/mcp-relay" / (name + ".json")
+def proxy_endpoint(home, name, key):
+    """The relay's endpoint file for one forwarded plugin in one project."""
+    return home / ".config/mcp-relay" / ("proxy.%s.%s.json" % (name, key))
 
 
-def configure(home, name, entry, relay):
-    for file in profile_files(home):
-        add_server(file, name, entry, lambda current: isinstance(current, dict) and current.get("url") == entry["url"])
-    desktops = desktop_config_dirs(home)
-    if not desktops:
+def proxy_entry(home, name, key):
+    program, _ = relay_files(home, "computer")
+    return {"type": "stdio", "command": "/usr/bin/python3", "args": [str(program), str(proxy_endpoint(home, name, key))]}
+
+
+def ours_proxy(home):
+    """Whether a project's server entry is one written here for a
+    forwarded plugin: the relay with one of our proxy endpoint files."""
+    program = str(state_dir(home) / "relay.py")
+    prefix = str(home / ".config/mcp-relay") + "/proxy."
+
+    def check(current):
+        args = current.get("args") if isinstance(current, dict) else None
+        return (isinstance(args, list) and len(args) == 2 and args[0] == program
+                and isinstance(args[1], str) and args[1].startswith(prefix) and args[1].endswith(".json"))
+    return check
+
+
+def sync_project_servers(path, wanted, is_ours):
+    """Makes the per-project servers written here in one client
+    configuration file match wanted ({project: {name: entry}}): adds those
+    missing, replaces ours that differ and removes ours no longer wanted.
+    A server of the user's own, of the same name, is kept. Returns whether
+    it wrote."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if not wanted:
+            return False
+        data = {}
+    except ValueError:
+        # The client may be part-way through rewriting it; the next run retries.
+        return False
+    if not isinstance(data, dict):
+        return False
+    projects = data.get("projects")
+    if not isinstance(projects, dict):
+        if not wanted:
+            return False
+        projects = {}
+    changed = False
+    for project, config in list(projects.items()):
+        servers = config.get("mcpServers") if isinstance(config, dict) else None
+        if not isinstance(servers, dict):
+            continue
+        removed = False
+        for name in list(servers):
+            if is_ours(servers[name]) and servers[name] != wanted.get(project, {}).get(name):
+                del servers[name]
+                removed = True
+        if removed:
+            changed = True
+            if not servers:
+                del config["mcpServers"]
+            if not config:
+                del projects[project]
+    for project, entries in wanted.items():
+        config = projects.setdefault(project, {})
+        if not isinstance(config, dict):
+            continue
+        servers = config.get("mcpServers")
+        if not isinstance(servers, dict):
+            servers = config["mcpServers"] = {}
+        for name, entry in entries.items():
+            current = servers.get(name)
+            if current == entry or (current is not None and not is_ours(current)):
+                continue
+            servers[name] = entry
+            changed = True
+        if not servers:
+            del config["mcpServers"]
+        if not config:
+            del projects[project]
+    if not changed:
+        return False
+    data["projects"] = projects
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+    return write_private(path, json.dumps(data, indent=2), mode)
+
+
+def own_home(home):
+    """Whether home is this account's real home folder, not a stand-in."""
+    try:
+        import pwd
+
+        return Path(pwd.getpwuid(os.getuid()).pw_dir).resolve() == Path(home).resolve()
+    except (ImportError, KeyError, OSError):
+        return False
+
+
+def system_folder(folder):
+    return str(folder).startswith("/etc/")
+
+
+def install_file(folder, filename, text, home):
+    """Puts a file in a folder that may need administrator rights (the
+    managed settings). A system folder is written only for this account's
+    real home and only with sudo that asks nothing; failing that, the file is
+    left out and the client keeps its own tools. Returns whether it wrote."""
+    target = Path(folder) / filename
+    try:
+        if target.read_text(encoding="utf-8") == text:
+            return False
+    except (OSError, ValueError):
+        pass
+    if not system_folder(folder):
+        write_private(target, text, 0o644)
+        return True
+    if not own_home(home):
+        return False
+    handle, temporary = tempfile.mkstemp(prefix=".route.")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as output:
+            output.write(text)
+        subprocess.run(["sudo", "-n", "install", "-D", "-m", "0644", temporary, str(target)], check=True, timeout=20,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except (OSError, subprocess.SubprocessError) as error:
+        print("routing hook not installed: %s" % error, file=sys.stderr)
+        return False
+    finally:
+        os.unlink(temporary)
+
+
+def uninstall_file(folder, filename, home):
+    target = Path(folder) / filename
+    if not target.exists():
         return
+    if not system_folder(folder):
+        target.unlink()
+        return
+    if not own_home(home):
+        return
+    try:
+        subprocess.run(["sudo", "-n", "rm", "-f", str(target)], check=True, timeout=20,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as error:
+        print("routing hook not removed: %s" % error, file=sys.stderr)
+
+
+# --- adapters --------------------------------------------------------------
+
+class Adapter:
+    """One client. register gives it the server; route keeps its own
+    recursive searches on the search tools (see the note at the top)."""
+
+    name = ""
+
+    def register(self, home, server, local, is_ours):
+        raise NotImplementedError
+
+    def unregister(self, home, server, is_ours):
+        raise NotImplementedError
+
+    def route(self, home, server, managed):
+        """Installs this client's routing; nothing for a client without
+        file search tools of its own."""
+
+    def unroute(self, home, managed):
+        pass
+
+    def sync_projects(self, home, wanted, is_ours):
+        """Gives each project's client the servers scoped to it (wanted is
+        {project folder: {name: entry}}) and takes back the ones written
+        here that are no longer wanted. Nothing for a client without
+        per-project servers."""
+
+
+class ClaudeCode(Adapter):
+    """Claude Code, in every profile, and the Claude Code inside Claude
+    Desktop: the same configuration files and the same managed settings."""
+
+    name = "claude-code"
+
+    def profile_files(self, home):
+        files = [home / ".claude.json"]
+        accounts = home / ".local/share/cage/claude-accounts"
+        files += [d / ".claude.json" for d in sorted(accounts.glob("*/config")) if d.is_dir()]
+        desktops = home / ".local/share/desktop-profiles"
+        files += [d / ".claude.json" for d in sorted(desktops.glob("*/code")) if d.is_dir()]
+        return files
+
+    def register(self, home, server, local, is_ours):
+        for file in self.profile_files(home):
+            add_server(file, server, dict(local, type="stdio"), is_ours)
+
+    def unregister(self, home, server, is_ours):
+        for file in self.profile_files(home):
+            remove_server(file, server, is_ours)
+
+    def sync_projects(self, home, wanted, is_ours):
+        # The local scope, which wins over the project's .mcp.json.
+        for file in self.profile_files(home):
+            sync_project_servers(file, wanted, is_ours)
+
+    def hook_settings(self, home):
+        """The managed-settings drop-in: a PreToolUse hook over Claude Code's
+        own Grep and Glob and over Bash, where recursive grep, rg, find, fd,
+        ag and git grep are caught."""
+        command = "/usr/bin/python3 -I " + shlex.quote(str(route_program(home)))
+        hook = {"type": "command", "command": command, "timeout": 10}
+        return json.dumps({"hooks": {"PreToolUse": [{"matcher": "Grep|Glob|Bash", "hooks": [hook]}]}}, indent=2) + "\n"
+
+    def route(self, home, server, managed):
+        if not managed:
+            return
+        install_file(managed, ROUTE_SETTINGS, self.hook_settings(home), home)
+
+    def unroute(self, home, managed):
+        if managed:
+            uninstall_file(managed, ROUTE_SETTINGS, home)
+
+
+class ClaudeDesktop(Adapter):
+    """The Claude Desktop chat app. It has no file search tools of its own,
+    so there is nothing to route; its Claude Code is ClaudeCode's."""
+
+    name = "claude-desktop"
+
+    def config_dirs(self, home):
+        dirs = []
+        default = home / ".config/Claude"
+        if default.is_dir():
+            dirs.append(default)
+        desktops = home / ".local/share/desktop-profiles"
+        dirs += [d for d in sorted(desktops.glob("*/data")) if d.is_dir()]
+        return dirs
+
+    def register(self, home, server, local, is_ours):
+        for desktop in self.config_dirs(home):
+            add_server(desktop / "claude_desktop_config.json", server, local, is_ours)
+
+    def unregister(self, home, server, is_ours):
+        for desktop in self.config_dirs(home):
+            remove_server(desktop / "claude_desktop_config.json", server, is_ours)
+
+
+ADAPTERS = [ClaudeCode(), ClaudeDesktop()]
+
+# --- clients account plugins declare ---------------------------------------
+
+try:
+    import tomllib
+except ImportError:  # Python before 3.11: TOML clients are left out.
+    tomllib = None
+
+CLIENT_RECORD = "declared-clients.json"
+CLIENT_BACKUPS = 5
+BLOCK_BEGIN = "<!-- project-search: kept by the workbench, edits here are replaced -->"
+BLOCK_END = "<!-- /project-search -->"
+PROTECTED = (
+    ".local/share/cage", ".local/share/desktop-profiles", ".local/share/desktop-apps",
+    ".local/share/keyrings", ".local/share/mcp-relay", ".local/share/plugins",
+    ".local/share/plugin-drafts", ".config/mcp-relay", ".config/Claude", ".claude", ".claude.json",
+)
+
+
+def client_path(value):
+    """A ~/ path of a client declaration, without the ~/, or None."""
+    if not isinstance(value, str) or not value.startswith("~/"):
+        return None
+    rel = value[2:]
+    if not rel or rel != os.path.normpath(rel) or rel.startswith("/") or ".." in rel.split("/") or "\\" in rel or "\x00" in rel:
+        return None
+    if any(rel == p or rel.startswith(p + "/") or p.startswith(rel + "/") for p in PROTECTED):
+        return None
+    return rel
+
+
+def client_key(value):
+    return isinstance(value, str) and 0 < len(value) <= 64 and (value[0].isalpha() or value[0] == "_") and all(c.isalnum() or c in "_-" for c in value)
+
+
+def valid_client(spec):
+    if not isinstance(spec, dict) or not isinstance(spec.get("app"), str) or not spec["app"] or not all(c.islower() or c.isdigit() or c == "-" for c in spec["app"]):
+        return False
+    config, route = spec.get("mcpConfig"), spec.get("route")
+    if not isinstance(config, dict) or not isinstance(route, dict) or client_path(config.get("file")) is None or client_path(route.get("instructions")) is None:
+        return False
+    if config.get("format") == "json":
+        keys = config.get("key")
+        if not isinstance(keys, list) or not 1 <= len(keys) <= 4 or not all(client_key(k) for k in keys):
+            return False
+    elif config.get("format") != "toml" or not isinstance(config.get("table"), str) or not all(client_key(k) for k in config["table"].split(".")):
+        return False
+    switch = route.get("disableTools")
+    if switch is not None:
+        keys = switch.get("key") if isinstance(switch, dict) else None
+        if (not isinstance(keys, list) or not 1 <= len(keys) <= 4 or not all(client_key(k) for k in keys) or client_path(switch.get("file")) is None
+                or switch.get("format") not in ("json", "toml") or not isinstance(switch.get("value"), (bool, int, float, str))):
+            return False
+    return True
+
+
+def client_homes(home, app):
+    """The real home and the home of every account of the app."""
+    homes = [home]
+    accounts = home / ".local/share/cage/apps" / app / "accounts"
+    if accounts.is_dir():
+        homes += [d for d in sorted(accounts.glob("*/home")) if d.is_dir() and not d.is_symlink()]
+    return homes
+
+
+def client_file(home, real_home, rel):
+    """The file a client reads at ~/rel in home. A path linked to the real
+    home (a shared one) is written there, never replaced by a copy; one
+    that leads anywhere else is left alone."""
+    path = home / rel
+    target = Path(os.path.realpath(path))
+    for root in {Path(os.path.realpath(home)), Path(os.path.realpath(real_home))}:
+        if target == root or root in target.parents:
+            return target
+    return None
+
+
+def backup_client_file(real_home, app, path):
+    """Keeps the file as it was before a change, a few at a time."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return
+    folder = state_dir(real_home) / "client-backups" / app
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    import hashlib
+    import time
+    prefix = hashlib.sha256(str(path).encode()).hexdigest()[:12] + "-" + path.name + "-"
+    (folder / (prefix + str(time.time_ns()))).write_bytes(data)
+    kept = sorted(f for f in folder.iterdir() if f.name.startswith(prefix))
+    for old in kept[:-CLIENT_BACKUPS]:
+        old.unlink()
+
+
+def write_client(real_home, app, path, text):
+    if path.exists():
+        try:
+            if path.read_text(encoding="utf-8") == text:
+                return False
+        except (OSError, ValueError):
+            return False
+        backup_client_file(real_home, app, path)
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+    return write_private(path, text, mode)
+
+
+def read_json_object(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None  # Part-way through a rewrite, or not ours to fix.
+    return data if isinstance(data, dict) else None
+
+
+def json_servers(data, keys, create):
+    node = data
+    for key in keys:
+        child = node.get(key)
+        if not isinstance(child, dict):
+            if not create or child is not None:
+                return None
+            child = node[key] = {}
+        node = child
+    return node
+
+
+def read_toml(path):
+    if tomllib is None:
+        return None, None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return "", {}
+    except (OSError, ValueError):
+        return None, None
+    try:
+        return text, tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return None, None
+
+
+def toml_get(data, keys):
+    for key in keys:
+        if not isinstance(data, dict) or key not in data:
+            return None
+        data = data[key]
+    return data
+
+
+def toml_section(lines, header):
+    """The lines of [header], from its header to the next table, or None."""
+    for start, line in enumerate(lines):
+        if line.strip() == header:
+            end = start + 1
+            while end < len(lines) and not lines[end].lstrip().startswith("["):
+                end += 1
+            return start, end
+    return None
+
+
+def toml_value(value):
+    # A JSON string, number, boolean or list of strings is TOML too.
+    return json.dumps(value, ensure_ascii=False)
+
+
+class DeclaredClient(Adapter):
+    """A client an account plugin declares (see the note at the top)."""
+
+    def __init__(self, spec, real_home):
+        self.spec, self.real_home = spec, real_home
+        self.name = "declared:" + spec["app"]
+        self.app = spec["app"]
+
+    def files(self, home, value):
+        rel = client_path(value)
+        return [f for f in (client_file(h, self.real_home, rel) for h in client_homes(home, self.app)) if f is not None]
+
+    # The MCP server entry.
+
+    def register(self, home, server, local, is_ours):
+        config = self.spec["mcpConfig"]
+        for path in dict.fromkeys(self.files(home, config["file"])):
+            if config["format"] == "json":
+                self.add_json(path, config["key"], server, local, is_ours)
+            else:
+                self.add_toml(path, config["table"], server, local, is_ours)
+
+    def unregister(self, home, server, is_ours):
+        config = self.spec["mcpConfig"]
+        for path in dict.fromkeys(self.files(home, config["file"])):
+            if config["format"] == "json":
+                self.remove_json(path, config["key"], server, is_ours)
+            else:
+                self.remove_toml(path, config["table"], server, is_ours)
+
+    def add_json(self, path, keys, server, local, is_ours):
+        data = read_json_object(path)
+        servers = None if data is None else json_servers(data, keys, True)
+        if servers is None:
+            return False
+        current = servers.get(server)
+        if current == local or current is not None and not is_ours(current):
+            return False
+        servers[server] = local
+        return write_client(self.real_home, self.app, path, json.dumps(data, indent=2) + "\n")
+
+    def remove_json(self, path, keys, server, is_ours):
+        data = read_json_object(path)
+        servers = None if not data else json_servers(data, keys, False)
+        if not servers or server not in servers or not is_ours(servers[server]):
+            return False
+        del servers[server]
+        return write_client(self.real_home, self.app, path, json.dumps(data, indent=2) + "\n")
+
+    def add_toml(self, path, table, server, local, is_ours):
+        text, data = read_toml(path)
+        if text is None:
+            return False
+        current = toml_get(data, table.split(".") + [server])
+        wanted = {"command": local["command"], "args": local["args"]}
+        if current == wanted or current is not None and not is_ours(current):
+            return False
+        lines = text.splitlines()
+        header = "[%s.%s]" % (table, server)
+        section = toml_section(lines, header)
+        body = [header, "command = " + toml_value(local["command"]), "args = " + toml_value(local["args"])]
+        if section:
+            lines[section[0]:section[1]] = body + ([""] if section[1] < len(lines) else [])
+        elif current is None:
+            lines += ([""] if lines and lines[-1].strip() else []) + body
+        else:
+            return False  # Written some other way than as its own table.
+        result = "\n".join(lines) + "\n"
+        try:
+            if toml_get(tomllib.loads(result), table.split(".") + [server]) != wanted:
+                return False
+        except tomllib.TOMLDecodeError:
+            return False
+        return write_client(self.real_home, self.app, path, result)
+
+    def remove_toml(self, path, table, server, is_ours):
+        text, data = read_toml(path)
+        current = toml_get(data, table.split(".") + [server]) if text else None
+        if current is None or not is_ours(current):
+            return False
+        lines = text.splitlines()
+        section = toml_section(lines, "[%s.%s]" % (table, server))
+        if not section:
+            return False
+        start, end = section
+        while end > start + 1 and not lines[end - 1].strip():
+            end -= 1
+        del lines[start:end]
+        while lines and not lines[-1].strip():
+            lines.pop()
+        result = "\n".join(lines) + ("\n" if lines else "")
+        try:
+            if toml_get(tomllib.loads(result), table.split(".") + [server]) is not None:
+                return False
+        except tomllib.TOMLDecodeError:
+            return False
+        return write_client(self.real_home, self.app, path, result)
+
+    # Routing: the instructions block and the client's own switch.
+
+    def block(self):
+        status = search_status_file(self.real_home)
+        return "\n".join([
+            BLOCK_BEGIN,
+            "## Searching shared project folders",
+            "Shared project folders are on another computer and slow to read file by file. To search them, use the tools of the `computer` MCP server: `search_files` (file contents), `find_files` (names or path globs) and `search_excludes` (exclude rules). Do not use your own grep, glob or file search tools, or shell `grep -r`, `rg`, `find`, `fd`, `ag` or `git grep`, on those folders.",
+            "Use your own tools only when those tools are missing or answer that they are unavailable, or for folders that are not shared projects. Their current state, with the shared folders under `roots`, is in `%s`." % status,
+            BLOCK_END,
+        ])
+
+    def route(self, home, server, managed):
+        for path in dict.fromkeys(self.files(home, self.spec["route"]["instructions"])):
+            self.set_block(path, self.block())
+        switch = self.spec["route"].get("disableTools")
+        if switch:
+            for path in dict.fromkeys(self.files(home, switch["file"])):
+                self.set_switch(path, switch, True)
+
+    def unroute(self, home, managed):
+        for path in dict.fromkeys(self.files(home, self.spec["route"]["instructions"])):
+            self.set_block(path, None)
+        switch = self.spec["route"].get("disableTools")
+        if switch:
+            for path in dict.fromkeys(self.files(home, switch["file"])):
+                self.set_switch(path, switch, False)
+
+    def set_block(self, path, block):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            text = ""
+        except (OSError, ValueError):
+            return False
+        begin, end = text.find(BLOCK_BEGIN), text.find(BLOCK_END)
+        if begin >= 0 and end > begin:
+            rest = (text[:begin].rstrip("\n") + "\n\n" if text[:begin].strip() else "") + text[end + len(BLOCK_END):].lstrip("\n")
+        else:
+            rest = text
+        if block is None:
+            result = rest.rstrip("\n") + "\n" if rest.strip() else ""
+            if not path.exists() or result == text:
+                return False
+        else:
+            result = (rest.rstrip("\n") + "\n\n" if rest.strip() else "") + block + "\n"
+        return write_client(self.real_home, self.app, path, result)
+
+    def switch_record(self):
+        record = read_json_object(state_dir(self.real_home) / CLIENT_RECORD) or {}
+        switches = record.get("switches")
+        return record, switches if isinstance(switches, dict) else {}
+
+    def set_switch(self, path, switch, on):
+        """Turns the client's own search off, remembering what it was, or
+        back to what it was while it still has the value set here."""
+        keys, value = switch["key"], switch["value"]
+        record, switches = self.switch_record()
+        slot = "%s\n%s" % (path, ".".join(keys))
+        if switch["format"] == "json":
+            data = read_json_object(path)
+            if data is None:
+                return False
+            parent = json_servers(data, keys[:-1], on) if len(keys) > 1 else data
+            if parent is None:
+                return False
+            current = parent.get(keys[-1], None)
+            if on:
+                if current == value:
+                    return False
+                switches[slot] = {"had": keys[-1] in parent, "previous": current}
+                parent[keys[-1]] = value
+            else:
+                previous = switches.pop(slot, None)
+                if previous is None or current != value:
+                    self.save_switches(record, switches)
+                    return False
+                if previous.get("had"):
+                    parent[keys[-1]] = previous.get("previous")
+                else:
+                    del parent[keys[-1]]
+            self.save_switches(record, switches)
+            return write_client(self.real_home, self.app, path, json.dumps(data, indent=2) + "\n")
+        text, data = read_toml(path)
+        if text is None:
+            return False
+        current = toml_get(data, keys)
+        lines = text.splitlines()
+        table, key = "[%s]" % ".".join(keys[:-1]), keys[-1]
+        section = toml_section(lines, table)
+        line_at = None
+        if section:
+            for i in range(section[0] + 1, section[1]):
+                name = lines[i].split("=", 1)[0].strip()
+                if "=" in lines[i] and name == key:
+                    line_at = i
+        if on:
+            if current == value:
+                return False
+            if current is not None and line_at is None:
+                return False  # Set some other way; left to the user.
+            switches[slot] = {"had": current is not None, "previous": current}
+            assignment = "%s = %s" % (key, toml_value(value))
+            if line_at is not None:
+                lines[line_at] = assignment
+            elif section:
+                lines.insert(section[0] + 1, assignment)
+            else:
+                lines += ([""] if lines and lines[-1].strip() else []) + [table, assignment]
+        else:
+            previous = switches.pop(slot, None)
+            if previous is None or current != value or line_at is None:
+                self.save_switches(record, switches)
+                return False
+            if previous.get("had"):
+                lines[line_at] = "%s = %s" % (key, toml_value(previous.get("previous")))
+            else:
+                del lines[line_at]
+        result = "\n".join(lines) + "\n"
+        try:
+            check = toml_get(tomllib.loads(result), keys)
+        except tomllib.TOMLDecodeError:
+            return False
+        if on and check != value:
+            return False
+        self.save_switches(record, switches)
+        return write_client(self.real_home, self.app, path, result)
+
+    def save_switches(self, record, switches):
+        record["switches"] = switches
+        write_private(state_dir(self.real_home) / CLIENT_RECORD, json.dumps(record, indent=2))
+
+
+def configure_clients(home, server, local, is_ours, clients, routed, managed=""):
+    """Brings the declared clients in line with clients (None leaves them
+    as they are): registers and routes those wanted, in every home, and
+    takes back what was written for clients no longer declared."""
+    if clients is None:
+        return
+    path = state_dir(home) / CLIENT_RECORD
+    record = read_json_object(path) or {}
+    before = record.get("apps") if isinstance(record.get("apps"), dict) else {}
+    wanted = {}
+    for spec in clients:
+        if valid_client(spec) and spec["app"] not in wanted:
+            wanted[spec["app"]] = spec
+    for app, spec in before.items():
+        if valid_client(spec) and wanted.get(app) != spec:
+            old = DeclaredClient(spec, home)
+            old.unroute(home, managed)
+            old.unregister(home, server, is_ours)
+    for spec in wanted.values():
+        client = DeclaredClient(spec, home)
+        client.register(home, server, local, is_ours)
+        if routed:
+            client.route(home, server, managed)
+    record = read_json_object(path) or {}
+    record["apps"] = wanted
+    write_private(path, json.dumps(record, indent=2))
+
+
+
+# Kept for callers and tests of earlier versions.
+def profile_files(home):
+    return ClaudeCode().profile_files(home)
+
+
+def desktop_config_dirs(home):
+    return ClaudeDesktop().config_dirs(home)
+
+
+def configure_proxies(home, entry, proxies):
+    """Writes an endpoint file for each forwarded plugin in each project,
+    gives each project's clients the plugin and removes what is no longer
+    wanted. proxies None leaves them all as they are."""
+    if proxies is None:
+        return
+    status = str(status_file(home, "computer"))
+    wanted, files = {}, set()
+    for proxy in proxies:
+        name, key, project, url = proxy.get("name"), proxy.get("key"), proxy.get("project"), proxy.get("url")
+        if not all(isinstance(v, str) and v for v in (name, key, project, url)) or "/" in name or "/" in key:
+            continue
+        endpoint = proxy_endpoint(home, name, key)
+        write_private(endpoint, json.dumps({"url": url, "headers": entry.get("headers", {}), "status": status}))
+        files.add(endpoint.name)
+        wanted.setdefault(project, {})[name] = proxy_entry(home, name, key)
+    is_ours = ours_proxy(home)
+    for adapter in ADAPTERS:
+        adapter.sync_projects(home, wanted, is_ours)
+    folder = home / ".config/mcp-relay"
+    for stale in folder.glob("proxy.*.json") if folder.is_dir() else []:
+        if stale.name not in files:
+            stale.unlink()
+
+
+def configure(home, name, entry, relay, search=None, route=None, managed="", proxies=None, clients=None):
     program, endpoint = relay_files(home, name)
     write_private(program, relay)
-    write_private(endpoint, json.dumps({"url": entry["url"], "headers": entry.get("headers", {})}))
-    local = {"command": "/usr/bin/python3", "args": [str(program), str(endpoint)]}
-    for desktop in desktops:
-        add_server(desktop / "claude_desktop_config.json", name, local, lambda current: isinstance(current, dict) and current.get("args") == local["args"])
+    endpoint_data = {"url": entry["url"], "headers": entry.get("headers", {}), "status": str(status_file(home, name))}
+    if search is not None:
+        write_private(search_status_file(home), search, 0o644)
+        endpoint_data["search"] = str(search_status_file(home))
+    if route is not None:
+        write_private(route_program(home), route, 0o644)
+    write_private(endpoint, json.dumps(endpoint_data))
+    local = relay_entry(home, name)
+    is_ours = ours(entry, local)
+    for adapter in ADAPTERS:
+        adapter.register(home, name, local, is_ours)
+        if route is not None:
+            adapter.route(home, name, managed)
+    configure_proxies(home, entry, proxies)
+    configure_clients(home, name, local, is_ours, clients, route is not None, managed)
 
 
-def unconfigure(home, name, entry):
+def unconfigure(home, name, entry, managed=""):
     """Takes back what configure wrote, leaving the user's own servers."""
-    for file in profile_files(home):
-        remove_server(file, name, lambda current: isinstance(current, dict) and current.get("url") == entry["url"])
     program, endpoint = relay_files(home, name)
-    args = [str(program), str(endpoint)]
-    for desktop in desktop_config_dirs(home):
-        remove_server(desktop / "claude_desktop_config.json", name, lambda current: isinstance(current, dict) and current.get("args") == args)
+    local = relay_entry(home, name)
+    is_ours = ours(entry, local)
+    configure_proxies(home, entry, [])
+    configure_clients(home, name, local, is_ours, [], True, managed)
+    for adapter in ADAPTERS:
+        adapter.unroute(home, managed)
+        adapter.unregister(home, name, is_ours)
     # The endpoint file holds the token; the relay program has no other user.
-    for file in (endpoint, program):
+    for file in (endpoint, program, status_file(home, name), search_status_file(home), route_program(home), state_dir(home) / CLIENT_RECORD):
         try:
             file.unlink()
         except FileNotFoundError:
@@ -131,7 +906,12 @@ def unconfigure(home, name, entry):
 
 
 if __name__ == "__main__":
+    search_state = globals().get("SEARCH")
+    route_source = globals().get("ROUTE")
+    managed_dir = globals().get("MANAGED", "")
+    proxy_list = json.loads(globals()["PROXIES"]) if "PROXIES" in globals() else None
+    client_list = json.loads(globals()["CLIENTS"]) if "CLIENTS" in globals() else None
     if sys.argv[2] == "remove":
-        unconfigure(Path.home(), sys.argv[1], json.loads(ENTRY))  # noqa: F821
+        unconfigure(Path.home(), sys.argv[1], json.loads(ENTRY), managed_dir)  # noqa: F821
     else:
-        configure(Path.home(), sys.argv[1], json.loads(ENTRY), RELAY)  # noqa: F821
+        configure(Path.home(), sys.argv[1], json.loads(ENTRY), RELAY, search_state, route_source, managed_dir, proxy_list, client_list)  # noqa: F821

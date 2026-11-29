@@ -355,6 +355,7 @@ Function CheckDestination
     !insertmacro CheckStopped "Cage.exe"
     !insertmacro CheckStopped "resources\cage.exe"
     !insertmacro CheckStopped "resources\mihomo.exe"
+    !insertmacro CheckStopped "resources\rg.exe"
     !insertmacro CheckStopped "resources\runtime\qemu\qemu-system-x86_64.exe"
     Goto done
   foreign:
@@ -622,6 +623,13 @@ Section "Cage" Main
     nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\resources\cage.exe" interface-language --seed-windows-id "$LANGUAGE"'
     Pop $0
   ${EndIf}
+  ; The egress protection keeps the commands Claude runs on this computer off
+  ; the network. Its filters need administrator rights once; declining is
+  ; fine: Cage then refuses host commands and offers to install it later.
+  ; Silent installs (updates) keep the filters already in place.
+  ${IfNot} ${Silent}
+    ExecShellWait "runas" '"$INSTDIR\resources\cage.exe"' "egress-helper install" SW_HIDE
+  ${EndIf}
   !insertmacro InstallPhase "completed"
   SetErrorLevel 0
 SectionEnd
@@ -652,6 +660,7 @@ Function un.onInit
   !insertmacro CheckStopped "Cage.exe"
   !insertmacro CheckStopped "resources\cage.exe"
   !insertmacro CheckStopped "resources\mihomo.exe"
+  !insertmacro CheckStopped "resources\rg.exe"
   !insertmacro CheckStopped "resources\runtime\qemu\qemu-system-x86_64.exe"
 FunctionEnd
 
@@ -673,6 +682,12 @@ Section "Uninstall"
   ; PowerShell 5.1 Add-Type must not resolve NSIS's native System.dll as a
   ; managed compiler reference from the plugin working directory.
   SetOutPath "$TEMP"
+  ; Remove the egress protection's filters while cage.exe is still there.
+  ; They only ever match programs Cage started, so if the user declines they
+  ; stay harmless until removed.
+  ${IfNot} ${Silent}
+    ExecShellWait "runas" '"$INSTDIR\resources\cage.exe"' "egress-helper remove" SW_HIDE
+  ${EndIf}
   !insertmacro UninstallPhase "removing_owned_files"
   nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation uninstall -Target "$INSTDIR" -Manifest "$PLUGINSDIR\install-files.json" $DiagnosticArguments'
   Pop $0

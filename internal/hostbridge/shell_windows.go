@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// probeShell is the shell the health check starts: the quickest one here.
+const probeShell = "cmd"
+
 func normalizeShell(raw string) (string, error) {
 	switch name := strings.ToLower(strings.TrimSpace(raw)); name {
 	case "", "default":
@@ -25,18 +28,49 @@ func normalizeShell(raw string) (string, error) {
 	}
 }
 
+// shellNote ends run_command's description.
+const shellNote = windowsShellNote
+
+// defaultShell is the shell a command runs in when Claude names none: pwsh
+// when PowerShell 7 is installed, looked for on every command so one
+// installed meanwhile is used at once, otherwise Windows PowerShell 5.1.
+var defaultShell = func() string {
+	return pickDefaultShell(func() bool {
+		_, ok := resolvePwsh(userEnv())
+		return ok
+	})
+}
+
+// resolvePwsh finds PowerShell 7: on PATH, then as an app alias, then where
+// its installer puts it, for when it was installed after this process got
+// its PATH.
+func resolvePwsh(env []string) (string, bool) {
+	if program, ok := resolveWindowsExecutable(env, "pwsh.exe"); ok {
+		return program, true
+	}
+	if base := envValueFold(env, "ProgramFiles"); base != "" {
+		program := filepath.Join(base, "PowerShell", "7", "pwsh.exe")
+		if windowsExecutableExists(program) {
+			return program, true
+		}
+	}
+	return "", false
+}
+
+// shellCommand starts command in shell. PowerShell commands get the
+// encoding setup in front (psEncodingPrefix); cmd and bash run as written.
 func shellCommand(command, shell string) (*exec.Cmd, error) {
 	env := userEnv()
 	var cmd *exec.Cmd
 	switch shell {
 	case "", "powershell":
-		cmd = exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command)
+		cmd = exec.Command("powershell.exe", powerShellArgs(command)...)
 	case "pwsh":
-		program, ok := resolveWindowsExecutable(env, "pwsh.exe")
+		program, ok := resolvePwsh(env)
 		if !ok {
 			return nil, fmt.Errorf("PowerShell 7 (pwsh.exe) is not installed on this computer")
 		}
-		cmd = exec.Command(program, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command)
+		cmd = exec.Command(program, powerShellArgs(command)...)
 	case "cmd":
 		comspec := envValueFold(env, "COMSPEC")
 		if comspec == "" {
@@ -311,4 +345,25 @@ func killTree(cmd *exec.Cmd) {
 	if kill.Run() != nil {
 		_ = cmd.Process.Kill()
 	}
+}
+
+// ShellKind says which syntax a command for shell is written in:
+// "powershell", "cmd" or "bash". program is the PowerShell that will run
+// it, for parsing with the same one.
+func ShellKind(shell string) (kind, program string, err error) {
+	switch shell {
+	case "", "powershell":
+		return "powershell", "powershell.exe", nil
+	case "pwsh":
+		program, ok := resolvePwsh(userEnv())
+		if !ok {
+			return "", "", fmt.Errorf("PowerShell 7 (pwsh.exe) is not installed on this computer")
+		}
+		return "powershell", program, nil
+	case "cmd":
+		return "cmd", "", nil
+	case "bash":
+		return "bash", "", nil
+	}
+	return "", "", fmt.Errorf("unsupported shell %q", shell)
 }

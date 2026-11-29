@@ -1,0 +1,1 @@
+iex (Get-Content cmd.txt -Raw)

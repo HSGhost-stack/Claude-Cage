@@ -393,8 +393,13 @@ func HostCLI(ctx context.Context, config, action string, args []string, in, out,
 		action = "start"
 	}
 	rebuild := (action == "start" || action == "login") && slices.Contains(args, "--reset")
-	var selector, name string
-	if action == "run-by-name" {
+	var selector, name, app string
+	if action == "run-by-name" && len(args) > 0 && args[0] == "--app" {
+		if len(args) < 2 || !cagecmd.ValidAccountName(args[1]) {
+			return 2, errors.New("用法：cage --app <应用> [账号] [参数]")
+		}
+		app, args = args[1], args[2:]
+	} else if action == "run-by-name" {
 		if len(args) == 0 || !cagecmd.ValidAccountName(args[0]) {
 			return 2, errors.New("用法：cage <账号名称> [Claude 参数]")
 		}
@@ -492,7 +497,7 @@ func HostCLI(ctx context.Context, config, action string, args []string, in, out,
 	if err != nil {
 		return 1, err
 	}
-	if action == "run-by-name" && (!status.Ready || status.Job.Running && (status.Job.Kind == "start" || status.Job.Kind == "rebuild")) {
+	if action == "run-by-name" && app == "" && (!status.Ready || status.Job.Running && (status.Job.Kind == "start" || status.Job.Kind == "rebuild")) {
 		// Resolve before a cold start or a wait. Pin the same ID at admission so
 		// reassigning a name during boot cannot send the prompt to another account.
 		var resolved strings.Builder
@@ -501,7 +506,10 @@ func HostCLI(ctx context.Context, config, action string, args []string, in, out,
 			return code, err
 		}
 		selector = resolved.String()
-		if !validClaudeID(selector) {
+		if command, isApp := strings.CutPrefix(selector, "app:"); isApp {
+			// The name is a plugin app's, not a Claude account's.
+			app, name, selector = command, "", ""
+		} else if !validClaudeID(selector) {
 			return 1, errors.New("后台未能确认这个名称对应的账号")
 		}
 		if !status.Ready {
@@ -553,13 +561,13 @@ func HostCLI(ctx context.Context, config, action string, args []string, in, out,
 		}
 	}
 	var dir string
-	if (action == "run" || action == "run-by-name") && !cliGlobal(args) {
+	if (action == "run" || action == "run-by-name") && (app != "" || !cliGlobal(args)) {
 		dir, err = os.Getwd()
 		if err != nil {
 			return 1, err
 		}
 	}
-	request := hostCLIRequest{Action: action, Account: selector, Name: name, Args: args, Directory: dir, TTY: tty}
+	request := hostCLIRequest{Action: action, Account: selector, Name: name, App: app, Args: args, Directory: dir, TTY: tty}
 	if tty {
 		cols, rows, _ := term.GetSize(int(out.Fd()))
 		request.Cols, request.Rows = uint16(cols), uint16(rows)

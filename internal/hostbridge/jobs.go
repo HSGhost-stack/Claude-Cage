@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +23,8 @@ const (
 type Jobs struct {
 	ctx    context.Context
 	cancel context.CancelFunc
+	// Scrub, if set, hides this computer's details in what is read back.
+	Scrub *Scrubber
 
 	mu    sync.Mutex
 	next  int
@@ -33,9 +36,27 @@ type job struct {
 	output *jobBuffer
 	cancel context.CancelFunc
 	done   chan struct{}
-	// result and err are set before done closes.
+	// approval, if set, is the user's answer the job waits for before it
+	// runs anything.
+	approval *pendingApproval
+	// result, tool and err are set before done closes. tool is a plugin
+	// tool's own result, for a job that called one.
 	result commandOutput
+	tool   *mcp.CallToolResult
 	err    error
+}
+
+// awaiting reports whether the job still waits for the user's answer.
+func (each *job) awaiting() bool {
+	if each.approval == nil {
+		return false
+	}
+	select {
+	case <-each.approval.done:
+		return false
+	default:
+		return true
+	}
 }
 
 // jobBuffer keeps both a head/tail summary (for offset == 0 snapshots) and a
@@ -131,11 +152,51 @@ func (j *Jobs) Close() {
 	}
 }
 
-func (j *Jobs) start(command, shell, dir string, timeout time.Duration) (commandOutput, error) {
+func (j *Jobs) start(spec runSpec) (commandOutput, error) {
+	id, err := j.launch(nil, func(ctx context.Context, each *job) {
+		each.result, each.err = execute(ctx, spec, each.output)
+	})
+	if err != nil {
+		return commandOutput{}, err
+	}
+	return commandOutput{Job: id, Running: true}, nil
+}
+
+// errStoppedBeforeApproval ends a job stopped while it waited for the user.
+var errStoppedBeforeApproval = errors.New("stopped before the user answered, so nothing was run")
+
+// startApproved takes over a call whose approval is still open: the job
+// waits for the answer and then runs work, or ends with the refusal.
+// Stopping the job, or closing the jobs, ends the approval too.
+func (j *Jobs) startApproved(approval *pendingApproval, work func(ctx context.Context, output *jobBuffer) (commandOutput, *mcp.CallToolResult, error)) (commandOutput, error) {
+	id, err := j.launch(approval, func(ctx context.Context, each *job) {
+		stop := context.AfterFunc(ctx, approval.cancel)
+		defer stop()
+		<-approval.done
+		switch {
+		case approval.err != nil && ctx.Err() != nil:
+			each.err = errStoppedBeforeApproval
+		case approval.err != nil:
+			each.err = approval.err
+		case ctx.Err() != nil:
+			each.err = errStoppedBeforeApproval
+		default:
+			each.result, each.tool, each.err = work(ctx, each.output)
+		}
+	})
+	if err != nil {
+		approval.cancel()
+		return commandOutput{}, err
+	}
+	return commandOutput{Job: id, Running: true, AwaitingApproval: true, Message: awaitingMessage(id)}, nil
+}
+
+// launch adds a job running run and returns its id.
+func (j *Jobs) launch(approval *pendingApproval, run func(ctx context.Context, each *job)) (string, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.ctx.Err() != nil {
-		return commandOutput{}, errors.New("background commands have stopped")
+		return "", errors.New("background commands have stopped")
 	}
 	running := 0
 	for _, each := range j.jobs {
@@ -146,12 +207,12 @@ func (j *Jobs) start(command, shell, dir string, timeout time.Duration) (command
 		}
 	}
 	if running >= maxRunningJobs {
-		return commandOutput{}, fmt.Errorf("%d background commands are already running; wait for one or stop it", running)
+		return "", fmt.Errorf("%d background commands are already running; wait for one or stop it", running)
 	}
 	j.next++
 	id := fmt.Sprintf("job-%d", j.next)
 	ctx, cancel := context.WithCancel(j.ctx)
-	started := &job{output: newJobBuffer(), cancel: cancel, done: make(chan struct{})}
+	started := &job{output: newJobBuffer(), cancel: cancel, done: make(chan struct{}), approval: approval}
 	j.jobs[id] = started
 	j.order = append(j.order, id)
 	// Forget the oldest finished jobs beyond what is kept.
@@ -175,9 +236,9 @@ func (j *Jobs) start(command, shell, dir string, timeout time.Duration) (command
 	go func() {
 		defer close(started.done)
 		defer cancel()
-		started.result, started.err = execute(ctx, command, shell, dir, timeout, started.output)
+		run(ctx, started)
 	}()
-	return commandOutput{Job: id, Running: true}, nil
+	return id, nil
 }
 
 type jobInput struct {
@@ -192,20 +253,29 @@ func (j *Jobs) register(server *mcp.Server) {
 		Name:        "command_job",
 		Description: "Read the output so far and the state of a background command started with run_command, optionally waiting briefly for it to finish, reading incrementally from offset, or stopping it.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in jobInput) (*mcp.CallToolResult, commandOutput, error) {
-		out, err := j.read(ctx, in)
-		return nil, out, err
+		out, tool, err := j.read(ctx, in)
+		out.Output, out.Message = j.Scrub.Scrub(out.Output), j.Scrub.Scrub(out.Message)
+		j.Scrub.ScrubResult(tool)
+		return tool, out, j.Scrub.ScrubError(err)
 	})
 }
 
-func (j *Jobs) read(ctx context.Context, in jobInput) (commandOutput, error) {
+// Register offers command_job alone, for when run_command is turned off but
+// plugin calls may still be handed off as jobs.
+func (j *Jobs) Register(server *mcp.Server) { j.register(server) }
+
+// Tools reports the tool Register adds.
+func (j *Jobs) Tools() []string { return []string{"command_job"} }
+
+func (j *Jobs) read(ctx context.Context, in jobInput) (commandOutput, *mcp.CallToolResult, error) {
 	if in.Offset < 0 {
-		return commandOutput{}, errors.New("offset must be non-negative")
+		return commandOutput{}, nil, errors.New("offset must be non-negative")
 	}
 	j.mu.Lock()
 	found := j.jobs[in.Job]
 	j.mu.Unlock()
 	if found == nil {
-		return commandOutput{}, fmt.Errorf("no background command %q; finished ones are kept only for a while", in.Job)
+		return commandOutput{}, nil, fmt.Errorf("no background command %q; finished ones are kept only for a while", in.Job)
 	}
 	if in.Stop {
 		found.cancel()
@@ -237,13 +307,42 @@ func (j *Jobs) read(ctx context.Context, in jobInput) (commandOutput, error) {
 	case <-found.done:
 		result := found.result
 		result.Job = in.Job
-		if found.err == nil {
-			populateOutput(&result)
+		if found.err != nil {
+			return result, nil, found.err
 		}
-		return result, found.err
+		if found.tool != nil {
+			// A plugin tool's own result, with its text also in output for
+			// callers that read only the structured part.
+			tool := *found.tool
+			result.Output = toolResultText(&tool)
+			result.Truncated = false
+			if tool.IsError {
+				result.ExitCode = 1
+			}
+			tool.StructuredContent = nil
+			return result, &tool, nil
+		}
+		populateOutput(&result)
+		return result, nil, nil
 	default:
 		result := commandOutput{Job: in.Job, Running: true}
+		if found.awaiting() {
+			result.AwaitingApproval = true
+			result.Message = awaitingMessage(in.Job)
+			return result, nil, nil
+		}
 		populateOutput(&result)
-		return result, nil
+		return result, nil, nil
 	}
+}
+
+// toolResultText joins the text a tool returned.
+func toolResultText(result *mcp.CallToolResult) string {
+	var parts []string
+	for _, content := range result.Content {
+		if text, ok := content.(*mcp.TextContent); ok {
+			parts = append(parts, text.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
 }

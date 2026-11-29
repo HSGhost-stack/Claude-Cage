@@ -1,0 +1,1 @@
+$x = 'svn'; $x = (Get-Content prog.txt); & $x status
