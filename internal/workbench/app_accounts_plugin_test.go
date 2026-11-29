@@ -514,6 +514,13 @@ func TestAppDesktopScriptChecksTheAccountHome(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash unavailable")
 	}
+	// The script runs with PATH=/usr/bin:/bin and takes a lock with flock,
+	// which the Linux guest has and macOS does not.
+	if _, err := os.Stat("/usr/bin/flock"); err != nil {
+		if _, err := os.Stat("/bin/flock"); err != nil {
+			t.Skip("flock unavailable: the script runs in the Linux guest")
+		}
+	}
 	home := t.TempDir()
 	id, installed := strings.Repeat("a", 24), strings.Repeat("b", 24)
 	good := filepath.Join(home, ".local/share/cage/apps/example/accounts", strings.Repeat("c", 24), "home")
@@ -580,8 +587,14 @@ func TestDeclaredSearchClientsReachEveryHome(t *testing.T) {
 			t.Fatalf("%s: no instructions", dir)
 		}
 	}
-	if data, _ := os.ReadFile(filepath.Join(home, ".excli/config.toml")); !strings.Contains(string(data), "[mcp_servers.computer]") {
-		t.Fatalf("toml: %s", data)
+	// Python before 3.11 has no tomllib, and the program leaves TOML clients
+	// out there, as on Ubuntu 22.04.
+	if exec.Command("python3", "-c", "import tomllib").Run() == nil {
+		if data, _ := os.ReadFile(filepath.Join(home, ".excli/config.toml")); !strings.Contains(string(data), "[mcp_servers.computer]") {
+			t.Fatalf("toml: %s", data)
+		}
+	} else if _, err := os.Stat(filepath.Join(home, ".excli/config.toml")); err == nil {
+		t.Fatal("a TOML client was configured without tomllib")
 	}
 	// Without the plugin, its entries go.
 	run([]hostbridge.SearchClientSpec{})
