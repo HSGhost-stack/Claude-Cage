@@ -738,6 +738,9 @@ func (s *Server) handler() http.Handler {
 					http.Error(w, s.account.desktopOnlyMobileMessage(), http.StatusLocked)
 					return
 				}
+				if access == accountAccessLocked && phoneRoom == nil && s.account.exists() && s.lockedAgentRead(w, r) {
+					return
+				}
 				s.account.markMissingAccount(w)
 				http.Error(w, "Cage 已锁定，请先登录", http.StatusLocked)
 				return
