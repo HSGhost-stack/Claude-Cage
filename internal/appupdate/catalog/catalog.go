@@ -23,7 +23,11 @@ const ReleasesURL = "https://api.github.com/repos/" + Repository + "/releases?pe
 // secret. With a key set, a release is offered only with SHA256SUMS and
 // SHA256SUMS.sig, and its archive digest only after the signature verifies.
 // Empty means this build has no update key and takes no signed updates.
-var UpdateKey = ``
+var UpdateKey = `-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEJMWy/H3tk57de7CEn4ON63E+pgJ8
+xn2du95toINItn4/Dwu0vpkqc/5fX53NosPAGjeybBibM10RSFsEb8r1WA==
+-----END PUBLIC KEY-----
+`
 
 // SignatureName is the asset holding the DER ECDSA signature of SHA256SUMS.
 const SignatureName = "SHA256SUMS.sig"
