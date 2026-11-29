@@ -129,3 +129,56 @@ func TestCheckDNSEndpointsNamesCoreInterfaceDialRefusal(t *testing.T) {
 		})
 	}
 }
+
+// A refused dial ends at once. Requests that all time out or get an HTTP
+// answer were not refused, so a refusal the core logs for other traffic in
+// the same window must not relabel them.
+func TestExitProbeKeepsTimeoutsAndAnswersDespiteACoreRefusal(t *testing.T) {
+	store := useDiagnosticStore(t)
+	refuse := func() { _ = store.Record("warn", "proxy", coreInterfaceRefusal) }
+	stalled, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stalled.Close()
+	release := make(chan struct{})
+	defer close(release)
+	go func() {
+		for {
+			conn, err := stalled.Accept()
+			if err != nil {
+				return
+			}
+			refuse()
+			go func() {
+				defer conn.Close()
+				<-release
+			}()
+		}
+	}()
+	plain := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	plain.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			refuse()
+		}
+	}
+	plain.Start()
+	defer plain.Close()
+	for _, tc := range []struct {
+		name     string
+		endpoint string
+		timeout  time.Duration
+		want     error
+	}{
+		{"timed out", "https://" + stalled.Addr().String(), 150 * time.Millisecond, ErrExitProbeTimeout},
+		{"plain HTTP answer", "https://" + strings.TrimPrefix(plain.URL, "http://"), 2 * time.Second, http.ErrSchemeMismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			services := []exitProbeService{{id: "a", name: "主检测服务", endpoint: tc.endpoint}}
+			ip, err := probeExitIPServices(context.Background(), &http.Client{Timeout: tc.timeout}, services, time.Minute, "")
+			if ip != "" || errors.Is(err, ErrInterfaceDialRefused) || !errors.Is(err, tc.want) {
+				t.Fatalf("expected %v without ErrInterfaceDialRefused, got ip=%q err=%v", tc.want, ip, err)
+			}
+		})
+	}
+}
