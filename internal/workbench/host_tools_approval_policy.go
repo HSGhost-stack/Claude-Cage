@@ -126,6 +126,14 @@ type hostApprovalRequest struct {
 // errHostApprovalTimedOut is an asked request nobody answered in time.
 var errHostApprovalTimedOut = errors.New("等待用户确认超时，按拒绝处理，没有执行任何操作")
 
+// errHostApprovalRefused is an asked request the user turned down, with the
+// refusal button or the dialog's close box (the refusal is the left button).
+var errHostApprovalRefused = errors.New("用户在电脑上拒绝了这次请求（点了「拒绝」或关掉了确认窗口），没有执行任何操作")
+
+// errHostApprovalCallerGone is an asked request whose caller ended before
+// the user answered: the dialog was closed and nothing ran.
+var errHostApprovalCallerGone = errors.New("发起这次请求的调用已经结束，确认窗口已关闭，没有执行任何操作")
+
 // hostDenied is a request the rules refuse without asking.
 func hostDenied(reason string) error {
 	reason = strings.TrimSpace(reason)

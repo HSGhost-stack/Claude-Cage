@@ -123,8 +123,13 @@ func TestHostGrantIsRememberedAndTakenBack(t *testing.T) {
 func TestHostApprovalRefusals(t *testing.T) {
 	request := hostbridge.CommandRequest{Command: "ls", Dir: "/p/a", Project: "/p/a"}
 	var asked atomic.Int32
-	if err := approvalsAnswering(desktop.Deny, true, &asked, nil).approve(context.Background(), request); err == nil {
-		t.Fatal("a denied command was approved")
+	if err := approvalsAnswering(desktop.Deny, true, &asked, nil).approve(context.Background(), request); err == nil || !strings.Contains(err.Error(), "用户在电脑上拒绝了") {
+		t.Fatalf("a denied command: %v", err)
+	}
+	gone, leave := context.WithCancel(context.Background())
+	leave()
+	if err := approvalsAnswering(desktop.Deny, true, &asked, nil).approve(gone, request); err == nil || !strings.Contains(err.Error(), "调用已经结束") {
+		t.Fatalf("caller gone: %v", err)
 	}
 	if err := approvalsAnswering(desktop.Deny, false, &asked, nil).approve(context.Background(), request); err == nil || !strings.Contains(err.Error(), "no approval dialog") {
 		t.Fatalf("without a dialog: %v", err)

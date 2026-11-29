@@ -270,6 +270,10 @@ func TestNetworkRequestIsApprovedForOneRun(t *testing.T) {
 			t.Fatalf("dialog lacks %q:\n%s", want, shown)
 		}
 	}
+	// The targets are hosts, not the command again.
+	if _, targets, _ := strings.Cut(shown, "联网目标：\n"); !strings.HasPrefix(targets, "　github.com\n") {
+		t.Fatalf("targets are not the host:\n%s", shown)
+	}
 	// An "always" answer counts once: the next run asks again.
 	if _, err := approvals.approveRun(context.Background(), request); err != nil || asked.Load() != 2 {
 		t.Fatalf("second run: %v asked %d", err, asked.Load())
@@ -334,5 +338,25 @@ func TestEgressViewOffWindows(t *testing.T) {
 	}
 	if err := s.hostEgressGuard().Require(egress.PurposeCommand); runtime.GOOS != "windows" && err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNetworkTargetsShowEachHostOnce(t *testing.T) {
+	egress := func(text, note string) cmdclass.Part {
+		return cmdclass.Part{Text: text, Capability: cmdclass.Egress, Note: note}
+	}
+	got := networkTargets([]cmdclass.Part{
+		egress(`curl.exe -sS https://example.com`, "目标 https://example.com"),
+		egress(`curl.exe -sS https://example.com/a`, "目标 https://example.com/a"),
+		egress(`git push git@github.com:x/y.git`, "目标 git@github.com:x/y.git"),
+		egress(`Invoke-WebRequest http://10.0.0.5:8080/x`, "目标 http://10.0.0.5:8080/x"),
+		egress(`ping example.org`, "目标 example.org"),
+		egress(`curl $u`, "目标地址是算出来的：$u"),
+		egress(`nc`, ""),
+		part("Get-ChildItem", cmdclass.ReadProject),
+	})
+	want := "　example.com\n　github.com\n　10.0.0.5:8080\n　example.org\n　目标地址是算出来的：$u\n　nc"
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
 }

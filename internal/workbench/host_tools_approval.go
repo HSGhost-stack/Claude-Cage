@@ -241,6 +241,9 @@ func (a *hostApprovals) decideRequest(ctx context.Context, request hostApprovalR
 		return nil
 	case timedOut:
 		return errHostApprovalTimedOut
+	case ctx.Err() != nil && scope != desktop.Once && scope != desktop.Always:
+		diagnostics.Log("info", "host-tools", "approval dialog closed: the caller ended first")
+		return errHostApprovalCallerGone
 	case !answered:
 		return errors.New("no approval dialog could be shown on the user's computer, so nothing was run")
 	case scope == desktop.Always:
@@ -262,7 +265,8 @@ func (a *hostApprovals) decideRequest(ctx context.Context, request hostApprovalR
 			_ = a.grants.grant(request.key, request.permissions)
 		}
 	case scope != desktop.Once:
-		return errors.New("the user did not approve this request, so nothing was run")
+		diagnostics.Log("info", "host-tools", "approval refused by the user")
+		return errHostApprovalRefused
 	}
 	return nil
 }
@@ -308,6 +312,9 @@ func (a *hostApprovals) askUser(ctx context.Context, wait time.Duration, q deskt
 		remote, finish := context.WithTimeout(ctx, wait+time.Second)
 		scope, answered = a.remoteAsk(remote, prompt)
 		finish()
+		if answered {
+			diagnostics.Log("info", "host-tools", "approval answered on the remote client")
+		}
 		if !answered && ctx.Err() == nil {
 			clock.restart()
 		}

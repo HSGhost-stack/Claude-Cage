@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -313,20 +314,49 @@ func capabilityDecision(parts []cmdclass.Part, table hostCapabilityFile) hostDec
 	return decision
 }
 
-// networkTargets lists what parts asking for network access say they
-// reach, for the dialog.
+// networkTargets lists where the parts asking for network access go, for
+// the dialog: each host once, as the command itself is shown above it.
 func networkTargets(parts []cmdclass.Part) string {
 	var lines []string
 	for _, part := range parts {
 		if info, _ := cmdclass.Lookup(part.Capability); info.Network {
-			line := "　" + part.Text
-			if part.Note != "" {
-				line += "（" + part.Note + "）"
+			if line := "　" + networkTarget(part); !slices.Contains(lines, line) {
+				lines = append(lines, line)
 			}
-			lines = append(lines, line)
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// networkTarget is where a part goes: the host (and port, when written) of
+// the address its note names; otherwise the note, which then says why the
+// target cannot be seen, or the part itself when there is no note.
+func networkTarget(part cmdclass.Part) string {
+	if value, ok := strings.CutPrefix(part.Note, "目标 "); ok {
+		return targetHost(value)
+	}
+	if part.Note != "" {
+		return part.Note
+	}
+	return part.Text
+}
+
+// targetHost is the host[:port] of an address as a command wrote it: a URL,
+// an scp-like remote (user@host:path) or a bare host/path; the address
+// itself when no host can be read from it.
+func targetHost(value string) string {
+	if u, err := url.Parse(value); err == nil && u.Host != "" {
+		return u.Host
+	}
+	if at, colon := strings.Index(value, "@"), strings.Index(value, ":"); at >= 0 && colon > at+1 && !strings.Contains(value[:colon], "/") {
+		return value[at+1 : colon]
+	}
+	if !strings.Contains(value, "://") {
+		if u, err := url.Parse("//" + value); err == nil && u.Host != "" {
+			return u.Host
+		}
+	}
+	return value
 }
 
 // networkNote is what every request for network access says.
