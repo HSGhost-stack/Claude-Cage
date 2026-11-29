@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
@@ -163,6 +164,7 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 	allProxyConnectFailed := true
 	allTLSHandshakeFailed := true
 	allSchemeMismatch := true
+	allHandshakeInterruptions := true
 	started, pending := 1, 1
 	start(0)
 	timer := time.NewTimer(stagger)
@@ -198,6 +200,9 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		}
 		if !result.timing.proxyError {
 			allProxyConnectFailed = false
+		}
+		if !result.timing.tlsError || !connectionInterrupted(result.err) {
+			allHandshakeInterruptions = false
 		}
 		if !result.timing.tlsError {
 			allTLSHandshakeFailed = false
@@ -236,11 +241,10 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		// fallback web server, which produces exactly this answer.
 		return "", usererror.New("通过所选代理建立 TLS 连接", strings.Join(reported, "；"), "节点没有按代理协议转发请求，而是直接返回了网页响应，常见于节点的密码、协议、端口或传输设置与服务端不一致，或代理核心与该节点不兼容；请核对节点配置后重新导入并应用，或切换代理节点；外网保持关闭。", errors.Join(ErrTLSHandshakeFailed, http.ErrSchemeMismatch))
 	}
-	if !allTimedOut && coreInterfaceDialRefused(probeStarted) {
-		// The services only see the EOF that follows the refused dial, which
-		// looks like a handshake or DNS problem but is neither. A refused
-		// dial ends at once, so requests that all timed out or got an HTTP
-		// answer were not refused, whatever else the core logged meanwhile.
+	if allHandshakeInterruptions && coreInterfaceDialRefused(probeStarted) {
+		// The core log is shared with concurrent requests. Its refusal can
+		// explain an interrupted handshake, but never a response, timeout,
+		// certificate failure or another specific error from this probe.
 		return "", interfaceDialRefusedError(reported)
 	}
 	if allTLSHandshakeFailed && !allTimedOut {
@@ -331,6 +335,11 @@ func realityAuthError(reported []string, hop string) error {
 	return usererror.New("代理节点 REALITY 认证", reason, next, ErrRealityAuthFailed)
 }
 
+func connectionInterrupted(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED)
+}
+
 // coreInterfaceDialRefused reports whether the managed proxy core logged a
 // Windows WSAEADDRNOTAVAIL refusal for its own connection since the given time.
 func coreInterfaceDialRefused(since time.Time) bool {
@@ -351,11 +360,11 @@ func coreInterfaceDialRefused(since time.Time) bool {
 }
 
 func interfaceDialRefusedError(reported []string) error {
-	reason := "代理核心经本机网卡连接代理节点时被 Windows 拒绝（核心日志：connectex: The requested address is not valid in its context，Winsock 错误 10049），检测请求没有发出本机"
+	reason := "代理核心经本机网卡连接代理节点时被 Windows 拒绝（核心日志：connectex: The requested address is not valid in its context，Winsock 错误 10049）；本次检测的 TLS 连接也在收到响应前中断"
 	if len(reported) > 0 {
 		reason += "；" + strings.Join(reported, "；")
 	}
-	next := "常见原因是代理核心绑定的本机网卡在当前网络下无法发起连接，也可能是节点域名被解析为无效地址（如 0.0.0.0）。这不是加密 DNS 端点或 TLS 握手的问题，更换加密 DNS 端点、开启“TLS ClientHello 分段传输兼容模式”或修改 client-fingerprint 都不会有帮助。可在“诊断”中重启 Cage 核心，或重新连接当前网络、改用有线网络后重试；仍失败时请导出诊断包反馈；外网保持关闭。"
+	next := "常见原因是代理核心绑定的本机网卡在当前网络下无法发起连接，也可能是节点域名被解析为无效地址（如 0.0.0.0）。如果拨号失败来自所选节点，更换加密 DNS 端点、开启“TLS ClientHello 分段传输兼容模式”或修改 client-fingerprint 都不会有帮助。可在“诊断”中重启 Cage 核心，或重新连接当前网络、改用有线网络后重试；仍失败时请导出诊断包反馈；外网保持关闭。"
 	return usererror.New("本机网卡连接代理节点", reason, next, ErrInterfaceDialRefused)
 }
 
