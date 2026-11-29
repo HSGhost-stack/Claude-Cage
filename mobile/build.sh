@@ -54,7 +54,7 @@ if [[ "$platform" == ios ]]; then
     # xcodebuild may contact the developer service with the Xcode account.
     xcodebuild -project ios/CageMobile.xcodeproj -scheme "$scheme" -configuration Release \
       -destination 'generic/platform=iOS' -archivePath "$output/CageMobile.xcarchive" \
-      -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+      -allowProvisioningUpdates \
       DEVELOPMENT_TEAM="$2" archive
     xcodebuild -exportArchive -archivePath "$output/CageMobile.xcarchive" \
       -exportOptionsPlist ios/DebuggingExport.plist -exportPath "$output/export" \
