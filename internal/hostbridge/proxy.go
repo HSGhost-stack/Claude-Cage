@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -49,6 +50,7 @@ type Proxy struct {
 	Log func(string)
 
 	mu      sync.Mutex
+	saving  sync.Mutex // one remember at a time, so the file follows the order of the lists
 	conns   map[string]*proxyConn
 	closed  bool
 	refused error
@@ -516,12 +518,12 @@ func (c *proxyConn) connectLocked(ctx context.Context) error {
 		_ = session.Close()
 		return ErrProxyUnavailable
 	}
+	c.p.remember(c.key, tools)
 	c.mu.Lock()
 	c.session, c.port, c.tools, c.skipped, c.problem = session, port, tools, skipped, ""
 	c.lastPing = time.Now()
 	c.mu.Unlock()
 	c.p.log("connected project=%s tools=%d skipped=%d", c.key, len(tools), len(skipped))
-	c.p.remember(c.key, tools)
 	return nil
 }
 
@@ -550,12 +552,12 @@ func (c *proxyConn) refresh() {
 		c.drop(session)
 		return
 	}
+	c.p.remember(c.key, tools)
 	c.mu.Lock()
 	if c.session == session {
 		c.tools, c.skipped = tools, skipped
 	}
 	c.mu.Unlock()
-	c.p.remember(c.key, tools)
 }
 
 // portFor is the port of the project's service: the fixed one, or the one
@@ -688,34 +690,47 @@ func offerable(tool *mcp.Tool) (ok bool) {
 	return true
 }
 
-// remember keeps tools as the latest list for project key.
+// remember keeps tools as the latest list for project key. The file is
+// written before the list is kept in memory, and callers keep it before the
+// connection shows as ready: a proxy started as soon as this one shows the
+// tools finds them in the file.
 func (p *Proxy) remember(key string, tools []*mcp.Tool) {
+	p.saving.Lock()
+	defer p.saving.Unlock()
 	p.mu.Lock()
 	if p.refused != nil {
 		p.mu.Unlock()
 		return
 	}
-	if p.cache.Projects == nil {
-		p.cache.Projects = map[string][]*mcp.Tool{}
-	}
 	if slices.EqualFunc(p.cache.Projects[key], tools, sameTool) && slices.EqualFunc(p.cache.Last, tools, sameTool) {
 		p.mu.Unlock()
 		return
 	}
-	p.cache.Version = p.Manifest.Version
-	p.cache.Projects[key] = tools
-	p.cache.Last = tools
-	data, err := json.Marshal(p.cache)
-	p.mu.Unlock()
-	if p.Cache == "" || err != nil {
-		return
+	next := proxyCache{Version: p.Manifest.Version, Projects: maps.Clone(p.cache.Projects), Last: tools}
+	if next.Projects == nil {
+		next.Projects = map[string][]*mcp.Tool{}
 	}
-	if err := os.MkdirAll(filepath.Dir(p.Cache), 0o700); err == nil {
-		temporary := p.Cache + ".tmp"
-		if os.WriteFile(temporary, data, 0o600) == nil {
-			_ = os.Rename(temporary, p.Cache)
+	next.Projects[key] = tools
+	data, err := json.Marshal(next)
+	p.mu.Unlock()
+	if p.Cache != "" && err == nil {
+		if err := os.MkdirAll(filepath.Dir(p.Cache), 0o700); err == nil {
+			temporary := p.Cache + ".tmp"
+			if os.WriteFile(temporary, data, 0o600) == nil {
+				_ = os.Rename(temporary, p.Cache)
+			}
 		}
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.refused != nil {
+		// Refused while writing: refuse already forgot the cache.
+		if p.Cache != "" {
+			_ = os.Remove(p.Cache)
+		}
+		return
+	}
+	p.cache = next
 }
 
 func sameTool(a, b *mcp.Tool) bool {
