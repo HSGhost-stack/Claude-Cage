@@ -153,6 +153,8 @@ func newAppAccountsFixture(t *testing.T, events bool) *appAccountsFixture {
 		f.ran <- target
 		return nil
 	}
+	// No window runs unless a test says so; the environment is never asked.
+	s.appAccounts.units = func(context.Context) (map[string]bool, error) { return map[string]bool{}, nil }
 	// Before the adapter runs, the apps are listed with the reason.
 	before := f.list(t)
 	if before["example"].Problem == "" || before["excli"].Problem == "" || !before["claude"].Builtin {
@@ -211,6 +213,21 @@ func TestPluginAppAccountsLifecycle(t *testing.T) {
 	if got := f.list(t)["example"].Accounts; len(got) != 1 || got[0].Status != "pending" || got[0].Number != 1 || got[0].DesktopInstanceID != target.id {
 		t.Fatalf("pending account: %+v", got)
 	}
+	// The list names the default window and which accounts' windows are open.
+	if apps := f.list(t); apps["example"].DesktopPlugin != "example-app" || apps["example"].DesktopAppID != "example" || apps["excli"].DesktopPlugin != "" || apps["example"].Accounts[0].DesktopRunning {
+		t.Fatalf("desktop fields: %+v", apps)
+	}
+	s.appAccounts.units = func(context.Context) (map[string]bool, error) {
+		return map[string]bool{"desktop-" + target.id + ".service": true, "desktop-" + defaultID + ".service": true}, nil
+	}
+	if got := f.list(t)["example"].Accounts; !got[0].DesktopRunning {
+		t.Fatalf("running window not marked: %+v", got)
+	}
+	s.appAccounts.units = func(context.Context) (map[string]bool, error) { return nil, os.ErrDeadlineExceeded }
+	if got := f.list(t)["example"].Accounts; got[0].DesktopRunning {
+		t.Fatalf("a failed look marked a window: %+v", got)
+	}
+	s.appAccounts.units = func(context.Context) (map[string]bool, error) { return map[string]bool{}, nil }
 
 	// Reading it records the identity and quota, at most once a minute.
 	now := time.Now().Unix()

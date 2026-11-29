@@ -21,5 +21,6 @@
 .app-account-edit { display: grid; gap: 8px; }
 .app-account-edit label { display: grid; gap: 4px; }
 .app-account-edit div { display: flex; gap: 8px; }
-.app-account-desktop { display: grid; gap: 8px; margin-top: 12px; min-height: 420px; }
-.app-account-desktop > header { display: flex; justify-content: space-between; align-items: center; }
+
+/* A plugin app's windows in the sidebar, laid out as Claude Desktop's. */
+.app-desktop-nav > .sidebar-link > .account-desktop-label { min-width: 0; }

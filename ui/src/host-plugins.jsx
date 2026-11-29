@@ -450,7 +450,7 @@ export function pluginPages(model) {
   return pages;
 }
 
-function PluginPageIcon({ src }) {
+export function PluginPageIcon({ src }) {
   const [failed, setFailed] = useState(false);
   if (!src || failed) return <PanelLeft size={17} aria-hidden="true" />;
   return <img className="plugin-page-icon" src={src} alt="" draggable="false" onError={() => setFailed(true)} />;

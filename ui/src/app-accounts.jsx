@@ -1,11 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Monitor, Pencil, Plus, RefreshCw, SlidersHorizontal, TerminalSquare, Trash2, UsersRound } from "lucide-react";
-import { api } from "./api";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Monitor, PanelLeftOpen, Pencil, Plus, Power, RefreshCw, SlidersHorizontal, TerminalSquare, Trash2, UsersRound } from "lucide-react";
+import { api, nativeAvailable } from "./api";
 import { InlineSelect } from "./inline-select";
-import { DesktopPane } from "./account-desktops";
+import { DesktopAccountLabel, DesktopPane, DesktopRowAction } from "./account-desktops";
+import { BrowserUploads } from "./browser-uploads";
+import { ProjectDialog } from "./project-dialog";
+import { DisplaySizeWarning } from "./display-size-warning";
+import { PluginPageIcon } from "./host-plugins";
+import { desktopAppPath } from "./plugin-desktop-app";
+import { resetDisplaySizeWarning } from "./display-size-warnings.mjs";
+import { useWindowVisibility } from "./window-visibility";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
-import { accountTitle, commandLine, moved, pluginApps, refreshDue, windowRows } from "./app-accounts-state.mjs";
+import { accountTitle, appAccountDesktopPath, appDesktopGroups, commandLine, moved, pluginApps, refreshDue, windowRows } from "./app-accounts-state.mjs";
 import "./claude-accounts.css";
 import "./app-accounts.css";
 
@@ -41,14 +48,155 @@ export function useAppAccounts(running) {
   return { apps, plugins: pluginApps(apps), error, load, change };
 }
 
-export function AppAccountsNav({ apps, selected, onOpen }) {
+// AppAccountsNav lists, after Claude's, each plugin app as Claude is
+// listed: its windows (when it opens a desktop app), then its account
+// management. desktop carries the windows' state and actions from main.jsx.
+export function AppAccountsNav({ apps, pages, selected, onOpen, desktop }) {
   const tr = useTranslation();
-  return (apps || []).map((app) => (
-    <button key={app.app} className={`sidebar-link ${selected === app.app ? "selected" : ""}`}
-      aria-current={selected === app.app ? "page" : undefined} onClick={() => onOpen(app.app)}>
-      <UsersRound size={17} />{tr("{0} 账号", app.title)}
-    </button>
-  ));
+  const groups = new Map(appDesktopGroups(apps, pages).map((group) => [group.app.app, group]));
+  return (apps || []).map((app) => {
+    const group = desktop && groups.get(app.app);
+    return (
+      <React.Fragment key={app.app}>
+        {group && <AppDesktopList app={app} page={group.page} {...desktop} />}
+        <button className={`sidebar-link ${selected === app.app ? "selected" : ""}`}
+          aria-current={selected === app.app ? "page" : undefined} onClick={() => onOpen(app.app)}>
+          <UsersRound size={17} />{tr("{0} 账号管理", app.title)}
+        </button>
+      </React.Fragment>
+    );
+  });
+}
+
+// AppDesktopList is a plugin app's windows in the sidebar, laid out as
+// Claude Desktop's: one row while the app has no accounts, then a folding
+// list of the default window, each account's own window and "+".
+// selection is {app, id} for an account's window, or {app, page} for the
+// default one; pending is "<app>/<account id>" or "<app>/+" while busy.
+function AppDesktopList({ app, page, selection, pageOpen, defaultRunning = {}, pending = "", disabled = false,
+  onDefault, onDefaultStop, onAccount, onAccountStop, onAdd, onRename }) {
+  const tr = useTranslation();
+  const accounts = app.accounts || [];
+  const [expanded, setExpanded] = useState(false);
+  const defaultSelected = pageOpen === page.key;
+  const accountSelected = selection?.app === app.app ? selection.id : "";
+  useEffect(() => {
+    if (accountSelected) setExpanded(true);
+  }, [accountSelected]);
+  const isDefaultRunning = Boolean(defaultRunning[page.key]);
+  const busy = pending.startsWith(app.app + "/");
+  const canAdd = !app.problem;
+  const addLabel = tr("新建 {0} 窗口", app.title);
+  const defaultLabel = tr("默认 {0}", app.title);
+  const defaultSize = desktopAppPath(page.plugin, page.app.id);
+  const status = (mark) => mark ? <span className="account-desktop-status" aria-hidden="true">{mark}</span> : null;
+  const focusRowActions = (event) => {
+    event.preventDefault();
+    event.currentTarget.parentElement?.querySelector(".terminal-row-actions button:not(:disabled)")?.focus();
+  };
+  const rowKeys = (event) => {
+    if (event.key === "F10" && event.shiftKey) focusRowActions(event);
+  };
+  if (!accounts.length) {
+    return (
+      <div className="account-desktop-nav app-desktop-nav">
+        <div className={`account-desktop-row ${defaultSelected ? "active" : ""}`}>
+          <button type="button" className="sidebar-link" aria-current={defaultSelected ? "page" : undefined}
+            aria-label={tr("打开 {0}", app.title)} title={defaultLabel} disabled={busy}
+            onClick={() => onDefault(page)} onContextMenu={focusRowActions} onKeyDown={rowKeys}>
+            <PluginPageIcon key={page.icon} src={page.icon} />
+            <span className="account-desktop-label">{app.title}</span>
+            {status(pending === app.app + "/+" ? "…" : isDefaultRunning && "●")}
+          </button>
+          <DisplaySizeWarning keys={[defaultSize]} label={app.title} />
+          {(isDefaultRunning || canAdd) && (
+            <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", app.title)}>
+              {isDefaultRunning && <DesktopRowAction label={tr("关闭应用")} icon={Power} disabled={busy}
+                onClick={(event) => onDefaultStop(page, event.currentTarget)} />}
+              {canAdd && <DesktopRowAction label={addLabel} icon={Plus} disabled={busy || disabled} onClick={() => onAdd(app)} />}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+  const childActive = defaultSelected || Boolean(accountSelected);
+  return (
+    <div className="account-desktop-nav app-desktop-nav">
+      <button type="button" className={`sidebar-link ${childActive && !expanded ? "selected" : ""}`.trim()}
+        aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <PluginPageIcon key={page.icon} src={page.icon} />
+        <span className="account-desktop-label">{app.title}</span>
+        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+      </button>
+      {!expanded && (
+        <DisplaySizeWarning className="display-size-warning-heading" label={app.title}
+          keys={[defaultSize, ...accounts.map((a) => appAccountDesktopPath(app.app, a.id))]} />
+      )}
+      {expanded && (
+        <div className="account-desktop-list">
+          <div className={`account-desktop-row ${defaultSelected ? "active" : ""}`}>
+            <button type="button" className="sidebar-link" title={tr("应用默认窗口，用它自己的登录")} aria-pressed={defaultSelected}
+              disabled={busy} onClick={() => onDefault(page)} onContextMenu={focusRowActions} onKeyDown={rowKeys}>
+              <DesktopAccountLabel account={{ number: 0, label: defaultLabel }} />
+              {status(isDefaultRunning && "●")}
+            </button>
+            <DisplaySizeWarning keys={[defaultSize]} label={defaultLabel} />
+            {isDefaultRunning && (
+              <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", defaultLabel)}>
+                <DesktopRowAction label={tr("关闭")} icon={Power} disabled={busy}
+                  onClick={(event) => onDefaultStop(page, event.currentTarget)} />
+              </div>
+            )}
+          </div>
+          {accounts.map((account) => {
+            const name = accountTitle(account);
+            const active = accountSelected === account.id;
+            const working = pending === `${app.app}/${account.id}`;
+            const state = working ? tr("· 处理中") : account.desktop_running ? tr("· 运行中") : tr("· 未启动");
+            return (
+              <div className={`account-desktop-row ${active ? "active" : ""}`} key={account.id}>
+                <button type="button" className="sidebar-link" aria-pressed={active}
+                  title={`${name} ${state}${account.email && account.email !== name ? "\n" + account.email : ""}`}
+                  aria-label={`${name} ${state}`} disabled={busy || disabled || Boolean(app.problem)}
+                  onClick={() => onAccount(app, account)} onContextMenu={focusRowActions} onKeyDown={rowKeys}>
+                  <DesktopAccountLabel account={{ number: account.number, label: name }} />
+                  {status(working ? "…" : account.desktop_running && "●")}
+                </button>
+                <DisplaySizeWarning keys={[appAccountDesktopPath(app.app, account.id)]} label={name} />
+                <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", name)}>
+                  {account.desktop_running && <DesktopRowAction label={tr("关闭")} icon={Power} disabled={busy || disabled}
+                    onClick={(event) => onAccountStop(app, account, event.currentTarget)} />}
+                  <DesktopRowAction label={tr("重命名")} icon={Pencil} disabled={busy} onClick={() => onRename(app, account)} />
+                </div>
+              </div>
+            );
+          })}
+          {canAdd && (
+            <div className="desktop-create">
+              <button type="button" className="sidebar-link" disabled={busy || disabled} onClick={() => onAdd(app)}>
+                <Plus size={16} />
+                <span className="account-desktop-label">{addLabel}</span>
+                {status(pending === app.app + "/+" && "…")}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// waitAppAccountDesktop waits, up to a minute, until an account's window
+// has finished opening or closing.
+export async function waitAppAccountDesktop(app, account) {
+  const path = appAccountDesktopPath(app, account);
+  for (let i = 0; i < 100; i++) {
+    const state = await api(path + "/status").catch(() => null);
+    if (!state?.busy) return state;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+  }
+  return null;
 }
 
 const timeFormats = new Map();
@@ -109,7 +257,7 @@ function Readings({ account }) {
   );
 }
 
-function AccountCard({ app, account, index, total, busy, perform, change, onDesktop, onTerminal, onDelete, desktopOpen }) {
+function AccountCard({ app, account, index, total, busy, perform, change, onDesktop, onTerminal, onDelete }) {
   const tr = useTranslation();
   const [editing, setEditing] = useState(false);
   const [label, setLabel] = useState(account.label || "");
@@ -151,7 +299,7 @@ function AccountCard({ app, account, index, total, busy, perform, change, onDesk
       <div className="app-account-actions">
         <label className="app-account-toggle"><input type="checkbox" checked={account.enabled} disabled={busy}
           onChange={(e) => perform(() => change({ app: app.app, action: "update", id: account.id, enabled: e.target.checked }))} />{tr("参与自动分配")}</label>
-        {app.desktop && <button disabled={busy || !!app.problem} onClick={() => onDesktop(account)} aria-pressed={desktopOpen}><Monitor size={14} />{tr("打开应用")}</button>}
+        {app.desktop && <button disabled={busy || !!app.problem} onClick={() => onDesktop(account)}><Monitor size={14} />{account.desktop_running ? tr("切换到窗口") : tr("打开应用")}</button>}
         {app.cli && <button disabled={busy || !!app.problem} onClick={() => onTerminal(account)}><TerminalSquare size={14} />{tr("打开终端")}</button>}
         <button disabled={busy || !!app.problem} aria-label={tr("刷新")} title={tr("刷新")}
           onClick={() => perform(() => change({ app: app.app, action: "refresh", id: account.id }))}><RefreshCw size={14} /></button>
@@ -164,66 +312,154 @@ function AccountCard({ app, account, index, total, busy, perform, change, onDesk
   );
 }
 
-// AppAccountDesktop shows an account's own window of the app.
-function AppAccountDesktop({ app, account, visible, keyboard, systemClipboard, onStatus, onFallback, onClose }) {
+// AppAccountWindow shows an account's own window of the app in the
+// workspace, as PluginDesktopApp shows the default one. It opens the window
+// when it is shown, and again each time startSignal changes; installing and
+// updating stay on the default window's page.
+export function AppAccountWindow({ app, account, titleId, sidebarCollapsed = false, onExpand, startSignal = 0, refreshSignal = 0, onRunningChange,
+  running = true, uploads = [], visible = true, keyboard, systemClipboard = true, status, onStatus, onFallback, onProjectOpened }) {
   const tr = useTranslation();
-  const path = `/app-accounts/${encodeURIComponent(app.app)}/${encodeURIComponent(account.id)}/desktop`;
+  const path = appAccountDesktopPath(app.app, account.id);
+  const windowVisible = useWindowVisibility();
   const [state, setState] = useState(null);
   const [error, setError] = useState("");
-  useEffect(() => {
-    let disposed = false, timer;
-    const poll = async () => {
-      try {
-        const value = await api(path + "/status");
-        if (!disposed) { setState(value); setError(""); }
-      } catch (e) {
-        if (!disposed) setError(localizeBackendMessage(e.message));
-      }
-      if (!disposed) timer = setTimeout(poll, state?.busy ? 800 : 4000);
-    };
-    void poll();
-    return () => { disposed = true; clearTimeout(timer); };
-  }, [path]);
-  const run = async (action) => {
+  const [submitting, setSubmitting] = useState(false);
+  const [closedChooser, setClosedChooser] = useState("");
+  const [poll, setPoll] = useState(0);
+  const opened = useRef(false);
+  const handledStart = useRef(startSignal);
+  const lastRunning = useRef(null);
+  const title = tr("{0} · {1}", app.title, accountTitle(account));
+  const refresh = async (valid = () => true) => {
     try {
-      await api(`${path}/${action}`, {});
-      setState((prev) => prev ? { ...prev, busy: true } : prev);
+      const value = await api(path + "/status");
+      if (valid()) { setState(value); setError(""); }
+      return value;
     } catch (e) {
-      setError(localizeBackendMessage(e.message));
+      if (valid()) setError(localizeBackendMessage(e.message));
+      return null;
     }
   };
-  const title = tr("{0} · {1}", app.title, accountTitle(account));
+  const run = async (action) => {
+    setSubmitting(true);
+    setError("");
+    try {
+      await api(`${path}/${action}`, {});
+      setState((prev) => prev ? { ...prev, busy: true, error: "" } : prev);
+      setPoll((n) => n + 1);
+    } catch (e) {
+      setError(localizeBackendMessage(e.message));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  const canStart = (value) => value && value.installed && !value.running && !value.busy;
+  useEffect(() => {
+    if (!running || !visible || !windowVisible) return;
+    let disposed = false, timer;
+    const tick = async () => {
+      const value = await refresh(() => !disposed);
+      if (disposed) return;
+      if (value && !opened.current) {
+        opened.current = true;
+        if (canStart(value) && !value.failed) await run("start");
+      }
+      if (!disposed) timer = setTimeout(tick, value?.busy ? 800 : 4000);
+    };
+    void tick();
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [path, running, visible, windowVisible, poll]);
+  useEffect(() => {
+    if (startSignal === handledStart.current) return;
+    handledStart.current = startSignal;
+    if (canStart(state)) void run("start");
+  }, [startSignal]);
+  useEffect(() => {
+    if (refreshSignal) void refresh();
+  }, [refreshSignal]);
+  useEffect(() => {
+    if (!state) return;
+    const isRunning = Boolean(state.running);
+    if (!isRunning) resetDisplaySizeWarning(path);
+    if (lastRunning.current !== isRunning) {
+      lastRunning.current = isRunning;
+      onRunningChange?.(isRunning);
+    }
+  }, [state]);
+  const busy = submitting || Boolean(state?.busy);
+  const windowUploads = uploads.filter((item) => state?.id && item.desktop === state.id);
+  const directoryRequest = windowUploads.find((item) => item.directory && item.id !== closedChooser);
+  const visibleError = error || (state?.error ? localizeBackendMessage(state.error) : "") ||
+    (state?.failed ? tr("{0} 未能启动。可重新打开，或在应用默认窗口的页面更新应用。", app.title) : "");
   return (
-    <section className="app-account-desktop" aria-label={title}>
-      <header><strong>{title}</strong><button onClick={onClose}>{tr("关闭")}</button></header>
-      {error && <p className="account-error" role="alert">{error}</p>}
-      {state?.error && <p className="account-error" role="alert">{localizeBackendMessage(state.error)}</p>}
-      {state?.running ? (
-        <div className="account-desktop-panes">
-          <DesktopPane account={{ id: state.id, label: title }} path={path} heading={title} showHeader={false}
-            inputLabel={tr("{0} 输入", title)} closeLabel="关闭应用" visible={visible} windowVisible={visible} focused onFocus={() => {}}
-            keyboard={keyboard} systemClipboard={systemClipboard} onStatus={onStatus} onFallback={onFallback} onControl={() => {}}
-            busy={Boolean(state.busy)} close={() => run("stop")} />
-        </div>
-      ) : (
-        <div className="desktop-empty">
-          <Monitor size={32} />
-          <p>{state?.busy ? state.message || tr("查询中") : tr("每个账号用自己的窗口和目录，应用默认窗口的登录不受影响。")}</p>
-          <button className="primary" disabled={!state || state.busy || !state.installed} onClick={() => run("start")}><Monitor size={16} />{tr("打开应用")}</button>
+    <section className="claude-desktop-view plugin-desktop-app app-account-window" aria-label={title}>
+      <h1 id={titleId} className="sr-only" tabIndex={-1}>{title}</h1>
+      {sidebarCollapsed && onExpand && (
+        <div className="desktop-sidebar-reveal">
+          <button className="icon-button" aria-label={tr("展开侧栏")} title={tr("展开侧栏")} onClick={onExpand}>
+            <PanelLeftOpen size={15} />
+          </button>
         </div>
       )}
+      {!nativeAvailable() && <BrowserUploads requests={windowUploads} onStatus={onStatus} />}
+      {directoryRequest && status && <ProjectDialog
+        key={directoryRequest.id}
+        status={status}
+        activate={false}
+        onClose={() => {
+          setClosedChooser(directoryRequest.id);
+          void api("/input/files/cancel", { target: "desktop", id: directoryRequest.id, desktop: directoryRequest.desktop }).catch((e) => onStatus?.(e.message));
+        }}
+        onOpened={async (workspace) => {
+          await api("/input/files/directory", { target: "desktop", id: directoryRequest.id, desktop: directoryRequest.desktop, workspace });
+          setClosedChooser(directoryRequest.id);
+          await onProjectOpened?.(workspace);
+        }}
+      />}
+      {visibleError && <div className="connection-banner" role="alert">{visibleError}</div>}
+      {state?.busy && (
+        <div className="desktop-progress" role="status">
+          <RefreshCw size={16} className="spin" />
+          {state.message ? localizeBackendMessage(state.message) : tr("查询中")}
+        </div>
+      )}
+      <div className="desktop-screen">
+        {state?.running && running ? (
+          <div className="account-desktop-panes">
+            <DesktopPane account={{ id: state.id, label: title }} path={path} heading={title} showHeader={false}
+              inputLabel={tr("{0} 输入", title)} closeLabel="关闭应用" visible={visible} windowVisible={windowVisible} focused onFocus={() => {}}
+              keyboard={keyboard} systemClipboard={systemClipboard} onStatus={onStatus} onFallback={onFallback} onControl={() => {}}
+              busy={busy} close={() => run("stop")} />
+          </div>
+        ) : (
+          <div className="desktop-empty">
+            <Monitor size={36} />
+            <div className="desktop-empty-heading">
+              <h2>{title}</h2>
+              {account.number > 0 && <span className="desktop-version">#{account.number}</span>}
+            </div>
+            <p>{!running ? tr("启动 Cage 环境后可添加和打开账号。")
+              : state && !state.installed ? tr("请先在应用默认窗口的页面安装 {0}。", app.title)
+              : tr("每个账号用自己的窗口和目录，应用默认窗口的登录不受影响。")}</p>
+            <div className="desktop-actions">
+              <button className="primary" disabled={!running || !state || busy || !state.installed} onClick={() => run("start")}>
+                <Monitor size={16} />{tr("打开应用")}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </section>
   );
 }
 
-export function AppAccountsPanel({ appId, store, running, onConfirm, onTerminal, visible = true, keyboard, systemClipboard = true, onStatus, onFallback }) {
+export function AppAccountsPanel({ appId, store, running, onConfirm, onTerminal, onDesktop, visible = true }) {
   const tr = useTranslation();
   const app = (store.apps || []).find((entry) => entry.app === appId);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
   const [schedulingOpen, setSchedulingOpen] = useState(false);
-  const [desktop, setDesktop] = useState("");
   const lastRefresh = useRef(0);
   const perform = async (work) => {
     setBusy(true);
@@ -251,7 +487,7 @@ export function AppAccountsPanel({ appId, store, running, onConfirm, onTerminal,
     const timer = setInterval(tick, 15_000);
     return () => clearInterval(timer);
   }, [app?.app, app?.problem, running, visible]);
-  useEffect(() => { setDesktop(""); setNotice(""); setActionError(""); }, [appId]);
+  useEffect(() => { setNotice(""); setActionError(""); }, [appId]);
   if (!app) return <p role="status">{store.apps === null ? tr("正在读取账号…") : tr("没有这个应用，或提供它的插件没有启用")}</p>;
   const accounts = app.accounts || [];
   const problem = problemText(app, tr);
@@ -260,8 +496,7 @@ export function AppAccountsPanel({ appId, store, running, onConfirm, onTerminal,
     if (reply?.terminal) {
       onTerminal?.(reply.terminal);
     } else if (reply?.id) {
-      setDesktop(reply.id);
-      setNotice(tr("新账号的窗口正在打开，请在其中登录。"));
+      onDesktop?.(app.app, reply.id);
     }
   });
   const openTerminal = (account) => perform(async () => {
@@ -271,13 +506,11 @@ export function AppAccountsPanel({ appId, store, running, onConfirm, onTerminal,
   const remove = async (account, anchor) => {
     if (!(await onConfirm({ title: tr("删除账号"), body: tr("{0} 的窗口会关闭，账号目录移到一旁保留 30 天。应用默认窗口的登录不受影响。", accountTitle(account)), confirm: tr("删除"), danger: true, anchor }))) return;
     await perform(() => store.change({ app: app.app, action: "delete", id: account.id }));
-    if (desktop === account.id) setDesktop("");
   };
   const scheduling = app.scheduling || { mode: "balanced", switch_policy: "ask" };
   const setScheduling = (next) => perform(() => store.change({ app: app.app, action: "scheduling", scheduling: { ...scheduling, ...next } }));
   const lastSwitch = app.last_switch;
   const named = (id) => accountTitle(accounts.find((a) => a.id === id)) || id;
-  const shown = accounts.find((a) => a.id === desktop);
   return (
     <section className="claude-profiles app-accounts" aria-label={tr("{0} 账号", app.title)}>
       <div className="claude-toolbar">
@@ -320,11 +553,9 @@ export function AppAccountsPanel({ appId, store, running, onConfirm, onTerminal,
         {accounts.length === 0 && <div className="claude-profile-empty"><p>{tr("尚未添加账号")}</p><small>{tr("每个账号用自己的窗口和目录，应用默认窗口的登录不受影响。")}</small></div>}
         {accounts.map((account, index) => (
           <AccountCard key={account.id} app={app} account={account} index={index} total={accounts.length} busy={busy} perform={perform} change={store.change}
-            desktopOpen={desktop === account.id} onDesktop={(a) => setDesktop(desktop === a.id ? "" : a.id)} onTerminal={openTerminal} onDelete={remove} />
+            onDesktop={(a) => onDesktop?.(app.app, a.id)} onTerminal={openTerminal} onDelete={remove} />
         ))}
       </div>
-      {shown && app.desktop && <AppAccountDesktop key={shown.id} app={app} account={shown} visible={visible} keyboard={keyboard} systemClipboard={systemClipboard}
-        onStatus={onStatus} onFallback={onFallback} onClose={() => setDesktop("")} />}
     </section>
   );
 }

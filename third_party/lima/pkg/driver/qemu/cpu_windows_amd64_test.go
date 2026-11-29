@@ -17,6 +17,12 @@ func TestWHPXQEMU64Features(t *testing.T) {
 		0x60: "qemu64", // AMD SSE4a and XOP do not imply SSE4.2.
 		0x0c: "qemu64,+ssse3,+sse4.1",
 		0x9c: "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt",
+
+		// Binaries built with AES-NI, such as Go programs that check CPU
+		// features at startup, need both AES and carry-less multiply.
+		0x10000: "qemu64,+aes",
+		0x3009c: "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+aes,+pclmulqdq",
+		0x0e000: "qemu64", // MMX extensions, 3DNow! and 1 GB pages do not imply AES.
 	} {
 		if got := whpxQEMU64Model(bits); got != want {
 			t.Errorf("WHPX feature mask %#x: got %q, want %q", bits, got, want)

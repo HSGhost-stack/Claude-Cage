@@ -37,7 +37,8 @@ import { HostPluginsPanel, pluginPages, pluginPageTitle, useHostPlugins } from "
 import { PluginView, FloatingPluginView } from "./plugin-view";
 import { PluginDesktopApp, desktopAppPath } from "./plugin-desktop-app";
 import { WorkspaceSidebar } from "./workspace-sidebar";
-import { AppAccountsPanel, useAppAccounts } from "./app-accounts";
+import { AppAccountsPanel, AppAccountWindow, useAppAccounts, waitAppAccountDesktop } from "./app-accounts";
+import { accountTitle, appAccountDesktopPath } from "./app-accounts-state.mjs";
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
 import { SessionAccount } from "./session-account";
 import { TerminalMenu } from "./terminal-menu";
@@ -131,6 +132,13 @@ function App() {
   const [pluginDesktopRunning, setPluginDesktopRunning] = useState({});
   const [pluginDesktopStopped, setPluginDesktopStopped] = useState({});
   const [pluginDesktopSignal, setPluginDesktopSignal] = useState(0);
+  // appDesktop is the plugin app account whose own window is open in the
+  // workspace: {app, id}. appDesktopPending is "<app>/<account>" or
+  // "<app>/+" while a window opens or closes from the sidebar.
+  const [appDesktop, setAppDesktop] = useState(null);
+  const [appDesktopPending, setAppDesktopPending] = useState("");
+  const [appDesktopStart, setAppDesktopStart] = useState(0);
+  const [appDesktopSignal, setAppDesktopSignal] = useState(0);
   const [terminalChoice, setTerminalChoice] = useState(null);
   const [openingSession, setOpeningSession] = useState("");
   const [sessionAccount, setSessionAccount] = useState(null);
@@ -466,6 +474,50 @@ function App() {
       notify(e.message);
     }
   };
+  // An account's own window opens in the workspace, as the app's default
+  // window does; asking again for one already shown opens it if closed.
+  const openAppDesktop = (app, id) => {
+    setAppDesktop({ app, id });
+    setManagementPage("app-desktop");
+    setAppDesktopStart((n) => n + 1);
+    if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+  };
+  // "+" adds an account and opens its own window to sign in, as the
+  // account page's "添加账号" does.
+  const addAppDesktop = async (app) => {
+    if (appDesktopPending) return;
+    setAppDesktopPending(app.app + "/+");
+    try {
+      const reply = await appAccounts.change({ app: app.app, action: "add" });
+      if (reply?.terminal) showTerminal(reply.terminal);
+      else if (reply?.id) openAppDesktop(app.app, reply.id);
+    } catch (e) {
+      notify(e.message);
+    } finally {
+      setAppDesktopPending("");
+    }
+  };
+  const stopAppDesktop = async (app, account, anchor = null) => {
+    if (appDesktopPending || !(await confirm({
+      title: tr("关闭 {0}？", tr("{0} · {1}", app.title, accountTitle(account))),
+      body: tr("请先保存应用内的工作。浏览器和终端会继续运行。"),
+      confirm: tr("关闭应用"),
+      anchor,
+    }))) return;
+    setAppDesktopPending(`${app.app}/${account.id}`);
+    try {
+      await api(`${appAccountDesktopPath(app.app, account.id)}/stop`, {});
+      await waitAppAccountDesktop(app.app, account.id);
+      setAppDesktopSignal((n) => n + 1);
+    } catch (e) {
+      notify(e.message);
+    } finally {
+      setAppDesktopPending("");
+      void appAccounts.load();
+    }
+  };
+  const shownAppDesktopApp = appAccounts.plugins.find((app) => app.app === appDesktop?.app);
+  const shownAppDesktop = shownAppDesktopApp?.accounts?.find((account) => account.id === appDesktop?.id);
   const stopDefaultDesktop = async (entry, anchor = null) => {
     if (!(await confirm({
       title: entry?.label ? tr("关闭 {0}？", desktopTitle(entry)) : "关闭 Claude Desktop？",
@@ -1903,8 +1955,17 @@ function App() {
           <WorkspaceSidebar
             onClaudeAccounts={() => setManagementPage("claude-accounts")}
             claudeAccountsOpen={managementPage === "claude-accounts"}
-            appAccounts={{ apps: appAccounts.plugins, selected: managementPage === "app-accounts" ? appAccountsApp : "",
-              onOpen: (app) => { setAppAccountsApp(app); setManagementPage("app-accounts"); } }}
+            appAccounts={{ apps: appAccounts.plugins, pages, selected: managementPage === "app-accounts" ? appAccountsApp : "",
+              onOpen: (app) => { setAppAccountsApp(app); setManagementPage("app-accounts"); },
+              desktop: {
+                selection: managementPage === "app-desktop" ? appDesktop : null,
+                pageOpen: managementPage === "plugin-view" ? pluginView : "",
+                defaultRunning: pluginDesktopRunning, pending: appDesktopPending, disabled: !running,
+                onDefault: openPluginView, onDefaultStop: stopPluginDesktopApp,
+                onAccount: (app, account) => openAppDesktop(app.app, account.id),
+                onAccountStop: stopAppDesktop, onAdd: addAppDesktop,
+                onRename: (app, account) => setRename({ id: account.id, app: app.app, title: account.label || accountTitle(account), appAccount: true }),
+              } }}
             tailscaleOpen={managementPage === "tailscale"}
             plugins={pluginsAvailable ? { model: hostPlugins, open: pluginSidebar, page: managementPage === "plugins" ? pluginPage : null,
               onConfirm: confirm, onOpen: () => setPluginSidebar(true), onBack: leavePlugins, onPage: openPluginPage,
@@ -2035,10 +2096,10 @@ function App() {
           )}
           {managementPage && (
             <main className="management-page" aria-labelledby={managementPage + "-title"}>
-              {!(managementPage === "plugin-view" && openPage?.kind === "desktop-app") && (
+              {!(managementPage === "plugin-view" && openPage?.kind === "desktop-app") && !(managementPage === "app-desktop" && shownAppDesktop) && (
                 <header className="chrome management-header">
                   {sidebarButton()}
-                  <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : managementPage === "app-accounts" ? tr("{0} 账号", appAccounts.plugins.find(a => a.app === appAccountsApp)?.title || appAccountsApp) : tr("Claude 账号管理")}</h1>
+                  <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : managementPage === "app-accounts" ? tr("{0} 账号管理", appAccounts.plugins.find(a => a.app === appAccountsApp)?.title || appAccountsApp) : managementPage === "app-desktop" ? shownAppDesktopApp?.title || appDesktop?.app || "" : tr("Claude 账号管理")}</h1>
                 </header>
               )}
               <div className="management-content">
@@ -2055,9 +2116,17 @@ function App() {
                   onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }} />
                 : managementPage === "plugin-view" ? <PluginView key={`${currentClient.connection_id || "local"}:${pluginView}`} plugin={openPage?.plugin || pluginView.split("/")[0]} view={openPage?.view || { id: pluginView.split("/")[1] || "" }}
                   onConfirm={confirm} onNotify={notify} onOpenUrl={async url => Boolean(await openBrowserPage(url, false))} />
+                : managementPage === "app-desktop" ? shownAppDesktop ? <AppAccountWindow key={`${currentClient.connection_id || "local"}:${appDesktop.app}/${appDesktop.id}`}
+                  titleId={managementPage + "-title"} app={shownAppDesktopApp} account={shownAppDesktop}
+                  sidebarCollapsed={sidebarCollapsed} onExpand={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)}
+                  startSignal={appDesktopStart} refreshSignal={appDesktopSignal} onRunningChange={() => void appAccounts.load()}
+                  running={Boolean(status.vm_running)} status={status} uploads={desktopFiles.uploads} visible={!settingsOpen && windowVisible}
+                  keyboard={status.keyboard} systemClipboard={browser.capabilities?.systemClipboard !== false}
+                  onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
+                  onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }} />
+                  : <p role="status">{appAccounts.apps === null ? tr("正在读取账号…") : localizeBackendMessage("账号不存在，请刷新后重试", tr)}</p>
                 : managementPage === "app-accounts" ? <AppAccountsPanel appId={appAccountsApp} store={appAccounts} running={status.vm_running} onConfirm={confirm}
-                  onTerminal={showTerminal} visible={!settingsOpen && windowVisible} keyboard={status.keyboard}
-                  systemClipboard={browser.capabilities?.systemClipboard !== false} onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })} />
+                  onTerminal={showTerminal} onDesktop={openAppDesktop} visible={!settingsOpen && windowVisible} />
                 : managementPage === "plugins" ? pluginPage && <HostPluginsPanel model={hostPlugins} page={pluginPage} onPage={openPluginPage} status={status} onConfirm={confirm} /> : managementPage === "tailscale" ? <TailscalePanel status={status}
                   onOpenBrowser={async url => Boolean(await openBrowserPage(url, false))}
                   onOpenLogin={async (value) => {
@@ -2502,7 +2571,7 @@ function App() {
       )}
       {rename && (
         <Modal
-          title={rename.project ? tr("重命名项目") : rename.desktop ? tr("重命名 Desktop") : tr("重命名标签")}
+          title={rename.project ? tr("重命名项目") : rename.desktop ? tr("重命名 Desktop") : rename.appAccount ? tr("重命名账号") : tr("重命名标签")}
           onClose={rename.saving ? undefined : () => setRename(null)}
           footer={
             <>
@@ -2552,6 +2621,16 @@ function App() {
                 }
                 return;
               }
+              if (rename.appAccount) {
+                setRename((current) => current && { ...current, saving: true, error: "" });
+                try {
+                  await appAccounts.change({ app: rename.app, action: "update", id: rename.id, label: rename.title.trim() });
+                  setRename(null);
+                } catch (error) {
+                  setRename((current) => current && { ...current, saving: false, error: error.message });
+                }
+                return;
+              }
               if (rename.session) {
                 try {
                   await api("/cli/sessions/" + rename.id + "/metadata", {title:rename.title.trim()});
@@ -2577,12 +2656,12 @@ function App() {
               setRename(null);
             }}
           >
-            <label htmlFor="tab-title">{rename.project ? tr("项目名称") : rename.desktop ? tr("Desktop 名称") : tr("标签名称")}</label>
+            <label htmlFor="tab-title">{rename.project ? tr("项目名称") : rename.desktop ? tr("Desktop 名称") : rename.appAccount ? tr("账号备注") : tr("标签名称")}</label>
             <input
               id="tab-title"
               autoFocus
               disabled={rename.saving}
-              maxLength={100}
+              maxLength={rename.appAccount ? 40 : 100}
               value={rename.title}
               onChange={(event) =>
                 setRename({ ...rename, title: event.target.value, error: "" })

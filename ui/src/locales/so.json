@@ -3721,5 +3721,13 @@
   "接续分组名最多 40 个字": "Magaca kooxda sii-wadiddu ugu badnaan waa 40 xaraf",
   "调度设置无效": "Dejinta jadwalku sax ma aha",
   "账号顺序无效，请刷新后重试": "Kala horreynta akoonnadu sax ma aha; cusboonaysii oo isku day mar kale",
-  "这个应用的账号文件来自更新版本的 Cage，已保留原样，未作修改。请升级 Cage 后再更改": "Faylka akoonnada abkan wuxuu ka yimid nooc ka cusub oo Cage ah; sidii uu ahaa ayaa loo hayaa, isbeddel la'aan. Cusboonaysii Cage ka hor intaadan beddelin"
+  "这个应用的账号文件来自更新版本的 Cage，已保留原样，未作修改。请升级 Cage 后再更改": "Faylka akoonnada abkan wuxuu ka yimid nooc ka cusub oo Cage ah; sidii uu ahaa ayaa loo hayaa, isbeddel la'aan. Cusboonaysii Cage ka hor intaadan beddelin",
+  "{0} 账号管理": "Maamulka akoonnada {0}",
+  "新建 {0} 窗口": "Daaqad {0} cusub",
+  "默认 {0}": "{0}-ka caadiga ah",
+  "应用默认窗口，用它自己的登录": "Daaqadda caadiga ah ee abka, oo leh galitaankeeda",
+  "切换到窗口": "U gudub daaqadda",
+  "{0} 未能启动。可重新打开，或在应用默认窗口的页面更新应用。": "{0} lama bilaabi karin. Mar kale fur, ama abka ku cusboonaysii bogga daaqaddiisa caadiga ah.",
+  "请先在应用默认窗口的页面安装 {0}。": "Marka hore {0} ku rakib bogga daaqadda caadiga ah ee abka.",
+  "重命名账号": "Magac u beddel akoonka"
 }

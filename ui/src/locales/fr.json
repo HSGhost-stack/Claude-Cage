@@ -3721,5 +3721,13 @@
   "接续分组名最多 40 个字": "Le nom du groupe de reprise est limité à 40 caractères",
   "调度设置无效": "Paramètres de planification invalides",
   "账号顺序无效，请刷新后重试": "Ordre des comptes invalide ; actualisez puis réessayez",
-  "这个应用的账号文件来自更新版本的 Cage，已保留原样，未作修改。请升级 Cage 后再更改": "Le fichier des comptes de cette application provient d’une version plus récente de Cage ; il a été conservé tel quel, sans modification. Mettez Cage à jour avant de le modifier"
+  "这个应用的账号文件来自更新版本的 Cage，已保留原样，未作修改。请升级 Cage 后再更改": "Le fichier des comptes de cette application provient d’une version plus récente de Cage ; il a été conservé tel quel, sans modification. Mettez Cage à jour avant de le modifier",
+  "{0} 账号管理": "Gestion des comptes {0}",
+  "新建 {0} 窗口": "Nouvelle fenêtre {0}",
+  "默认 {0}": "{0} par défaut",
+  "应用默认窗口，用它自己的登录": "Fenêtre par défaut de l’application, avec sa propre connexion",
+  "切换到窗口": "Aller à la fenêtre",
+  "{0} 未能启动。可重新打开，或在应用默认窗口的页面更新应用。": "{0} n’a pas pu démarrer. Vous pouvez le rouvrir ou mettre l’application à jour depuis la page de sa fenêtre par défaut.",
+  "请先在应用默认窗口的页面安装 {0}。": "Installez d’abord {0} depuis la page de la fenêtre par défaut de l’application.",
+  "重命名账号": "Renommer le compte"
 }

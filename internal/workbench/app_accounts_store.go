@@ -150,6 +150,9 @@ type appAccountsState struct {
 	monitor    sync.Once
 	// helper, in tests, runs app-account.py instead of the environment.
 	helper func(ctx context.Context, command string, spec []byte) ([]byte, error)
+	// units, in tests, lists the running desktop units instead of the
+	// environment.
+	units func(ctx context.Context) (map[string]bool, error)
 }
 
 func (s *Server) appAccountsPath(app string) string {

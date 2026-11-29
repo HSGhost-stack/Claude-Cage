@@ -3721,5 +3721,13 @@
   "接续分组名最多 40 个字": "El nombre del grupo de continuación admite como máximo 40 caracteres",
   "调度设置无效": "La configuración de programación no es válida",
   "账号顺序无效，请刷新后重试": "El orden de las cuentas no es válido; actualiza e inténtalo de nuevo",
-  "这个应用的账号文件来自更新版本的 Cage，已保留原样，未作修改。请升级 Cage 后再更改": "El archivo de cuentas de esta aplicación proviene de una versión más reciente de Cage; se conservó tal cual, sin cambios. Actualiza Cage antes de modificarlo"
+  "这个应用的账号文件来自更新版本的 Cage，已保留原样，未作修改。请升级 Cage 后再更改": "El archivo de cuentas de esta aplicación proviene de una versión más reciente de Cage; se conservó tal cual, sin cambios. Actualiza Cage antes de modificarlo",
+  "{0} 账号管理": "Gestión de cuentas de {0}",
+  "新建 {0} 窗口": "Nueva ventana de {0}",
+  "默认 {0}": "{0} predeterminado",
+  "应用默认窗口，用它自己的登录": "Ventana predeterminada de la aplicación, con su propio inicio de sesión",
+  "切换到窗口": "Ir a la ventana",
+  "{0} 未能启动。可重新打开，或在应用默认窗口的页面更新应用。": "{0} no se pudo iniciar. Puedes volver a abrirlo o actualizar la aplicación en la página de su ventana predeterminada.",
+  "请先在应用默认窗口的页面安装 {0}。": "Instala primero {0} en la página de la ventana predeterminada de la aplicación.",
+  "重命名账号": "Cambiar nombre de la cuenta"
 }

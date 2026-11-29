@@ -288,6 +288,9 @@ func (a pluginAppAdapter) info() appAccountInfo {
 	info := appAccountInfo{App: a.p.app.App, Title: a.p.app.Title, Command: a.p.app.CommandName(), Panel: "app-accounts",
 		Login: login, Extensions: extensions, Plugin: a.p.plugin, Desktop: a.p.app.DesktopApp != "", CLI: a.p.app.CLI != nil,
 		Problem: a.p.problem, ProblemCode: a.p.problemCode, ProblemDetail: a.p.problemDetail}
+	if a.p.desktop != nil {
+		info.DesktopPlugin, info.DesktopAppID = a.p.desktop.plugin, a.p.desktop.app.ID
+	}
 	if roster, err := a.s.cliAccountRoster(); err == nil {
 		_, shadowed := roster.byCLIName(info.Command)
 		info.CommandShadowed = shadowed == nil

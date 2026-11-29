@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accountTitle, commandLine, moved, pluginApps, refreshDue, windowRows } from "./app-accounts-state.mjs";
+import { accountTitle, appAccountDesktopPath, appDesktopGroups, commandLine, desktopPageKey, moved, pluginApps, refreshDue, windowRows } from "./app-accounts-state.mjs";
 
 test("Claude keeps its own panel; plugin apps are listed", () => {
   assert.deepEqual(pluginApps([{ app: "claude", builtin: true }, { app: "example" }]).map((a) => a.app), ["example"]);
@@ -52,4 +52,23 @@ test("account titles", () => {
   assert.equal(accountTitle({ label: "Work", name: "w" }), "Work");
   assert.equal(accountTitle({ name: "w", email: "a@b.c" }), "w");
   assert.equal(accountTitle({ number: 3 }), "#3");
+});
+
+test("apps with a desktop app list their windows beside Claude's; others keep the plugin pages", () => {
+  const codex = { app: "codex", desktop: true, desktop_plugin: "codex-app", desktop_app_id: "codex" };
+  const missing = { app: "anti", desktop: true, problem: "app_missing" };
+  const cli = { app: "excli", cli: true };
+  const pages = [
+    { key: "app:codex-app/codex", kind: "desktop-app" },
+    { key: "app:other-app/other", kind: "desktop-app" },
+    { key: "notes/main" },
+  ];
+  assert.equal(desktopPageKey(codex), "app:codex-app/codex");
+  assert.equal(desktopPageKey(cli), "");
+  const groups = appDesktopGroups([codex, missing, cli], pages);
+  assert.deepEqual(groups.map((g) => [g.app.app, g.page.key]), [["codex", "app:codex-app/codex"]]);
+  // The desktop app's plugin turned off: no page, no group.
+  assert.deepEqual(appDesktopGroups([codex], pages.slice(1)), []);
+  assert.deepEqual(appDesktopGroups(undefined, undefined), []);
+  assert.equal(appAccountDesktopPath("my app", "a/1"), "/app-accounts/my%20app/a%2F1/desktop");
 });

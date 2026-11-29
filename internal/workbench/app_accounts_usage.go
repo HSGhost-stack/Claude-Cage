@@ -160,18 +160,36 @@ func (s *Server) startAppAccountMonitor() {
 	})
 }
 
-// activeAppInstances are the account instances of an app that are running.
-func (s *Server) activeAppInstances(ctx context.Context, p pluginApp, list appAccountList) (map[string]bool, error) {
+// activeDesktopUnits are the desktop units running in the environment.
+func (s *Server) activeDesktopUnits(ctx context.Context) (map[string]bool, error) {
+	if s.appAccounts.units != nil {
+		return s.appAccounts.units(ctx)
+	}
+	if !s.vmRunning() {
+		return nil, errors.New("请先启动 Cage 环境")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	out, err := s.guestQuick(ctx, "systemctl list-units --state=active --plain --no-legend 'desktop-*.service' 2>/dev/null | cut -d' ' -f1")
 	if err != nil {
 		return nil, err
 	}
+	units := map[string]bool{}
+	for _, unit := range strings.Fields(string(out)) {
+		units[unit] = true
+	}
+	return units, nil
+}
+
+// activeAppInstances are the account instances of an app that are running.
+func (s *Server) activeAppInstances(ctx context.Context, p pluginApp, list appAccountList) (map[string]bool, error) {
+	units, err := s.activeDesktopUnits(ctx)
+	if err != nil {
+		return nil, err
+	}
 	active := map[string]bool{}
 	for _, a := range list.Accounts {
-		unit := "desktop-" + appAccountInstance(p.desktop.plugin, p.desktop.app.ID, a.ID) + ".service"
-		active[a.ID] = slices.Contains(strings.Fields(string(out)), unit)
+		active[a.ID] = units["desktop-"+appAccountInstance(p.desktop.plugin, p.desktop.app.ID, a.ID)+".service"]
 	}
 	return active, nil
 }

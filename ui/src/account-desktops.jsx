@@ -42,7 +42,7 @@ import {
 
 const entry = (id) => "/desktop-instances/" + id;
 
-function DesktopAccountLabel({ account }) {
+export function DesktopAccountLabel({ account }) {
   return <>
     <Monitor size={20} strokeWidth={1.75} aria-hidden="true">
       {account.number > 0 && <AccountIconNumber number={account.number} y={10} />}
@@ -51,7 +51,7 @@ function DesktopAccountLabel({ account }) {
   </>;
 }
 
-function DesktopRowAction({ label, icon: Icon, disabled, className = "", onClick, ...props }) {
+export function DesktopRowAction({ label, icon: Icon, disabled, className = "", onClick, ...props }) {
   return (
     <button
       type="button"

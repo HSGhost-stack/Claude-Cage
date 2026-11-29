@@ -38,6 +38,11 @@ type appAccountInfo struct {
 	ProblemCode     string `json:"problem_code,omitempty"`
 	ProblemDetail   string `json:"problem_detail,omitempty"`
 	CommandShadowed bool   `json:"command_shadowed,omitempty"`
+	// DesktopPlugin and DesktopAppID name the app's own desktop
+	// application, whose default window is not an account: the sidebar
+	// shows it at the head of the app's windows.
+	DesktopPlugin string `json:"desktop_plugin,omitempty"`
+	DesktopAppID  string `json:"desktop_app_id,omitempty"`
 }
 
 // appAccountView is one account in the framework's common form.
@@ -56,6 +61,9 @@ type appAccountView struct {
 	UsageStatus       string            `json:"usage_status,omitempty"`
 	UsageCheckedAt    int64             `json:"usage_checked_at,omitempty"`
 	DesktopInstanceID string            `json:"desktop_instance_id,omitempty"`
+	// DesktopRunning: the account's own window is open. Read only while
+	// the environment runs; false when it cannot be read.
+	DesktopRunning bool `json:"desktop_running,omitempty"`
 	// Plugin apps only.
 	Scope   string             `json:"scope,omitempty"`
 	Notices []appAccountNotice `json:"notices,omitempty"`
@@ -109,7 +117,33 @@ func (s *Server) listAppAccounts(w http.ResponseWriter, r *http.Request) {
 		}
 		apps = append(apps, entry)
 	}
+	s.markRunningAppDesktops(r.Context(), apps)
 	jsonReply(w, struct {
 		Apps []appAccountsEntry `json:"apps"`
 	}{apps})
+}
+
+// markRunningAppDesktops marks the accounts whose own window is open, with
+// one look at the environment for every app. A failed look marks none.
+func (s *Server) markRunningAppDesktops(ctx context.Context, apps []appAccountsEntry) {
+	wanted := false
+	for _, app := range apps {
+		for _, a := range app.Accounts {
+			wanted = wanted || a.DesktopInstanceID != ""
+		}
+	}
+	if !wanted {
+		return
+	}
+	units, err := s.activeDesktopUnits(ctx)
+	if err != nil {
+		return
+	}
+	for i := range apps {
+		for j, a := range apps[i].Accounts {
+			if a.DesktopInstanceID != "" {
+				apps[i].Accounts[j].DesktopRunning = units["desktop-"+a.DesktopInstanceID+".service"]
+			}
+		}
+	}
 }

@@ -1,6 +1,7 @@
 import { DesktopList } from "./account-desktops";
 import { DisplaySizeWarning } from "./display-size-warning";
 import { AppAccountsNav } from "./app-accounts";
+import { appDesktopGroups } from "./app-accounts-state.mjs";
 import { claudeDesktopSizeKey } from "./display-size-warnings.mjs";
 import { HostPluginsNav, HostPluginsSidebar, PluginPagesNav } from "./host-plugins";
 import { shortcut } from "./platform.mjs";
@@ -331,6 +332,10 @@ export function WorkspaceSidebar({
   }, [active, activeWorkspace]);
   if (ssh?.expanded) return null;
   const healthy = ready && network.mode === "open";
+  // The default window of an app with accounts is listed with that app's
+  // windows above, not again among the plugin pages.
+  const groupedPages = new Set(appAccounts?.desktop ? appDesktopGroups(appAccounts.apps, appAccounts.pages).map(group => group.page.key) : []);
+  const pluginPagesBelow = (plugins?.pages || []).filter(page => !groupedPages.has(page.key));
   // Terminals whose project was removed still count toward the host limit and must stay closable.
   const otherTerminals = projectSessionRows(unassignedTerminalTabs(tabs, projects, projectGroups), [], saved, undefined, sessionBaseline.current);
   const mainSidebar = (
@@ -421,15 +426,16 @@ export function WorkspaceSidebar({
           aria-current={claudeAccountsOpen ? "page" : undefined}>
           <UsersRound size={17} />{tr("Claude 账号管理")}
         </button>
-        {appAccounts?.apps?.length > 0 && <AppAccountsNav apps={appAccounts.apps} selected={appAccounts.selected} onOpen={appAccounts.onOpen} />}
+        {appAccounts?.apps?.length > 0 && <AppAccountsNav apps={appAccounts.apps} pages={appAccounts.pages} selected={appAccounts.selected}
+          onOpen={appAccounts.onOpen} desktop={appAccounts.desktop} />}
         {(plugins || onTailscale) && (
           <>
             <div className="sidebar-nav-divider" aria-hidden="true" />
             {plugins && <HostPluginsNav open={plugins.open} onOpen={plugins.onOpen} />}
             {onTailscale && <button className={`sidebar-link ${tailscaleOpen ? "selected" : ""}`} aria-current={tailscaleOpen ? "page" : undefined} onClick={onTailscale} aria-label={tr("打开 Tailscale")}><Network size={17} />Tailscale</button>}
-            {plugins?.pages?.length > 0 && (
+            {pluginPagesBelow.length > 0 && (
               <PluginPagesNav
-                pages={plugins.pages}
+                pages={pluginPagesBelow}
                 selected={plugins.pageOpen}
                 floatingOpen={plugins.floatingOpen}
                 desktopRunning={plugins.desktopRunning}

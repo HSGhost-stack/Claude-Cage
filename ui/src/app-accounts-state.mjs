@@ -54,3 +54,27 @@ export function moved(accounts, id, delta) {
 export function accountTitle(account) {
   return account?.label || account?.name || account?.email || (account?.number ? `#${account.number}` : "");
 }
+
+// desktopPageKey is the key of the plugin page that shows an app's default
+// window, as pluginPages names it; empty when the app has no desktop app.
+export function desktopPageKey(app) {
+  return app?.desktop_plugin && app?.desktop_app_id ? `app:${app.desktop_plugin}/${app.desktop_app_id}` : "";
+}
+
+// appDesktopGroups pairs each app that opens a desktop app with the page of
+// its default window. These apps list their windows with Claude's, above
+// the plugin pages; an app whose desktop app is not available has none.
+export function appDesktopGroups(apps, pages) {
+  const groups = [];
+  for (const app of apps || []) {
+    const key = desktopPageKey(app);
+    const page = key && (pages || []).find((entry) => entry.key === key && entry.kind === "desktop-app");
+    if (app.desktop && page) groups.push({ app, page });
+  }
+  return groups;
+}
+
+// appAccountDesktopPath is the address of an account's own window.
+export function appAccountDesktopPath(app, account) {
+  return `/app-accounts/${encodeURIComponent(app)}/${encodeURIComponent(account)}/desktop`;
+}
