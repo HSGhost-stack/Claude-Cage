@@ -89,7 +89,7 @@ type Server struct {
 	appAccounts                                      appAccountsState
 	tokenUsage                                       tokenUsageManager
 	accountNetworks                                  accountNetworks
-	favoritesMu                                      sync.Mutex
+	favoriteStore                                    favoriteStore
 	diagnosticMu                                     sync.Mutex
 	diagnosticReports                                eventBudget
 	guestThemeMu                                     sync.Mutex
