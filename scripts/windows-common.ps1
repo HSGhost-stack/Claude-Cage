@@ -332,6 +332,22 @@ function Publish-WindowsCacheFile {
     catch [IO.IOException] { if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw } }
 }
 
+function Resolve-GitHubMirrorUrl {
+    param([string]$Uri, [string]$Mirror = $env:CAGE_GITHUB_MIRROR)
+    # Same rule as resolveArtifactURL in fetch-build-artifact.mjs; callers still
+    # verify the pinned checksum, so the mirror only changes where bytes come from.
+    $parsed = [Uri]$Uri
+    if ($parsed.Scheme -ne 'https') { throw 'Build downloads must use HTTPS.' }
+    $prefix = "$Mirror".Trim()
+    if (-not $prefix -or $parsed.Host -notin @('github.com', 'raw.githubusercontent.com')) { return $Uri }
+    $mirrorUri = $null
+    if (-not [Uri]::TryCreate($prefix, [UriKind]::Absolute, [ref]$mirrorUri) -or $mirrorUri.Scheme -ne 'https' -or
+        $mirrorUri.UserInfo -or $mirrorUri.Query -or $mirrorUri.Fragment) {
+        throw 'CAGE_GITHUB_MIRROR must be an HTTPS URL without credentials, query, or fragment.'
+    }
+    return $prefix.TrimEnd('/') + '/' + $Uri
+}
+
 function Get-VerifiedDependency {
     param($Dependency, [string]$Cache)
     if ($Dependency.url -notlike 'https://*') { throw 'Build dependencies must use HTTPS.' }
@@ -352,12 +368,13 @@ function Get-VerifiedDependency {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         New-Item -ItemType Directory -Path $Cache -Force | Out-Null
         $partial = "$path.partial-$([guid]::NewGuid().ToString('N'))"
+        $downloadUrl = Resolve-GitHubMirrorUrl $Dependency.url
         try {
             # Release hosts and CDNs drop connections now and then. Retry the
             # transfer; the checksum below still decides what is accepted.
             for ($attempt = 1; ; $attempt++) {
                 try {
-                    Invoke-WebRequest -Uri $Dependency.url -OutFile $partial -TimeoutSec 900 -MaximumRedirection 5
+                    Invoke-WebRequest -Uri $downloadUrl -OutFile $partial -TimeoutSec 900 -MaximumRedirection 5
                     break
                 } catch {
                     if ($attempt -ge 4) { throw }
@@ -397,9 +414,10 @@ function Expand-BuildArchive {
 function Save-ReleaseSourceTar {
     param([string]$Uri, [string]$Tar)
     if ($Uri -notlike 'https://*') { throw 'Source archive downloads must use HTTPS.' }
+    $downloadUrl = Resolve-GitHubMirrorUrl $Uri
     $gzip = "$Tar.gz"
     try {
-        Invoke-WebRequest -Uri $Uri -OutFile $gzip -TimeoutSec 120 -MaximumRedirection 5 -ErrorAction Stop
+        Invoke-WebRequest -Uri $downloadUrl -OutFile $gzip -TimeoutSec 120 -MaximumRedirection 5 -ErrorAction Stop
     } catch {
         Write-Warning "Release source download failed. Falling back to Git: $($_.Exception.Message)"
         return $false
