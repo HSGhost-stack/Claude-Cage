@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"time"
 )
 
 // A plugin credential's browser tab holds that credential's sign-in: the
@@ -79,7 +80,35 @@ func uniqueTopLevelKeys(body []byte) error {
 	return nil
 }
 
-// agentBrowserGate wraps a browser, input or screen handler.
+// agentGateJSONLimit is the largest JSON body the gate reads for the agent:
+// above every handler's own limit (an image is base64 in JSON), so the
+// gate never cuts a body short; a longer one is refused whole.
+const agentGateJSONLimit = 64 << 20
+
+// agentGateUploadRoutes carry a file as their body: the gate decides by
+// path and tabs, and passes the body on untouched, never read.
+func agentGateUploadRoute(path string) bool {
+	return strings.HasPrefix(path, "/api/input/files/") && strings.Count(path, "/") == 5 ||
+		path == "/api/browser/extensions/upload" || strings.HasPrefix(path, "/api/browser/files/uploads/")
+}
+
+// agentGateWhileAnyPluginTab are reached by the agent only while no plugin
+// tab is open at all: the screen shows every tab, an extension may read
+// every tab, and the clipboard, sound and downloads carry what the user
+// does in one. Streams among them end when a plugin tab opens.
+func agentGateWhileAnyPluginTab(path string) (refused, stream bool) {
+	switch {
+	case path == "/api/vnc", path == "/api/clipboard", path == "/api/audio":
+		return true, true
+	case path == "/api/vnc-credentials", path == "/api/browser/extensions", path == "/api/browser/extensions/upload",
+		path == "/api/browser/files/saved", strings.HasPrefix(path, "/api/clipboard/files/"):
+		return true, false
+	}
+	return false, false
+}
+
+// agentBrowserGate wraps a browser, input, clipboard, sound or screen
+// handler.
 func (s *Server) agentBrowserGate(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get(jobInitiatorHeader) != jobInitiatorAgent {
@@ -92,27 +121,41 @@ func (s *Server) agentBrowserGate(next http.HandlerFunc) http.HandlerFunc {
 			refuse("浏览器事件流不提供给外部 Agent")
 			return
 		}
-		var body []byte
-		if r.Body != nil {
-			body, _ = io.ReadAll(io.LimitReader(r.Body, 1<<20+1))
-			r.Body = io.NopCloser(bytes.NewReader(body))
-		}
 		var fields agentGateFields
-		if len(bytes.TrimSpace(body)) > 0 {
-			if uniqueTopLevelKeys(body) != nil {
-				refuse("请求里有重复或只是大小写不同的字段")
+		upload := agentGateUploadRoute(path)
+		if upload {
+			// The target is in the path; the file passes on as it came.
+			fields.Target, fields.ID = r.PathValue("target"), r.PathValue("id")
+		} else if r.Body != nil && r.Method != http.MethodGet {
+			body, err := io.ReadAll(io.LimitReader(r.Body, agentGateJSONLimit+1))
+			if err != nil {
+				http.Error(w, "读取请求失败", http.StatusBadRequest)
 				return
 			}
-			// The same decoding as the handlers': names match in any case.
-			_ = json.Unmarshal(body, &fields)
-		}
-		// File uploads name their target in the path.
-		if target := r.PathValue("target"); target != "" {
-			fields.Target, fields.ID = target, r.PathValue("id")
+			if len(body) > agentGateJSONLimit {
+				http.Error(w, "请求过大", http.StatusRequestEntityTooLarge)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if len(bytes.TrimSpace(body)) > 0 {
+				if uniqueTopLevelKeys(body) != nil {
+					refuse("请求里有重复或只是大小写不同的字段")
+					return
+				}
+				// The same decoding as the handlers': names match in any case.
+				_ = json.Unmarshal(body, &fields)
+			}
 		}
 		input := strings.HasPrefix(path, "/api/input")
 		if input && agentGateTargets[fields.Target] {
 			// Aimed at the desktop or a terminal: not the browser's business.
+			// Their displays (:78 and the terminals) never show the browser,
+			// and the id is read as theirs. An id that is a plugin tab's is
+			// refused all the same; with no browser running there is none.
+			if plugins, _, err := s.pluginBrowserTabs(r.Context()); err == nil && plugins[fields.ID] {
+				refuse("这是插件凭据的登录标签，外部 Agent 不能操作")
+				return
+			}
 			next(w, r)
 			return
 		}
@@ -121,8 +164,7 @@ func (s *Server) agentBrowserGate(next http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "无法确认浏览器标签，请稍后再试", http.StatusConflict)
 			return
 		}
-		switch {
-		case r.Method == http.MethodGet && path == "/api/browser/tabs":
+		if r.Method == http.MethodGet && path == "/api/browser/tabs" {
 			recorder := httptest.NewRecorder()
 			next(recorder, r)
 			for name, values := range recorder.Header() {
@@ -131,11 +173,17 @@ func (s *Server) agentBrowserGate(next http.HandlerFunc) http.HandlerFunc {
 			w.WriteHeader(recorder.Code)
 			_, _ = w.Write(placeholderPluginTabs(recorder.Body.Bytes()))
 			return
-		case path == "/api/vnc-credentials" || path == "/api/vnc" || path == "/api/browser/extensions" || path == "/api/browser/extensions/upload":
-			// The screen shows, and an extension may read, every tab.
+		}
+		if refused, stream := agentGateWhileAnyPluginTab(path); refused {
 			if len(plugins) > 0 {
-				refuse("有插件凭据的登录标签打开时，外部 Agent 不能取得屏幕密码或更改浏览器扩展")
+				refuse("有插件凭据的登录标签打开时，外部 Agent 不能取得屏幕、剪贴板、声音、下载或更改浏览器扩展")
 				return
+			}
+			if stream {
+				ctx, cancel := context.WithCancel(r.Context())
+				defer cancel()
+				go s.endWhenPluginTabOpens(ctx, cancel)
+				r = r.WithContext(ctx)
 			}
 			next(w, r)
 			return
@@ -151,6 +199,29 @@ func (s *Server) agentBrowserGate(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		next(w, r)
+	}
+}
+
+// agentGateWatchInterval is how often an agent's screen, clipboard or
+// sound stream checks that no plugin tab has opened since.
+var agentGateWatchInterval = 2 * time.Second
+
+// endWhenPluginTabOpens cancels an agent's stream once a plugin tab opens,
+// or the tabs can no longer be read.
+func (s *Server) endWhenPluginTabOpens(ctx context.Context, cancel context.CancelFunc) {
+	ticker := time.NewTicker(agentGateWatchInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			plugins, _, err := s.pluginBrowserTabs(ctx)
+			if err != nil || len(plugins) > 0 {
+				cancel()
+				return
+			}
+		}
 	}
 }
 

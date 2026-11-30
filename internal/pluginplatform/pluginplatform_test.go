@@ -276,3 +276,45 @@ func TestRedactionCatchesMixedEncodings(t *testing.T) {
 		t.Fatalf("ordinary text was held back: %q", out.String())
 	}
 }
+
+// Review round 4, findings B and C: a value holding an escape as written
+// is found as written, and in a stream the longer of two values that start
+// alike is never cut short.
+func TestRedactionLiteralEscapesAndLongestFirst(t *testing.T) {
+	bs := "\x5c"
+	for _, c := range []struct{ value, text string }{
+		{"pass%41word-123", "pw=pass%41word-123;"},
+		{"pass%41word-123", "pw=pass%2541word-123;"},
+		{"line" + bs + "nbreak-1234", `{"v":"line` + bs + bs + `nbreak-1234"}`},
+		{"line" + bs + "nbreak-1234", "raw line" + bs + "nbreak-1234 end"},
+		{"a+b+c+d+e+f", "q=a+b+c+d+e+f"},
+	} {
+		if got := RedactString(c.text, []Secret{{Value: c.value, Placeholder: "[X]"}}); !strings.Contains(got, "[X]") || strings.Contains(got, "123") && c.value != "a+b+c+d+e+f" {
+			t.Errorf("%q in %q: %s", c.value, c.text, got)
+		}
+	}
+	secrets := []Secret{{Value: "abcdefgh", Placeholder: "[S]"}, {Value: "abcdefghijkl", Placeholder: "[L]"}}
+	if got := RedactString("x abcdefghijkl y", secrets); got != "x [L] y" {
+		t.Fatalf("one shot: %s", got)
+	}
+	text := "x abcdefghijkl y"
+	for cut := 1; cut < len(text); cut++ {
+		var out bytes.Buffer
+		r := NewRedactor(&out, secrets)
+		r.Write([]byte(text[:cut]))
+		r.Write([]byte(text[cut:]))
+		r.Flush()
+		if out.String() != "x [L] y" {
+			t.Fatalf("cut at %d: %s", cut, out.String())
+		}
+	}
+	// The short one alone still goes, once the longer one cannot be it.
+	var out bytes.Buffer
+	r := NewRedactor(&out, secrets)
+	r.Write([]byte("x abcdefgh"))
+	r.Write([]byte("XYZ y"))
+	r.Flush()
+	if out.String() != "x [S]XYZ y" {
+		t.Fatalf("short value: %s", out.String())
+	}
+}

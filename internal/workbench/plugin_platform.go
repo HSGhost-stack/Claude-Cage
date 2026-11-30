@@ -752,20 +752,26 @@ func (s *Server) storePluginSecret(c pluginCredential, value string) error {
 		return pluginplatform.Fail(pluginplatform.CodeNotFound, "插件已卸载，密钥没有保存")
 	}
 	handle := c.handle()
-	err := s.account.withPluginVault(true, func(values *pluginVaultValues) error {
-		values.Secrets[handle] = value
-		return nil
-	})
-	if errors.Is(err, errPluginSecretsLocked) {
-		return pluginplatform.Fail(pluginplatform.CodeVaultLocked, "Cage 已锁定，解锁后才能保存密钥")
-	}
-	if err != nil {
-		return err
-	}
 	rotated := false
-	err = s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
+	// Checked and stored under the credentials' lock: a sign-in or network
+	// credential that took the id meanwhile keeps its value.
+	err := s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
 		now := time.Now().UTC()
-		if existing := data.find(c.Plugin, c.ID); existing != nil {
+		existing := data.find(c.Plugin, c.ID)
+		if existing != nil && existing.Kind != credentialSecret {
+			return pluginplatform.Fail(pluginplatform.CodeConflict, "这个 id 已经用于别的凭据，密钥没有保存")
+		}
+		err := s.account.withPluginVault(true, func(values *pluginVaultValues) error {
+			values.Secrets[handle] = value
+			return nil
+		})
+		if errors.Is(err, errPluginSecretsLocked) {
+			return pluginplatform.Fail(pluginplatform.CodeVaultLocked, "Cage 已锁定，解锁后才能保存密钥")
+		}
+		if err != nil {
+			return err
+		}
+		if existing != nil {
 			// A new value: neither released nor ever handed out.
 			existing.Masked, existing.Rotated, existing.Released, existing.EverReleased = maskSecret(value), now, false, false
 			if c.ConsoleURL != "" {

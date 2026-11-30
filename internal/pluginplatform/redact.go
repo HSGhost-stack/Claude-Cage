@@ -151,12 +151,14 @@ func matchAt(text []byte, i int, value []byte) (int, int) {
 		if incomplete {
 			return matchPartial, 0
 		}
-		// A + stands for a space, or for itself.
-		if text[i] == '+' && value[j] == '+' {
-			decoded = []byte{'+'}
-		}
+		// A +, % or \ stands for what it encodes, or for itself: a value may
+		// hold "%41" or "\n" as written, and appear just so.
 		if len(decoded) > len(value)-j || string(decoded) != string(value[j:j+len(decoded)]) {
-			return matchNone, 0
+			if c := text[i]; (c == '+' || c == '%' || c == '\\') && value[j] == c {
+				decoded, size = text[i:i+1], 1
+			} else {
+				return matchNone, 0
+			}
 		}
 		j += len(decoded)
 		i += size
@@ -177,16 +179,23 @@ func redact(data []byte, secrets []Secret, final bool) (out, rest []byte) {
 	var buf []byte
 	written := 0
 	for i := 0; i < len(data); {
+		// The secrets are longest first: a shorter one that matches here is
+		// taken only once no longer one could still be completing, so a value
+		// that starts with another is never cut in two.
 		matched, partial := false, false
 		for k, value := range values {
 			state, end := matchAt(data, i, value)
+			if state == matchPartial {
+				partial = true
+				continue
+			}
 			if state == matchFull {
+				if partial && !final {
+					return append(buf, data[written:i]...), data[i:]
+				}
 				buf = append(append(buf, data[written:i]...), secrets[k].Placeholder...)
 				i, written, matched = end, end, true
 				break
-			}
-			if state == matchPartial {
-				partial = true
 			}
 		}
 		if matched {

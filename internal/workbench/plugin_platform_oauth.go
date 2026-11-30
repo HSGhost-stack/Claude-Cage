@@ -521,6 +521,10 @@ func (s *Server) storeOAuthTokens(c pluginCredential, tokens oauthTokenReply, re
 		switch {
 		case expectExisting && existing == nil:
 			return pluginplatform.Fail(pluginplatform.CodeNotFound, "凭据已被撤销，登录没有保存")
+		case existing != nil && (existing.Kind != credentialOAuth || existing.Recipe != c.Recipe):
+			// Another flow took the id meanwhile, as a secret request: the
+			// value the user entered there is never overwritten.
+			return pluginplatform.Fail(pluginplatform.CodeConflict, "这个 id 已经用于别的凭据，登录没有保存")
 		case existing != nil && existing.Node != c.Node:
 			return pluginplatform.Fail(pluginplatform.CodeNodeNotApproved, "凭据改绑了出口，经原出口得到的登录没有保存")
 		case c.Node != "" && !data.nodeApproved(c.Plugin, c.Node):

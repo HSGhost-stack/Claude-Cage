@@ -108,6 +108,12 @@ func TestAgentDesktopInputDoesNotDependOnTheBrowser(t *testing.T) {
 	if code, reached := pluginActive(true, "POST", "/api/input/text", "POST /api/input/text", `{"target":"browser","id":"p1"}`); code != http.StatusForbidden || reached {
 		t.Fatal("browser input into the plugin tab passed")
 	}
+	// A plugin tab's id under another target is refused too (round 4 sweep).
+	for _, body := range []string{`{"target":"desktop","id":"p1"}`, `{"target":"terminal","id":"p1"}`} {
+		if code, reached := pluginActive(true, "POST", "/api/input/text", "POST /api/input/text", body); code != http.StatusForbidden || reached {
+			t.Errorf("%s passed", body)
+		}
+	}
 }
 
 // Review round 3, findings 5 and 7: tokens are kept only for a credential
