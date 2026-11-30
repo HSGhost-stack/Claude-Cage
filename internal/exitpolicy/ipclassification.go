@@ -86,7 +86,7 @@ func LookupIPClassification(ctx context.Context, path, ip string) *IPClassificat
 			ISP:          networkName(record.Isp),
 		},
 		CountryCode: dbCode(record.CountryShort, 2),
-		UsageType:   dbCode(record.UsageType, 3),
+		UsageType:   dbUsageType(record.UsageType),
 		ProxyType:   dbCode(record.ProxyType, 3),
 	}
 	if result == (IPClassification{}) {
@@ -94,6 +94,16 @@ func LookupIPClassification(ctx context.Context, path, ip string) *IPClassificat
 	}
 	result.Source = "IP2Proxy"
 	return &result
+}
+
+func dbUsageType(value string) string {
+	value = strings.TrimSpace(value)
+	switch value {
+	case "ISP/MOB", "SES/AIC":
+		return value
+	default:
+		return dbCode(value, 3)
+	}
 }
 
 func dbCode(value string, size int) string {
