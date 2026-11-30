@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { FolderOpen } from "lucide-react";
 import { api, native, nativeAvailable } from "./api";
 import { useTranslation } from "./interface-language.mjs";
+import { initializationDirectoryLocked } from "./storage-controls.mjs";
 
 export function InitializationStorage({ value, onChange, disabled }) {
   const tr = useTranslation();
@@ -15,7 +16,7 @@ export function InitializationStorage({ value, onChange, disabled }) {
     }).catch(error => { if (live) setError(error.message); });
     return () => { live = false; };
   }, [Boolean(value), onChange, attempt]);
-  const locked = disabled || !value || value.location.has_environment;
+  const locked = initializationDirectoryLocked({ disabled, value });
   async function choose() {
     try {
       const directory = await native("chooseFolder", { purpose: "environmentStorage" });

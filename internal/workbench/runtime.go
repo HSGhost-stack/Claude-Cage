@@ -256,6 +256,7 @@ func (s *Server) attach() error {
 	s.browserViews.background(s.changeBrowserVisibility)
 	return nil
 }
+
 const monitorHealthFailureThreshold = 2
 
 func (s *Server) checkEnvironmentHealth(token string) error {
@@ -433,6 +434,9 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	defer s.desktopStatus.invalidate()
 	if err := s.requireStorageReady(); err != nil {
 		return err
+	}
+	if _, err := cage.GetStorageLocation(s.profile); errors.Is(err, cage.ErrStorageMissing) {
+		return errors.New("环境存储目录已不存在，请选择一个还在的本地文件夹后再启动")
 	}
 	if err := s.requireCurrentLinuxTransferMount(); err != nil {
 		return err

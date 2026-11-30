@@ -4,6 +4,7 @@ import { api, native, nativeAvailable } from "./api";
 import { SafetyMessage } from "./safety-message";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
+import { storageFormLocked } from "./storage-controls.mjs";
 
 export function EnvironmentStorage({ status, onConfirm }) {
   const tr = useTranslation();
@@ -16,6 +17,7 @@ export function EnvironmentStorage({ status, onConfirm }) {
   const recovery = status.storage_recovery?.required ? status.storage_recovery : location?.recovery;
   const storageJob = job?.kind === "storage" || job?.kind === "storage-recovery";
   const busy = submitting || Boolean(pending) || Boolean(job?.running);
+  const formLocked = storageFormLocked({ submitting, pending, job, location });
   useEffect(() => {
     let live = true;
     if (pending && job?.id === pending.previousJob) return;
@@ -43,7 +45,7 @@ export function EnvironmentStorage({ status, onConfirm }) {
     } catch { setError("未能选择文件夹，请直接填写绝对路径。"); }
   };
   const apply = async () => {
-    if (!location?.directory || busy || recovery?.required) return;
+    if (formLocked || recovery?.required) return;
     const path = directory.trim();
     if (location.has_environment && !(await onConfirm({
       title: "迁移本机环境？",
@@ -89,11 +91,11 @@ export function EnvironmentStorage({ status, onConfirm }) {
     {location?.backup && <p className="field-help">{tr("迁移前的备份保存在") + " "}<code>{location.backup}</code>{tr("。确认新环境能正常启动、文件和登录状态齐全后，可自行清理备份。")}</p>}
     <label>{tr("新存储位置")}
       <input value={directory} onChange={(e) => { setDirectory(e.target.value); setError(""); }} spellCheck="false"
-        disabled={busy || !location?.directory} placeholder={tr("本地磁盘上专用空文件夹的完整路径")} />
+        disabled={formLocked} placeholder={tr("本地磁盘上专用空文件夹的完整路径")} />
     </label>
     <div className="storage-actions">
-      {nativeAvailable() && <button type="button" disabled={busy || !location?.directory} onClick={choose}><FolderOpen size={15} />{tr("选择文件夹")}</button>}
-      <button type="button" disabled={busy || !location?.directory || !directory.trim() || directory.trim() === location.directory} onClick={apply}>
+      {nativeAvailable() && <button type="button" disabled={formLocked} onClick={choose}><FolderOpen size={15} />{tr("选择文件夹")}</button>}
+      <button type="button" disabled={formLocked || !directory.trim() || directory.trim() === location.directory} onClick={apply}>
         {location?.has_environment ? tr("迁移到此位置") : tr("使用此位置")}
       </button>
     </div>

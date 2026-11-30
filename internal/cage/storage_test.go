@@ -309,6 +309,20 @@ func TestResetBrokenStorageForRebuildDetachesLinkAndPreservesExistingData(t *tes
 	}
 }
 
+func TestRealAnchorIsNotTreatedAsDeletedStorage(t *testing.T) {
+	profile, root := newStorageFixture(t)
+	external := filepath.Join(root, "CageData")
+	writeStorageFixture(t, filepath.Join(profile, "state", "lima", "instance", "disk"), []byte("local-disk"))
+	writeStorageFixture(t, filepath.Join(profile, locationFile), []byte(`{"directory":"`+filepath.ToSlash(external)+`","id":"0123456789abcdef0123456789abcdef"}`))
+	loc, err := GetStorageLocation(profile)
+	if errors.Is(err, ErrStorageMissing) || loc.Missing {
+		t.Fatalf("local state was offered as a deleted directory: %+v %v", loc, err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "重新连接原磁盘") {
+		t.Fatalf("expected the reconnect error, got %+v %v", loc, err)
+	}
+}
+
 // A storage directory the user deleted can come back empty, for example made
 // again by hand. Holding no file, it is reported as missing, so a new location
 // can be chosen instead of the settings page failing (#453). A directory with

@@ -907,6 +907,15 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	running := s.vmRunning()
+	var storageMissing bool
+	var storageDirectory, storageError string
+	if s.localVMStorage() {
+		if loc, err := cage.GetStorageLocation(s.profile); errors.Is(err, cage.ErrStorageMissing) {
+			storageMissing = true
+			storageDirectory = loc.Directory
+			storageError = err.Error()
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, e := os.Stat(filepath.Join(s.profile, "previous-profile.json"))
@@ -925,7 +934,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"environment_identity_directory": cage.EnvironmentIdentityDir(s.profile),
 		"local_vm_storage":               s.localVMStorage(), "project_error": projectError, "project_errors": s.projectErrors,
 		"storage_recovery": s.storageRecoveryStatusLocked(),
-		"keyboard":         s.preferences.Keyboard, "auto_timezone": s.preferences.AutoTimezone, "job": s.jobs.snapshot(),
+		"storage_missing":  storageMissing, "storage_directory": storageDirectory, "storage_error": storageError,
+		"keyboard": s.preferences.Keyboard, "auto_timezone": s.preferences.AutoTimezone, "job": s.jobs.snapshot(),
 		"location": s.location, "network_error": s.currentNetworkErrorLocked(), "can_restore": e == nil,
 		"network_paused": s.networkPaused, "network_open": s.networkOpenLocked(time.Now()),
 		"safety": s.safety, "environment_update_required": s.guestUpdateRequired, "environment_update_error": s.guestUpdateError,

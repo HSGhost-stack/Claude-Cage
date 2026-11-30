@@ -46,6 +46,7 @@ import { SessionAccount } from "./session-account";
 import { TerminalMenu } from "./terminal-menu";
 import { TERMINAL_LIMIT, liveTerminalCount } from "./session-order.mjs";
 import { InitializationGate } from "./initialization";
+import { EnvironmentStorage } from "./environment-storage";
 import { ProjectRecovery } from "./project-recovery";
 import { DesktopPanes, useAccountDesktops } from "./account-desktops";
 import { desktopTitle, fallbackDesktopInstance, workbenchAudioEnabled, workbenchYieldsClipboard } from "./account-desktop-state.mjs";
@@ -2262,6 +2263,10 @@ function App() {
                     <h1>{status.job.error ? tr("环境安装未完成") : tr("正在安装 Cage 环境")}</h1>
                     <SetupProgress job={status.job} onDetails={() => setDetails(true)}
                       onStop={stop} onRetry={() => startEnvironment(status.job.kind === "guest-install" ? { guest_system: status.job.setup_progress.system } : {})} disconnected={Boolean(connectionError)} />
+                  </> : status.storage_missing ? <>
+                    <h1>{tr("环境目录已不存在")}</h1>
+                    <p className="welcome-subtitle">{tr("这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。")}</p>
+                    <EnvironmentStorage status={status} onConfirm={confirm} />
                   </> : <>
                   <h1>
                     {busy
