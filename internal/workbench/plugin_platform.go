@@ -88,6 +88,9 @@ type pluginPlatformState struct {
 	transports map[string]*http.Transport
 	// refreshing serializes refreshing each sign-in.
 	refreshing map[string]*sync.Mutex
+	// ops are the sign-ins and page opens under way, by plugin, to end when
+	// the plugin is uninstalled or the credential revoked.
+	ops map[string]map[*platformOp]struct{}
 	// redactions are the values redacted from plugin output, as read from
 	// the vault file of redactStamp while Cage was unlocked in redactEpoch.
 	redactions  []pluginplatform.Secret
@@ -476,7 +479,7 @@ func (s *Server) platformPutNetworkCredential(w http.ResponseWriter, r *http.Req
 				return pluginplatform.Fail(pluginplatform.CodeTooLarge, "凭据过多")
 			case c == nil:
 				now := time.Now().UTC()
-				data.Credentials = append(data.Credentials, pluginCredential{Plugin: client.plugin, ID: id, Label: input.Label, Kind: credentialNetwork, Created: now, Rotated: now})
+				data.Credentials = append(data.Credentials, pluginCredential{Plugin: client.plugin, ID: id, Label: input.Label, Kind: credentialNetwork, Created: now, Rotated: now, ProfileSalt: newProfileSalt()})
 				c = data.find(client.plugin, id)
 			default:
 				c.Label = input.Label
@@ -511,13 +514,15 @@ func (s *Server) platformDeleteCredential(w http.ResponseWriter, r *http.Request
 // removePluginCredential forgets a credential and its value, and cuts its
 // namespace's uplink.
 func (s *Server) removePluginCredential(plugin, id string) error {
-	var kind string
+	var kind, profile string
+	// What it is doing ends first.
+	s.cancelPlatformOps(plugin, id)
 	err := s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
 		c := data.find(plugin, id)
 		if c == nil {
 			return pluginplatform.Fail(pluginplatform.CodeNotFound, "没有这个凭据")
 		}
-		kind = c.Kind
+		kind, profile = c.Kind, c.profileKey()
 		data.remove(plugin, id)
 		return nil
 	})
@@ -534,7 +539,7 @@ func (s *Server) removePluginCredential(plugin, id string) error {
 		})
 	}
 	s.stopAccountNetworkLink(pluginRouteID(plugin, id))
-	s.forgetCredentialBrowser(plugin, id)
+	s.forgetCredentialBrowser(profile)
 	s.publishPlatformEvent(plugin, "credential", map[string]string{"handle": pluginplatform.Handle(plugin, id), "change": "revoked"})
 	return nil
 }
@@ -683,7 +688,14 @@ func (s *Server) requestPluginSecretWith(ctx context.Context, plugin string, man
 		return nil, err
 	}
 	saved := pluginCredential{Plugin: plugin, ID: input.ID, Label: answer.Label, Kind: credentialSecret, Hosts: request.Hosts, ExtraHosts: request.ExtraHosts, Inject: request.Inject, Node: request.Node}
-	if err := s.storePluginSecret(saved, answer.Value, request.NodeNeedsApproval); err != nil {
+	if request.NodeNeedsApproval {
+		// The user allowed the node in this window.
+		_ = s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
+			data.approveNode(plugin, saved.Node)
+			return nil
+		})
+	}
+	if err := s.storePluginSecret(saved, answer.Value); err != nil {
 		return nil, err
 	}
 	if existing == nil {
@@ -717,8 +729,8 @@ func (s *Server) logExtraHosts(c pluginCredential, action string, hosts []string
 
 // storePluginSecret keeps a secret the user entered: a new one with its
 // hosts, rule and node, or a new value for one that exists, which takes back
-// a release. approveNode records that the user allowed the node.
-func (s *Server) storePluginSecret(c pluginCredential, value string, approveNode bool) error {
+// a release. It never records a node approval.
+func (s *Server) storePluginSecret(c pluginCredential, value string) error {
 	if value == "" || len(value) > platformSecretValueLimit || strings.ContainsAny(value, "\x00\r\n") {
 		return pluginplatform.Fail(pluginplatform.CodeBadRequest, "密钥不能为空、不能超过 16 KiB，也不能含有换行")
 	}
@@ -747,11 +759,8 @@ func (s *Server) storePluginSecret(c pluginCredential, value string, approveNode
 			rotated = true
 			return nil
 		}
-		c.Masked, c.Created, c.Rotated = maskSecret(value), now, now
+		c.Masked, c.Created, c.Rotated, c.ProfileSalt = maskSecret(value), now, now, newProfileSalt()
 		data.Credentials = append(data.Credentials, c)
-		if approveNode && c.Node != "" {
-			data.approveNode(c.Plugin, c.Node)
-		}
 		return nil
 	})
 	if err != nil {

@@ -182,6 +182,13 @@ func (s *Server) pluginVaultMutation(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input, 64<<10) {
 		return
 	}
+	// Changes come only from Cage's own window on this computer, or an
+	// SSH-authenticated desktop client: never a browser elsewhere or a
+	// paired phone, as for the host tools.
+	if !s.hasPluginControlView(r) {
+		http.Error(w, "请在受信任的 Cage 窗口中管理密钥", http.StatusForbidden)
+		return
+	}
 	// Every change here is the user's: answering a plugin, keys, nodes,
 	// approvals. The agent adapter may read the page but changes none of it;
 	// actions open to it would be listed here, and there are none.
@@ -262,7 +269,7 @@ func (s *Server) mutatePluginVault(ctx context.Context, input pluginVaultInput) 
 			return nil, errors.New("没有这个密钥")
 		}
 		c.Label = input.Label
-		return ok, s.storePluginSecret(*c, input.Value, false)
+		return ok, s.storePluginSecret(*c, input.Value)
 	case "add":
 		if input.Secret == nil {
 			return nil, errors.New("缺少密钥信息")
@@ -401,7 +408,7 @@ func (s *Server) pluginViewRequestSecret(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// A page is the user's; the agent adapter does not open windows for it.
-	if r.Header.Get(jobInitiatorHeader) == jobInitiatorAgent {
+	if r.Header.Get(jobInitiatorHeader) == jobInitiatorAgent || !s.hasPluginControlView(r) {
 		http.Error(w, "只有插件页面可以请求添加密钥", http.StatusForbidden)
 		return
 	}

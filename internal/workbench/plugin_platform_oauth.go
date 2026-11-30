@@ -138,6 +138,8 @@ func (s *Server) platformOAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input oauthLoginInput) (map[string]any, error) {
 	p := client.manifest.PlatformOf()
+	ctx, done := s.trackPlatformOp(ctx, client.plugin, input.ID)
+	defer done()
 	recipe, inline, err := s.loginRecipe(client, input)
 	if err != nil {
 		return nil, err
@@ -193,7 +195,10 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 			input.Node != nil && *input.Node != existing.Node {
 			return nil, pluginplatform.Fail(pluginplatform.CodeBadRequest, "重新登录时不能修改可发送的网站、注入方式或节点")
 		}
-		saved.Hosts, saved.ExtraHosts, saved.Inject, saved.Node, request.Rotate = existing.Hosts, existing.ExtraHosts, existing.Inject, existing.Node, true
+		saved.Hosts, saved.ExtraHosts, saved.Inject, saved.Node, saved.ProfileSalt, request.Rotate = existing.Hosts, existing.ExtraHosts, existing.Inject, existing.Node, existing.ProfileSalt, true
+		if saved.ProfileSalt == "" {
+			saved.ProfileSalt = newProfileSalt()
+		}
 		if saved.Label == "" {
 			saved.Label = existing.Label
 		}
@@ -209,7 +214,7 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 		if err := inject.Check(); err != nil {
 			return nil, err
 		}
-		saved.Hosts, saved.ExtraHosts, saved.Inject = hosts, extra, inject
+		saved.Hosts, saved.ExtraHosts, saved.Inject, saved.ProfileSalt = hosts, extra, inject, newProfileSalt()
 		request.ExtraHosts = extra
 		if input.Node != nil {
 			saved.Node = *input.Node
@@ -272,7 +277,7 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 		s.logPluginVaultUsage(usage)
 		return nil, err
 	}
-	if err := s.storeOAuthTokens(saved, tokens, request.NodeNeedsApproval, key); err != nil {
+	if err := s.storeOAuthTokens(saved, tokens, key); err != nil {
 		return nil, err
 	}
 	s.logPluginVaultUsage(usage)
@@ -399,6 +404,14 @@ func (s *Server) runOAuthFlow(ctx context.Context, recipe hostbridge.OAuthRecipe
 	if callback.Error != "" || callback.Code == "" {
 		return oauthTokenReply{}, pluginplatform.Fail(pluginplatform.CodeUserDenied, "登录没有完成："+truncateText(callback.Error, 80))
 	}
+	// The node may have been taken back while the user signed in: then the
+	// code is not exchanged at all.
+	if err := s.requireNodeApproved(plugin, c.Node); err != nil {
+		return oauthTokenReply{}, err
+	}
+	if !recipe.UsesPKCE() {
+		return oauthTokenReply{}, pluginplatform.Fail(pluginplatform.CodeBadRequest, "登录方式必须使用 PKCE")
+	}
 	fields := map[string]string{"grant_type": "authorization_code", "code": callback.Code, "redirect_uri": flow.redirect, "client_id": recipe.ClientID}
 	if recipe.UsesPKCE() {
 		fields["code_verifier"] = flow.verifier
@@ -476,7 +489,9 @@ func (s *Server) oauthTokenRequest(ctx context.Context, recipe hostbridge.OAuthR
 
 // storeOAuthTokens keeps a sign-in: the access token as the credential's
 // value, the refresh token beside it, the expiry in the metadata.
-func (s *Server) storeOAuthTokens(c pluginCredential, tokens oauthTokenReply, approveNode bool, recipeKey string) error {
+// Storing never records a node approval: that is the user's answer in a
+// window, recorded when given.
+func (s *Server) storeOAuthTokens(c pluginCredential, tokens oauthTokenReply, recipeKey string) error {
 	handle := c.handle()
 	if _, installed := s.platformManifestOf(c.Plugin); !installed {
 		return pluginplatform.Fail(pluginplatform.CodeNotFound, "插件已卸载，登录没有保存")
@@ -507,16 +522,20 @@ func (s *Server) storeOAuthTokens(c pluginCredential, tokens oauthTokenReply, ap
 			if c.InlineRecipe != nil {
 				existing.InlineRecipe = c.InlineRecipe
 			}
+			if existing.ProfileSalt == "" {
+				existing.ProfileSalt = c.ProfileSalt
+			}
 			if c.Label != "" {
 				existing.Label = c.Label
 			}
 			rotated = true
 		} else {
 			c.Masked, c.Created, c.Rotated, c.Expires = maskSecret(tokens.AccessToken), now, now, tokens.expiry(now)
+			// The profile the sign-in just used.
+			if c.ProfileSalt == "" {
+				c.ProfileSalt = newProfileSalt()
+			}
 			data.Credentials = append(data.Credentials, c)
-		}
-		if approveNode && c.Node != "" {
-			data.approveNode(c.Plugin, c.Node)
 		}
 		if recipeKey != "" {
 			if data.OAuth == nil {
@@ -609,7 +628,7 @@ func (s *Server) oauthAccessToken(ctx context.Context, manifest hostbridge.Manif
 		return "", s.oauthReloginNeeded(current, "登录已失效，请重新登录")
 	}
 	s.logPluginVaultUsage(usage)
-	if err := s.storeOAuthTokens(current, reply, false, ""); err != nil {
+	if err := s.storeOAuthTokens(current, reply, ""); err != nil {
 		return "", err
 	}
 	return reply.AccessToken, nil

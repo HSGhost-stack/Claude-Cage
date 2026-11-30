@@ -181,6 +181,15 @@ func newPlatformFixture(t *testing.T, kind, platform string) *platformFixture {
 	return f
 }
 
+// profileKey is the browser profile of the plugin's credential id.
+func (f *platformFixture) profileKey(id string) string {
+	data := f.s.readPluginCredentials()
+	if c := data.find("mesh", id); c != nil {
+		return c.profileKey()
+	}
+	return ""
+}
+
 func (f *platformFixture) answer(answers ...platformAnswer) {
 	f.mu.Lock()
 	f.answers = append(f.answers, answers...)

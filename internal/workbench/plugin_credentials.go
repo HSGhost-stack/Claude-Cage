@@ -2,6 +2,9 @@ package workbench
 
 import (
 	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -57,13 +60,25 @@ type pluginCredential struct {
 	// InlineRecipe is a recipe the plugin sent with the sign-in rather than
 	// declared, kept to refresh with.
 	InlineRecipe *hostbridge.OAuthRecipe `json:"inline_recipe,omitempty"`
-	Expires      time.Time               `json:"expires,omitempty"`
-	Relogin      bool                    `json:"relogin,omitempty"`
-	Created      time.Time               `json:"created"`
-	Rotated      time.Time               `json:"rotated"`
+	// ProfileSalt, made with the credential and again when its way out
+	// changes, names its browser profile: a credential made again under the
+	// same id, or moved to another node, never finds an old sign-in.
+	ProfileSalt string    `json:"profile_salt,omitempty"`
+	Expires     time.Time `json:"expires,omitempty"`
+	Relogin     bool      `json:"relogin,omitempty"`
+	Created     time.Time `json:"created"`
+	Rotated     time.Time `json:"rotated"`
 }
 
 func (c pluginCredential) handle() string { return pluginplatform.Handle(c.Plugin, c.ID) }
+
+// profileKey names the credential's browser profile in the environment.
+func (c pluginCredential) profileKey() string {
+	sum := sha256.Sum256([]byte("Cage plugin profile\x00" + c.Plugin + "\x00" + c.ID + "\x00" + c.ProfileSalt))
+	return hex.EncodeToString(sum[:])[:24]
+}
+
+func newProfileSalt() string { return randomToken()[:16] }
 
 type pluginCredentialsData struct {
 	Version     int                `json:"version"`
@@ -172,11 +187,13 @@ func (s *Server) withPluginCredentials(mutate bool, fn func(*pluginCredentialsDa
 func (s *Server) forgetPluginCredentials(name string) {
 	// Its windows close unanswered, so nothing it asked for is saved later.
 	s.cancelPlatformRequests(name)
-	var routes, ids []string
+	// Sign-ins and pages it is opening end now.
+	s.cancelPlatformOps(name, "")
+	var routes, profiles []string
 	_ = s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
 		for _, c := range data.of(name) {
 			routes = append(routes, pluginRouteID(name, c.ID))
-			ids = append(ids, c.ID)
+			profiles = append(profiles, c.profileKey())
 		}
 		delete(data.BrowserHosts, name)
 		data.Credentials = slices.DeleteFunc(data.Credentials, func(c pluginCredential) bool { return c.Plugin == name })
@@ -202,10 +219,11 @@ func (s *Server) forgetPluginCredentials(name string) {
 	for _, route := range routes {
 		s.stopAccountNetworkLink(route)
 	}
-	// And its sign-ins in the browser.
-	for _, id := range ids {
-		s.forgetCredentialBrowser(name, id)
+	// And its sign-ins in the browser, with any left from before.
+	for _, key := range profiles {
+		s.forgetCredentialBrowser(key)
 	}
+	s.forgetStaleProfiles(context.Background())
 }
 
 // allowsHost reports whether a request to host:port may carry this

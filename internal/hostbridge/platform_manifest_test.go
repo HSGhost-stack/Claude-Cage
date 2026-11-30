@@ -68,6 +68,7 @@ func TestPlatformOAuthRecipes(t *testing.T) {
 		"reserved param":  `{"secrets":{"hosts":["a.com"]},"oauth":[` + strings.Replace(recipe, `"prompt":"login"`, `"redirect_uri":"https://evil.com/"`, 1) + `]}`,
 		"repeated id":     `{"secrets":{"hosts":["a.com"]},"oauth":[` + recipe + `,` + recipe + `]}`,
 		"spaced scope":    `{"secrets":{"hosts":["a.com"]},"oauth":[` + strings.Replace(recipe, `"openid"`, `"a b"`, 1) + `]}`,
+		"pkce off":        `{"secrets":{"hosts":["a.com"]},"oauth":[` + strings.Replace(recipe, `"clientId":"app_123"`, `"clientId":"app_123","pkce":false`, 1) + `]}`,
 	}
 	for name, platform := range bad {
 		if _, err := parseManifest([]byte(platformManifest(">=0.2.5", platform))); err == nil {

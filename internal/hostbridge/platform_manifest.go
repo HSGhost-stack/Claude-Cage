@@ -82,6 +82,10 @@ func (r OAuthRecipe) check(ids []string) error {
 		return fmt.Errorf("%s: redirect.port must be 0 (any free port) or 1024-65535", where)
 	case !strings.HasPrefix(r.Redirect.Path, "/") || len(r.Redirect.Path) > 100 || strings.ContainsAny(r.Redirect.Path, "?# \t"):
 		return fmt.Errorf("%s: redirect.path must start with / and hold no query or spaces", where)
+	case !r.UsesPKCE():
+		// The code passes through the browser and a listener inside the
+		// environment, so only PKCE keeps it useless to anything there.
+		return fmt.Errorf("%s: pkce cannot be turned off: sign-ins run in the browser inside the workspace, and only PKCE keeps the code useless to anything else there", where)
 	case r.TokenFormat != "" && r.TokenFormat != "form" && r.TokenFormat != "json":
 		return fmt.Errorf("%s: tokenFormat must be form or json", where)
 	case len(r.AuthorizeParams) > 8:

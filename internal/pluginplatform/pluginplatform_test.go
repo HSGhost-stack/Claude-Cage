@@ -182,8 +182,17 @@ func TestRedactorAcrossWritesWithoutDelayingEvents(t *testing.T) {
 	}
 	// Echoed percent-encoded, as from a query, or escaped in JSON.
 	odd := []Secret{{Value: "k/y+z=<&>\"1234", Placeholder: "[s]"}}
-	for _, echoed := range []string{`?key=k%2Fy%2Bz%3D%3C%26%3E%221234`, `{"key":"k/y+z=\u003c\u0026\u003e\"1234"}`, `{"key":"k/y+z=<&>\"1234"}`, `/k%2Fy+z=%3C&%3E%221234`} {
+	for _, echoed := range []string{`?key=k%2Fy%2Bz%3D%3C%26%3E%221234`, `{"key":"k/y+z=\u003c\u0026\u003e\"1234"}`, `{"key":"k/y+z=<&>\"1234"}`, `/k%2Fy+z=%3C&%3E%221234`,
+		// Lower-case escapes, an escaped slash.
+		`?key=k%2fy%2bz%3d%3c%26%3e%221234`, `{"key":"k\/y+z=<&>\"1234"}`} {
 		if got := RedactString(echoed, odd); strings.Contains(got, "1234") {
+			t.Errorf("%s redacted to %s", echoed, got)
+		}
+	}
+	// Beyond ASCII, as \u escapes, and a space written as %20 in a form.
+	wide := []Secret{{Value: "клю ч-1234", Placeholder: "[w]"}}
+	for _, echoed := range []string{`{"k":"\u043a\u043b\u044e \u0447-1234"}`, `k=%D0%BA%D0%BB%D1%8E%20%D1%87-1234`, `k=%d0%ba%d0%bb%d1%8e+%d1%87-1234`} {
+		if got := RedactString(echoed, wide); strings.Contains(got, "1234") {
 			t.Errorf("%s redacted to %s", echoed, got)
 		}
 	}

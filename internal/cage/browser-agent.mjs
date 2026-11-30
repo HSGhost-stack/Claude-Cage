@@ -705,6 +705,7 @@ async function refreshNavigation() {
 }
 function displayTitle(tab) {
   if (isSettingsTab(tab)) return "设置";
+  if (tab.plugin) return "插件授权";
   if (tab.login) return "账号授权";
   if (tab.url === "about:blank") return "新标签页";
   const title = tab.title;
@@ -733,6 +734,7 @@ function publicState() {
       id: t.targetId,
       incognito: Boolean(t.incognito),
       login: Boolean(t.login),
+      plugin: Boolean(t.plugin),
       title: displayTitle(t),
       url: publicURL(t),
       document: documents.get(t.targetId) || "",

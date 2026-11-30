@@ -53,8 +53,10 @@ export class PluginBrowser {
     this.targets = new Map();
   }
 
-  // tab marks a credential's tabs as scoped to its route, as an account's
-  // external sign-in is; other tabs pass unchanged.
+  // tab marks a credential's tabs: protected as sign-in tabs are (no
+  // cookie access, only the origin and a fixed title shown), scoped to the
+  // route, and flagged as a plugin's, so the workbench keeps the agent
+  // adapter away from them. Other tabs pass unchanged.
   tab(raw) {
     const key = this.targets.get(raw.targetId) || [...this.profiles].find(([, p]) => p.browserContextId === raw.browserContextId)?.[0];
     if (!key) return raw;
@@ -62,18 +64,24 @@ export class PluginBrowser {
       this.targets.set(raw.targetId, key);
       this.profiles.get(key)?.targets.add(raw.targetId);
     }
-    return { ...raw, routeScoped: true };
+    let origin = "about:blank";
+    try {
+      const url = new URL(raw.url);
+      if (["https:", "http:"].includes(url.protocol)) origin = url.origin;
+    } catch {}
+    return { ...raw, login: true, routeScoped: true, plugin: true, url: origin, title: "插件授权" };
   }
 
   async open(key, address, activate, { route } = {}) {
     if (typeof key !== "string" || !keyPattern.test(key)) throw new Error("插件凭据无效");
-    if (route !== undefined && route !== key) throw new Error("插件凭据的出口无效");
+    if (route !== undefined && (typeof route !== "string" || !keyPattern.test(route))) throw new Error("插件凭据的出口无效");
     const url = pluginBrowserURL(address);
     if (!url) throw new Error("只能打开 https 地址或本机端口上的页面");
     let profile = this.profiles.get(key);
-    // A credential moved to another way out starts a new profile there.
+    // A credential moved to another way out starts afresh there: the old
+    // session is discarded, never replayed through another exit.
     if (profile && profile.route !== route) {
-      await this.close(key, true);
+      await this.forget(key);
       profile = undefined;
     }
     let stage = "create-context";

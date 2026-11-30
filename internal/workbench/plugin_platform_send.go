@@ -331,6 +331,7 @@ func (s *Server) platformSendRequest(w http.ResponseWriter, r *http.Request, cli
 	if err != nil {
 		return 0, err
 	}
+	previous := ""
 	// The provider refused a sign-in's token: refresh it and try once more.
 	if oauth && resp.StatusCode == http.StatusUnauthorized && (replay != nil || r.ContentLength == 0) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
@@ -349,7 +350,8 @@ func (s *Server) platformSendRequest(w http.ResponseWriter, r *http.Request, cli
 		if resp, err = roundTrip(out); err != nil {
 			return 0, err
 		}
-		value = fresh
+		// Both the refused token and the fresh one are kept out of the answer.
+		previous, value = value, fresh
 	}
 	defer resp.Body.Close()
 	s.recordPlatformNodeHealth(c.Node, true)
@@ -357,10 +359,18 @@ func (s *Server) platformSendRequest(w http.ResponseWriter, r *http.Request, cli
 	// answer still encoded (one the provider compressed unasked, or with an
 	// encoding Go does not read) cannot be checked for the key, so it is
 	// not passed on.
-	if encoding := strings.TrimSpace(resp.Header.Get("Content-Encoding")); encoding != "" && !strings.EqualFold(encoding, "identity") {
-		return 0, pluginplatform.Fail(pluginplatform.CodeUpstreamUnreachable, "服务商返回了压缩内容（"+truncateText(encoding, 20)+"），无法检查其中是否含有密钥")
+	// Every value of every Content-Encoding header must be identity.
+	for _, header := range resp.Header.Values("Content-Encoding") {
+		for _, encoding := range strings.Split(header, ",") {
+			if encoding = strings.TrimSpace(encoding); encoding != "" && !strings.EqualFold(encoding, "identity") {
+				return 0, pluginplatform.Fail(pluginplatform.CodeUpstreamUnreachable, "服务商返回了压缩内容（"+truncateText(encoding, 20)+"），无法检查其中是否含有密钥")
+			}
+		}
 	}
 	secrets := []pluginplatform.Secret{{Value: value, Placeholder: pluginplatform.Placeholder(handle)}}
+	if previous != "" {
+		secrets = append(secrets, pluginplatform.Secret{Value: previous, Placeholder: pluginplatform.Placeholder(handle)})
+	}
 	header := pluginplatform.ResponseHeaders(resp.Header)
 	pluginplatform.RedactHeaders(header, secrets)
 	for name, values := range header {

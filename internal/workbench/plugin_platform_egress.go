@@ -61,6 +61,8 @@ type platformTestHooks struct {
 	browser  func(payload map[string]any) error
 	callback func(ctx context.Context, route string, recipe hostbridge.OAuthRecipe, stateHash string) (int, <-chan oauthCallback, error)
 	forget   func(key string) error
+	// browserTabs stands in for the browser's tab list.
+	browserTabs func() ([]byte, error)
 }
 
 type platformNode struct {
@@ -231,7 +233,7 @@ func (s *Server) platformBindNode(w http.ResponseWriter, r *http.Request) {
 func (s *Server) bindPluginCredential(ctx context.Context, plugin, id, node string, byUser bool) (platformCredentialView, error) {
 	var view platformCredentialView
 	var found, approved bool
-	var previous string
+	var previous, staleProfile string
 	_ = s.withPluginCredentials(false, func(data *pluginCredentialsData) error {
 		if c := data.find(plugin, id); c != nil {
 			found, previous = true, c.Node
@@ -269,11 +271,20 @@ func (s *Server) bindPluginCredential(ctx context.Context, plugin, id, node stri
 		if node != "" {
 			data.approveNode(plugin, node)
 		}
+		// Another way out starts another browser profile: a session made
+		// through one exit is never replayed through another.
+		if previous != node {
+			staleProfile = c.profileKey()
+			c.ProfileSalt = newProfileSalt()
+		}
 		view = credentialView(*c, data)
 		return nil
 	})
 	if err != nil {
 		return view, err
+	}
+	if staleProfile != "" {
+		s.forgetCredentialBrowser(staleProfile)
 	}
 	if previous != node {
 		s.rerouteCredential(ctx, plugin, id, node)

@@ -3,11 +3,13 @@ package pluginplatform
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
+	"unicode/utf16"
 )
 
 // MinRedacted is the shortest value redacted from output: shorter ones
@@ -38,8 +40,14 @@ func Redactions(secrets []Secret) []Secret {
 		encoder.SetEscapeHTML(false)
 		_ = encoder.Encode(secret.Value)
 		plainEscaped := strings.TrimSuffix(plain.String(), "\n")
-		forms := []string{secret.Value, url.QueryEscape(secret.Value), url.PathEscape(secret.Value),
-			string(htmlEscaped[1 : len(htmlEscaped)-1]), plainEscaped[1 : len(plainEscaped)-1]}
+		query, path := url.QueryEscape(secret.Value), url.PathEscape(secret.Value)
+		forms := []string{secret.Value, query, path, lowerPercent(query), lowerPercent(path),
+			// A form body may write a space as + or as %20.
+			strings.ReplaceAll(query, "+", "%20"),
+			string(htmlEscaped[1 : len(htmlEscaped)-1]), plainEscaped[1 : len(plainEscaped)-1],
+			// JSON writers that escape the slash, and those that escape
+			// everything beyond ASCII (as Python's json does).
+			strings.ReplaceAll(plainEscaped[1:len(plainEscaped)-1], "/", `\/`), asciiJSON(secret.Value)}
 		for _, form := range forms {
 			if !seen[form] {
 				seen[form] = true
@@ -49,6 +57,43 @@ func Redactions(secrets []Secret) []Secret {
 	}
 	sort.SliceStable(kept, func(i, j int) bool { return len(kept[i].Value) > len(kept[j].Value) })
 	return kept
+}
+
+// lowerPercent writes the hex digits of %XX escapes in lower case.
+func lowerPercent(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); i++ {
+		if text[i] == '%' && i+2 < len(text) {
+			b.WriteByte('%')
+			b.WriteString(strings.ToLower(text[i+1 : i+3]))
+			i += 2
+			continue
+		}
+		b.WriteByte(text[i])
+	}
+	return b.String()
+}
+
+// asciiJSON is the value escaped as in a JSON string written with every
+// character beyond ASCII as \uXXXX.
+func asciiJSON(value string) string {
+	var plain bytes.Buffer
+	encoder := json.NewEncoder(&plain)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(value)
+	escaped := strings.TrimSuffix(plain.String(), "\n")
+	escaped = escaped[1 : len(escaped)-1]
+	var b strings.Builder
+	for _, r := range escaped {
+		if r < 0x80 {
+			b.WriteRune(r)
+			continue
+		}
+		for _, unit := range utf16.Encode([]rune{r}) {
+			fmt.Fprintf(&b, "\\u%04x", unit)
+		}
+	}
+	return b.String()
 }
 
 // RedactString replaces every value in text, in each of the forms of

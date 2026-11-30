@@ -84,7 +84,7 @@ func TestOAuthSignInRefreshAndRelogin(t *testing.T) {
 	// In the credential's own profile, without a route: it follows the
 	// environment egress.
 	last := f.browsers[len(f.browsers)-1]
-	if last["key"] != pluginRouteID("mesh", "sub-1") || last["route"] != nil || f.callbackRoutes[len(f.callbackRoutes)-1] != "" {
+	if last["key"] != f.profileKey("sub-1") || last["key"] == pluginRouteID("mesh", "sub-1") || last["route"] != nil || f.callbackRoutes[len(f.callbackRoutes)-1] != "" {
 		t.Fatalf("browser %v routes %q", last, f.callbackRoutes)
 	}
 	asked := f.asked[len(f.asked)-1]

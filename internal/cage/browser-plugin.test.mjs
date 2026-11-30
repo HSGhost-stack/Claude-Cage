@@ -39,7 +39,15 @@ test("each credential has its own profile; a bound one goes through its route; f
   assert.equal(created[0].proxyServer, "socks5://127.0.0.1:1");
   assert.equal(created[0].proxyBypassList, "<-loopback>", "local pages stay inside the namespace");
   assert.equal(created[1].proxyServer, undefined, "following the environment uses the browser's own way out");
-  assert.deepEqual(browser.tab({ targetId: "tab1", url: "http://localhost:1455/cb?code=x" }).routeScoped, true);
+  const marked = browser.tab({ targetId: "tab1", url: "http://localhost:1455/cb?code=x", title: "secret" });
+  assert.equal(marked.routeScoped, true);
+  // Protected as sign-in tabs are: no cookies, the origin and a fixed title only.
+  assert.equal(marked.login, true);
+  assert.equal(marked.plugin, true);
+  assert.equal(marked.url, "http://localhost:1455");
+  assert.equal(marked.title, "插件授权");
+  const { browserCookies } = await import("./browser-cookies.mjs");
+  await assert.rejects(browserCookies(cdp, "s", marked, { mode: "details", scope: "all" }), /Cookie/);
   assert.equal(browser.tab({ targetId: "other", url: "https://example.com/" }).routeScoped, undefined);
   // The same credential again reuses its profile.
   await browser.open(keyA, "http://127.0.0.1:8080/start", activate, { route: keyA });
@@ -68,5 +76,22 @@ test("only https pages or local ports open, and keys and routes are checked", as
   }
   assert.ok(pluginBrowserURL("http://localhost:1455/cb"));
   await assert.rejects(browser.open("nope", "https://example.com/", async () => "s"));
-  await assert.rejects(browser.open(keyA, "https://example.com/", async () => "s", { route: keyB }), /出口/);
+  await assert.rejects(browser.open(keyA, "https://example.com/", async () => "s", { route: "nope" }), /出口/);
+});
+
+test("a credential moved to another way out starts with a fresh profile", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "plugin-profiles-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { cdp, calls } = fakeBrowser();
+  const cookies = new PluginCookies(directory);
+  const browser = new PluginBrowser(cdp, cookies, { navigateWait: 1, proxy: async () => ({ options: { proxyServer: "socks5://127.0.0.1:1" }, close() {} }) });
+  await browser.open(keyA, "https://auth.vendor.com/", async () => "s", { route: keyB });
+  await browser.targetClosed("tab1");
+  assert.ok((await cookies.load(keyA)).length, "the session was kept for the same way out");
+  await browser.open(keyA, "https://auth.vendor.com/", async () => "s", { route: keyB });
+  // Now without the route: the old session is gone, not carried over.
+  await browser.open(keyA, "https://auth.vendor.com/", async () => "s");
+  assert.deepEqual(await cookies.load(keyA), []);
+  const restores = calls.filter(([method]) => method === "Storage.setCookies");
+  assert.equal(restores.length, 1, "cookies were restored only for the same route");
 });

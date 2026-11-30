@@ -33,7 +33,7 @@ func TestBoundSignInStaysInTheCredentialsNamespace(t *testing.T) {
 		t.Fatalf("login: %s", body)
 	}
 	route := pluginRouteID("mesh", "sub")
-	if last := f.browsers[len(f.browsers)-1]; last["route"] != route || last["key"] != route {
+	if last := f.browsers[len(f.browsers)-1]; last["route"] != route || last["key"] != f.profileKey("sub") {
 		t.Fatalf("browser %v", last)
 	}
 	if f.callbackRoutes[len(f.callbackRoutes)-1] != route || !slices.Contains(f.networks, route+"@"+testNodeA) {
@@ -69,8 +69,10 @@ func TestCredentialBrowserOpensOnlyAllowedPages(t *testing.T) {
 		t.Fatalf("declared host: %s", body)
 	}
 	asks := len(f.asked)
-	if body := open("http://localhost:54545/start"); !strings.Contains(body, `"opened":true`) || len(f.asked) != asks {
-		t.Fatalf("local page: %s", body)
+	// Following the environment, a local page would be the environment's own
+	// services: refused.
+	if body := open("http://localhost:54545/start"); errorCode(body) != pluginplatform.CodeURLNotAllowed {
+		t.Fatalf("an environment credential opened a local page: %s", body)
 	}
 	for _, bad := range []string{"http://example.com/", "file:///etc/passwd", "https://10.0.0.1/", "http://localhost/", "https://u:p@example.com/"} {
 		if body := open(bad); errorCode(body) == "" {
@@ -93,12 +95,22 @@ func TestCredentialBrowserOpensOnlyAllowedPages(t *testing.T) {
 	if body := open("https://claude.ai/other"); !strings.Contains(body, `"opened":true`) || len(f.asked) != asks {
 		t.Fatalf("an allowed host asked again: %s", body)
 	}
+	// Another port of the same host is another approval.
+	f.answer(platformAnswer{Allow: true})
+	if body := open("https://claude.ai:8443/"); errorCode(body) != pluginplatform.CodeHostNotAllowed || strings.Join(f.asked[len(f.asked)-1].ExtraHosts, ",") != "claude.ai:8443" {
+		t.Fatalf("another port was taken as allowed: %s", body)
+	}
 	// Bound to a node: opened through its route; without namespaces, not at all.
 	f.answer(platformAnswer{Allow: true})
 	f.call(t, "PUT", "/v1/credentials/cli/node", `{"node":"`+testNodeA+`"}`, nil)
 	open("https://example.com/login")
 	if last := f.browsers[len(f.browsers)-1]; last["route"] != pluginRouteID("mesh", "cli") {
 		t.Fatalf("bound browser %v", last)
+	}
+	// Bound, a local page is the program's own inside the namespace.
+	asks = len(f.asked)
+	if body := open("http://localhost:54545/start"); !strings.Contains(body, `"opened":true`) || len(f.asked) != asks {
+		t.Fatalf("a bound credential's local page: %s", body)
 	}
 	f.s.pluginPlatform.testHooks.noNetns = true
 	before := len(f.browsers)
@@ -123,10 +135,14 @@ func TestCredentialProfilesAreForgotten(t *testing.T) {
 	f.call(t, "PUT", "/v1/credentials/a", `{}`, nil)
 	f.call(t, "PUT", "/v1/credentials/b", `{}`, nil)
 	f.call(t, "PUT", "/v1/credentials/c", `{}`, nil)
+	keyA, keyB, keyC := f.profileKey("a"), f.profileKey("b"), f.profileKey("c")
+	if keyA == keyB || keyA == "" {
+		t.Fatal("profiles are not per credential")
+	}
 	if _, err := f.s.mutatePluginVault(context.Background(), pluginVaultInput{Action: "revoke", Handle: "mesh/a"}); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(f.forgotten, pluginRouteID("mesh", "a")) {
+	if !slices.Contains(f.forgotten, keyA) {
 		t.Fatalf("forgotten %q", f.forgotten)
 	}
 	failing := true
@@ -138,16 +154,22 @@ func TestCredentialProfilesAreForgotten(t *testing.T) {
 		return nil
 	}
 	f.call(t, "DELETE", "/v1/credentials/b", "", nil)
-	if data := f.s.readPluginCredentials(); !slices.Contains(data.StaleProfiles, pluginRouteID("mesh", "b")) {
+	if data := f.s.readPluginCredentials(); !slices.Contains(data.StaleProfiles, keyB) {
 		t.Fatal("a profile that could not be forgotten was not noted")
 	}
 	failing = false
 	f.call(t, "POST", "/v1/credentials/c/browser", `{"url":"https://example.com/"}`, nil)
-	if data := f.s.readPluginCredentials(); len(data.StaleProfiles) != 0 || !slices.Contains(f.forgotten, pluginRouteID("mesh", "b")) {
+	if data := f.s.readPluginCredentials(); len(data.StaleProfiles) != 0 || !slices.Contains(f.forgotten, keyB) {
 		t.Fatalf("the noted profile was not forgotten before the next page: %q", data.StaleProfiles)
 	}
 	f.s.forgetPluginCredentials("mesh")
-	if !slices.Contains(f.forgotten, pluginRouteID("mesh", "c")) {
+	if !slices.Contains(f.forgotten, keyC) {
 		t.Fatal("uninstall kept a profile")
+	}
+	// The same ids made again get new profiles.
+	f2 := newPlatformFixture(t, hostbridge.KindGuest, browserPlatform)
+	f2.call(t, "PUT", "/v1/credentials/c", `{}`, nil)
+	if f2.profileKey("c") == keyC {
+		t.Fatal("a credential made again under the same id reuses the old profile")
 	}
 }
