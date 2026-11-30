@@ -16,7 +16,7 @@ import (
 )
 
 const oauthPlatform = `{"secrets":{"hosts":["example.com"],"release":true},"oauth":[{"id":"vendor","title":"Vendor","authorizeUrl":"https://example.com/oauth/authorize",
-  "tokenUrl":"https://example.com/oauth/token","clientId":"app_123","scopes":["openid","offline_access"],"redirect":{"host":"localhost","port":0,"path":"/auth/callback"},"authorizeParams":{"prompt":"login"}}]}`
+  "tokenUrl":"https://example.com/oauth/token","clientId":"app_123","scopes":["openid","offline_access"],"redirect":{"host":"localhost","port":1455,"path":"/auth/callback"},"authorizeParams":{"prompt":"login"}}]}`
 
 func TestOAuthSignInRefreshAndRelogin(t *testing.T) {
 	f := newPlatformFixture(t, hostbridge.KindGuest, oauthPlatform)
@@ -54,29 +54,38 @@ func TestOAuthSignInRefreshAndRelogin(t *testing.T) {
 		}
 	})
 	var opened []string
-	f.s.pluginPlatform.testHooks.openURL = func(address string) error {
+	forge := true
+	f.complete = func(address string) (oauthCallback, bool) {
 		opened = append(opened, address)
 		u, _ := url.Parse(address)
 		q := u.Query()
 		if q.Get("client_id") != "app_123" || q.Get("code_challenge_method") != "S256" || q.Get("prompt") != "login" || q.Get("scope") != "openid offline_access" {
 			t.Errorf("authorize url %s", address)
 		}
-		redirect := q.Get("redirect_uri")
-		if !strings.HasPrefix(redirect, "http://localhost:") || !strings.HasSuffix(redirect, "/auth/callback") {
+		if redirect := q.Get("redirect_uri"); redirect != "http://localhost:1455/auth/callback" {
 			t.Errorf("redirect %s", redirect)
 		}
-		// The browser: a wrong state is refused, the right one completes.
-		local := strings.Replace(redirect, "localhost", "127.0.0.1", 1)
-		if resp, err := http.Get(local + "?code=forged&state=wrong"); err != nil || resp.StatusCode != 400 {
-			t.Errorf("a forged redirect was accepted: %v", resp)
+		// A callback with another state is refused on this computer too.
+		if forge {
+			return oauthCallback{Code: "forged", State: "wrong"}, true
 		}
-		go http.Get(local + "?code=the-code&state=" + url.QueryEscape(q.Get("state")))
-		return nil
+		return oauthCallback{Code: "the-code", State: q.Get("state")}, true
 	}
 	f.answer(platformAnswer{Allow: true})
+	if _, _, body := f.call(t, "POST", "/v1/oauth/login", `{"recipe":"vendor","id":"sub-1","label":"Subscription","hosts":["example.com"]}`, nil); errorCode(body) != pluginplatform.CodeUserDenied {
+		t.Fatalf("a callback with another state was used: %s", body)
+	}
+	forge = false
+	f.answer(platformAnswer{Allow: true})
 	status, _, body := f.call(t, "POST", "/v1/oauth/login", `{"recipe":"vendor","id":"sub-1","label":"Subscription","hosts":["example.com"]}`, nil)
-	if status != 200 || !strings.Contains(body, `"handle":"mesh/sub-1"`) || len(opened) != 1 {
+	if status != 200 || !strings.Contains(body, `"handle":"mesh/sub-1"`) || len(opened) != 2 {
 		t.Fatalf("login: %d %s", status, body)
+	}
+	// In the credential's own profile, without a route: it follows the
+	// environment egress.
+	last := f.browsers[len(f.browsers)-1]
+	if last["key"] != pluginRouteID("mesh", "sub-1") || last["route"] != nil || f.callbackRoutes[len(f.callbackRoutes)-1] != "" {
+		t.Fatalf("browser %v routes %q", last, f.callbackRoutes)
 	}
 	asked := f.asked[len(f.asked)-1]
 	if asked.Kind != platformRequestOAuth || !asked.FirstLogin || asked.Recipe != "Vendor" || strings.Join(asked.VendorHosts, ",") != "example.com" {

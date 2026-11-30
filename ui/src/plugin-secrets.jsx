@@ -84,6 +84,7 @@ export function PluginSecretSettings({ onConfirm }) {
                 <button className="text-button" disabled={busy} onClick={() => void run({ action: "unhost", handle: credential.handle, host }, tr("已撤销这个网站"))}>{tr("撤销这个网站")}</button>
               </span>)}
               <span>{tr("出口")}：{nodeLabel(credential, tr)}</span>
+              {credential.kind !== "secret" && <span>{credential.node ? tr("登录在环境内浏览器中进行，经节点「{0}」", credential.node_name || credential.node) : tr("登录在环境内浏览器中进行，经环境出口")}</span>}
             </div>
             <div className="vault-entry-actions">
               {credential.kind === "secret" && <button type="button" className="icon-button" title={tr("更换密钥")} aria-label={tr("更换密钥")} disabled={busy || !store.unlocked} onClick={() => { setRotating(credential.handle); setValue(""); }}><RefreshCw size={14} /></button>}
@@ -112,6 +113,10 @@ export function PluginSecretSettings({ onConfirm }) {
     {store.approvals?.length > 0 && <section className="vault-blocked"><h4>{tr("插件可以使用的节点")}</h4>{store.approvals.map(approval => <div key={approval.plugin + approval.node}>
       <span>{approval.plugin} · {approval.node_name || approval.node}</span>
       <button disabled={busy} onClick={() => void run({ action: "unapprove", plugin: approval.plugin, node: approval.node }, tr("已收回，绑定到这个节点的凭据会被切断"))}>{tr("收回")}</button>
+    </div>)}</section>}
+    {store.browser_hosts?.length > 0 && <section className="vault-blocked"><h4>{tr("插件浏览器可以打开的额外网站")}</h4>{store.browser_hosts.map(item => <div key={item.plugin + item.host}>
+      <span>{item.plugin} · {item.host} · <em className="plugin-secrets-visible">{tr("不在插件声明范围内")}</em></span>
+      <button disabled={busy} onClick={() => void run({ action: "unbrowse", plugin: item.plugin, host: item.host }, tr("已撤销这个网站"))}>{tr("撤销这个网站")}</button>
     </div>)}</section>}
     {store.usage?.length > 0 && <section className="plugin-secrets-usage"><h4>{tr("使用记录")}</h4>
       <table><tbody>{store.usage.slice(0, 100).map((entry, index) => <tr key={index}>
@@ -164,7 +169,7 @@ export function PluginRequestWindow({ ready }) {
     } catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
   };
-  const title = current.kind === "oauth" ? tr("插件「{0}」请求登录 {1}", current.plugin, current.recipe) : current.kind === "secret" ? (current.rotate ? tr("插件「{0}」请求更换密钥", current.plugin) : tr("插件「{0}」请求添加密钥", current.plugin))
+  const title = current.kind === "browser" ? tr("插件「{0}」请求在环境内浏览器中打开网站", current.plugin) : current.kind === "oauth" ? tr("插件「{0}」请求登录 {1}", current.plugin, current.recipe) : current.kind === "secret" ? (current.rotate ? tr("插件「{0}」请求更换密钥", current.plugin) : tr("插件「{0}」请求添加密钥", current.plugin))
     : current.kind === "node" ? tr("插件「{0}」请求经节点联网", current.plugin)
       : current.guest_visible ? tr("插件「{0}」请求把密钥交给环境", current.plugin) : tr("插件「{0}」请求把密钥交给主机插件", current.plugin);
   return <Modal title={title} onClose={() => void answer(false)}>
@@ -182,7 +187,7 @@ export function PluginRequestWindow({ ready }) {
         <label>{current.rotate ? tr("新的密钥") : tr("密钥")}<input type="password" autoComplete="off" autoFocus required maxLength={16384} value={value} onChange={event => setValue(event.target.value)} /></label>
       </>}
       {current.kind === "oauth" && <>
-        <p>{tr("允许后 Cage 会在这台电脑的浏览器里打开登录页；登录完成后令牌保存在这台电脑，插件只拿到名称。")}</p>
+        <p>{tr("允许后 Cage 会在环境内的浏览器里、用这个凭据单独的资料打开登录页（绑定了节点时经该节点）；登录完成后令牌保存在这台电脑，插件只拿到名称。")}</p>
         <dl>
           <dt>{tr("登录服务")}</dt><dd>{current.vendor_outside ? "" : (current.vendor_hosts || []).join(", ")}{current.first_login ? " · " + tr("首次登录这个服务") : ""}</dd>
           {current.client_id && <><dt>{tr("客户端编号")}</dt><dd>{current.client_id}</dd></>}
@@ -192,6 +197,7 @@ export function PluginRequestWindow({ ready }) {
         </dl>
         {!current.rotate && <label>{tr("名称")}<input maxLength={80} value={label} onChange={event => setLabel(event.target.value)} /></label>}
       </>}
+      {current.kind === "browser" && <p>{tr("允许后，这个插件的凭据可以在环境内的浏览器里打开这个网站。")}</p>}
       {current.kind === "node" && <p>{tr("允许后，这个插件的凭据可以绑定到节点「{0}」，经它联网。以后用同一个节点不再询问，可在设置的「密钥」中收回。", current.node_name)}</p>}
       {current.kind === "release" && <p>{current.guest_visible
         ? tr("插件要拿到密钥「{0}」本身。交出后它在环境里可见，环境里的其他程序（包括 Claude）也可能读到。", current.label || current.credential_id)

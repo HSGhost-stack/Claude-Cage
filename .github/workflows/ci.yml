@@ -59,7 +59,7 @@ jobs:
         run: |
           node internal/cage/device-observation.test.mjs
           node internal/cage/browser-audit.test.mjs
-          node --test internal/cage/browser-cookies.test.mjs internal/cage/tailnet-client.test.mjs ui/scripts/cursor-fallback.test.mjs
+          node --test internal/cage/browser-cookies.test.mjs internal/cage/browser-plugin.test.mjs internal/cage/tailnet-client.test.mjs ui/scripts/cursor-fallback.test.mjs
   browser-popups:
     needs: workflow-checks
     # The Debian guest controller is Linux-only; hosts never run it directly.

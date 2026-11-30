@@ -72,6 +72,12 @@ type pluginCredentialsData struct {
 	Nodes map[string][]string `json:"nodes,omitempty"`
 	// OAuth are, by plugin, the sign-in recipes the user approved.
 	OAuth map[string][]string `json:"oauth,omitempty"`
+	// BrowserHosts are, by plugin, the hosts outside its declaration the
+	// user allowed its credentials' browser to open.
+	BrowserHosts map[string][]string `json:"browser_hosts,omitempty"`
+	// StaleProfiles are browser profiles of removed credentials still to be
+	// deleted in the environment.
+	StaleProfiles []string `json:"stale_profiles,omitempty"`
 }
 
 // carriesValue reports whether the credential has a value to inject: a
@@ -166,11 +172,13 @@ func (s *Server) withPluginCredentials(mutate bool, fn func(*pluginCredentialsDa
 func (s *Server) forgetPluginCredentials(name string) {
 	// Its windows close unanswered, so nothing it asked for is saved later.
 	s.cancelPlatformRequests(name)
-	var routes []string
+	var routes, ids []string
 	_ = s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
 		for _, c := range data.of(name) {
 			routes = append(routes, pluginRouteID(name, c.ID))
+			ids = append(ids, c.ID)
 		}
+		delete(data.BrowserHosts, name)
 		data.Credentials = slices.DeleteFunc(data.Credentials, func(c pluginCredential) bool { return c.Plugin == name })
 		delete(data.Nodes, name)
 		delete(data.OAuth, name)
@@ -193,6 +201,10 @@ func (s *Server) forgetPluginCredentials(name string) {
 	// Programs it left in its namespaces lose their way out.
 	for _, route := range routes {
 		s.stopAccountNetworkLink(route)
+	}
+	// And its sign-ins in the browser.
+	for _, id := range ids {
+		s.forgetCredentialBrowser(name, id)
 	}
 }
 

@@ -46,6 +46,13 @@ type platformFixture struct {
 	offline  map[string]bool
 	networks []string
 	custom   http.Handler
+	// browsers are what was opened in the environment's browser, complete
+	// plays the browser finishing a sign-in, forgotten the profiles removed.
+	browsers       []map[string]any
+	complete       func(address string) (oauthCallback, bool)
+	callbackCh     chan oauthCallback
+	callbackRoutes []string
+	forgotten      []string
 }
 
 func newPlatformFixture(t *testing.T, kind, platform string) *platformFixture {
@@ -121,6 +128,35 @@ func newPlatformFixture(t *testing.T, kind, platform string) *platformFixture {
 			return nil
 		},
 		guest: func(context.Context, string) error { return nil },
+		browser: func(payload map[string]any) error {
+			f.mu.Lock()
+			f.browsers = append(f.browsers, payload)
+			complete, ch := f.complete, f.callbackCh
+			f.mu.Unlock()
+			if address, _ := payload["url"].(string); complete != nil && ch != nil {
+				if callback, ok := complete(address); ok {
+					ch <- callback
+				}
+			}
+			return nil
+		},
+		callback: func(_ context.Context, route string, recipe hostbridge.OAuthRecipe, _ string) (int, <-chan oauthCallback, error) {
+			ch := make(chan oauthCallback, 1)
+			f.mu.Lock()
+			f.callbackCh, f.callbackRoutes = ch, append(f.callbackRoutes, route)
+			f.mu.Unlock()
+			port := recipe.Redirect.Port
+			if port == 0 {
+				port = 43210
+			}
+			return port, ch, nil
+		},
+		forget: func(key string) error {
+			f.mu.Lock()
+			f.forgotten = append(f.forgotten, key)
+			f.mu.Unlock()
+			return nil
+		},
 	}
 	env, forward, err := s.pluginPlatformEnv(loaded)
 	if err != nil {
@@ -217,7 +253,7 @@ func TestPlatformAPIAuthenticatesEachPlugin(t *testing.T) {
 		Features []string
 	}
 	if status != 200 || json.Unmarshal([]byte(body), &caps) != nil || caps.Plugin != "mesh" || caps.API != 1 ||
-		!slices.Equal(caps.Features, []string{"secrets", "inject", "oauth", "extra_hosts", "nodes", "egress", "netns", "events"}) {
+		!slices.Equal(caps.Features, []string{"secrets", "inject", "oauth", "extra_hosts", "nodes", "egress", "browser", "netns", "events"}) {
 		t.Fatalf("capabilities %d %s", status, body)
 	}
 	if status, _, body := f.call(t, "GET", "/v1/capabilities", "", map[string]string{"Origin": "https://evil.example.com"}); status != 401 {

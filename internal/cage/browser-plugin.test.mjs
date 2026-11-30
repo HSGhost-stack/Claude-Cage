@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PluginBrowser, PluginCookies, pluginBrowserURL } from "./browser-plugin.mjs";
+
+const keyA = "a".repeat(24), keyB = "b".repeat(24);
+
+function fakeBrowser() {
+  const calls = [], jars = new Map();
+  let contexts = 0, targets = 0;
+  const cdp = async (method, params) => {
+    calls.push([method, params]);
+    if (method === "Target.createBrowserContext") return { browserContextId: "ctx" + ++contexts };
+    if (method === "Target.createTarget") return { targetId: "tab" + ++targets };
+    if (method === "Storage.setCookies") jars.set(params.browserContextId, params.cookies);
+    if (method === "Storage.getCookies") return { cookies: jars.get(params.browserContextId) || [{ name: "sid", value: "for-" + params.browserContextId, domain: "auth.vendor.com", path: "/", secure: true, session: false, size: 1 }] };
+    return {};
+  };
+  return { cdp, calls, jars };
+}
+
+test("each credential has its own profile; a bound one goes through its route; forget removes it", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "plugin-profiles-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { cdp, calls, jars } = fakeBrowser();
+  const proxies = [];
+  const browser = new PluginBrowser(cdp, new PluginCookies(directory), { navigateWait: 1, proxy: async route => {
+    const proxy = { options: { proxyServer: "socks5://127.0.0.1:1", proxyBypassList: "<-loopback>" }, closed: false, route, close() { this.closed = true; } };
+    proxies.push(proxy);
+    return proxy;
+  } });
+  const activate = async () => "session";
+  await browser.open(keyA, "https://auth.vendor.com/authorize?state=s", activate, { route: keyA });
+  await browser.open(keyB, "https://auth.vendor.com/authorize", activate);
+  const created = calls.filter(([method]) => method === "Target.createBrowserContext").map(([, params]) => params);
+  assert.equal(created.length, 2, "two credentials, two profiles");
+  assert.equal(created[0].proxyServer, "socks5://127.0.0.1:1");
+  assert.equal(created[0].proxyBypassList, "<-loopback>", "local pages stay inside the namespace");
+  assert.equal(created[1].proxyServer, undefined, "following the environment uses the browser's own way out");
+  assert.deepEqual(browser.tab({ targetId: "tab1", url: "http://localhost:1455/cb?code=x" }).routeScoped, true);
+  assert.equal(browser.tab({ targetId: "other", url: "https://example.com/" }).routeScoped, undefined);
+  // The same credential again reuses its profile.
+  await browser.open(keyA, "http://127.0.0.1:8080/start", activate, { route: keyA });
+  assert.equal(calls.filter(([method]) => method === "Target.createBrowserContext").length, 2);
+  // Closing its last tab keeps its cookies for next time, and only its own.
+  await browser.targetClosed("tab1");
+  await browser.targetClosed("tab3");
+  assert.equal(proxies[0].closed, true);
+  await browser.open(keyA, "https://auth.vendor.com/", activate, { route: keyA });
+  const restored = [...jars.values()].find(cookies => cookies.some(cookie => cookie.value === "for-ctx1"));
+  assert.ok(restored, "A's cookies came back to A");
+  assert.ok(!restored.some(cookie => cookie.value === "for-ctx2"), "B's cookies never reach A");
+  assert.equal(restored[0].url, "https://auth.vendor.com/", "a host-only cookie stays host-only");
+  // Forget: the profile is closed without saving, and its file is gone.
+  await browser.forget(keyA);
+  assert.ok(!(await readdir(directory)).includes(keyA));
+  await browser.forget(keyA);
+});
+
+test("only https pages or local ports open, and keys and routes are checked", async () => {
+  const { cdp } = fakeBrowser();
+  const browser = new PluginBrowser(cdp, new PluginCookies(await mkdtemp(join(tmpdir(), "plugin-profiles-"))), { navigateWait: 1, proxy: async () => ({ close() {} }) });
+  for (const bad of ["http://example.com/", "http://localhost/", "file:///etc/passwd", "https://u:p@example.com/", "javascript:alert(1)", "chrome://settings"]) {
+    assert.equal(pluginBrowserURL(bad), null, bad);
+    await assert.rejects(browser.open(keyA, bad, async () => "s"));
+  }
+  assert.ok(pluginBrowserURL("http://localhost:1455/cb"));
+  await assert.rejects(browser.open("nope", "https://example.com/", async () => "s"));
+  await assert.rejects(browser.open(keyA, "https://example.com/", async () => "s", { route: keyB }), /出口/);
+});

@@ -10,26 +10,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/hostbridge"
 	"github.com/sylvinus/agent-vm/internal/pluginplatform"
 )
 
-// Sign-in to a provider's subscription, run by Cage on this computer: the
-// plugin declares the OAuth recipe as data, Cage opens the authorize page in
-// the user's browser, takes the redirect on a loopback port here, exchanges
-// the code, and keeps the access and refresh tokens in the vault. The plugin
+// Sign-in to a provider's subscription, run by Cage: the plugin declares the
+// OAuth recipe as data, Cage opens the authorize page in the credential's
+// own profile of the browser in the environment (through the credential's
+// namespace when it is bound to a node), takes the redirect on the recipe's
+// loopback port there, exchanges the code on this computer with the PKCE
+// verifier that never leaves it, and keeps the access and refresh tokens in
+// the vault. The plugin
 // gets a handle and uses the token through inject-send; the refresh token
 // never leaves this computer, and the access token reaches the environment
 // only through an approved release.
@@ -117,16 +116,6 @@ func oauthVendorHosts(recipe hostbridge.OAuthRecipe) []string {
 		}
 	}
 	return hosts
-}
-
-// openHostURL opens an address in the user's own browser on this computer.
-func (s *Server) openHostURL(address string) error {
-	if hooks := s.pluginPlatform.testHooks; hooks != nil && hooks.openURL != nil {
-		return hooks.openURL(address)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return hostOpenCommand(ctx, runtime.GOOS, address, false).Run()
 }
 
 func (s *Server) platformOAuthLogin(w http.ResponseWriter, r *http.Request) {
@@ -267,13 +256,17 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 	if answer.Label != "" {
 		saved.Label = answer.Label
 	}
-	// The node may have been taken back while the window was open.
-	if !request.NodeNeedsApproval {
-		if err := s.requireNodeApproved(plugin, saved.Node); err != nil {
-			return nil, err
-		}
+	if request.NodeNeedsApproval {
+		// The user allowed the node in this window; the sign-in uses it next.
+		_ = s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
+			data.approveNode(plugin, saved.Node)
+			return nil
+		})
+	} else if err := s.requireNodeApproved(plugin, saved.Node); err != nil {
+		// The node was taken back while the window was open.
+		return nil, err
 	}
-	tokens, err := s.runOAuthFlow(ctx, recipe, saved.Node)
+	tokens, err := s.runOAuthFlow(ctx, recipe, plugin, saved)
 	if err != nil {
 		usage.Code = pluginplatform.AsError(err).Code
 		s.logPluginVaultUsage(usage)
@@ -362,72 +355,58 @@ func (t oauthTokenReply) expiry(now time.Time) time.Time {
 	return now.Add(time.Duration(seconds) * time.Second).UTC()
 }
 
-// runOAuthFlow opens the sign-in page and waits for the redirect, then
-// exchanges the code through the credential's route.
-func (s *Server) runOAuthFlow(ctx context.Context, recipe hostbridge.OAuthRecipe, node string) (oauthTokenReply, error) {
-	listener, err := net.Listen("tcp", net.JoinHostPort(loopbackIP(recipe.Redirect.Host), strconv.Itoa(recipe.Redirect.Port)))
+// runOAuthFlow opens the sign-in page in the credential's browser in the
+// environment, waits there for the redirect, and exchanges the code here,
+// through the credential's route. A bound credential does all of it inside
+// its namespace; there is no other way.
+func (s *Server) runOAuthFlow(ctx context.Context, recipe hostbridge.OAuthRecipe, plugin string, c pluginCredential) (oauthTokenReply, error) {
+	route := ""
+	if c.Node != "" {
+		route = pluginRouteID(plugin, c.ID)
+		if err := s.prepareCredentialRoute(ctx, plugin, route, c.Node); err != nil {
+			return oauthTokenReply{}, err
+		}
+	}
+	flow := oauthState{verifier: randomURLToken(48), state: randomURLToken(24)}
+	wait, cancel := context.WithTimeout(ctx, platformLoginWait)
+	defer cancel()
+	port, callbacks, err := s.startOAuthCallback(wait, route, recipe, stateHash(flow.state))
 	if err != nil {
-		return oauthTokenReply{}, pluginplatform.Fail(pluginplatform.CodeBusy, fmt.Sprintf("登录回调需要的端口 %d 正被占用，请关闭占用它的程序后重试", recipe.Redirect.Port))
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	flow := oauthState{verifier: randomURLToken(48), state: randomURLToken(24),
-		redirect: "http://" + recipe.Redirect.Host + ":" + strconv.Itoa(port) + recipe.Redirect.Path}
-	codes := make(chan string, 1)
-	failures := make(chan error, 1)
-	var once sync.Once
-	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != recipe.Redirect.Path {
-			http.NotFound(w, r)
-			return
-		}
-		q := r.URL.Query()
-		// A page that does not carry this sign-in's state is not its answer.
-		if q.Get("state") != flow.state {
-			http.Error(w, "登录状态不匹配，请回到 Cage 重新登录", http.StatusBadRequest)
-			return
-		}
-		done := func() {}
-		if problem := q.Get("error"); problem != "" {
-			done = func() {
-				failures <- pluginplatform.Fail(pluginplatform.CodeUserDenied, "登录没有完成："+truncateText(problem, 80))
-			}
-		} else if code := q.Get("code"); code != "" {
-			done = func() { codes <- code }
-		} else {
-			http.Error(w, "缺少授权码", http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		fmt.Fprintf(w, "<!doctype html><meta charset=utf-8><title>%s</title><p>%s</p>", oauthCallbackPageTitle, html.EscapeString("可以关闭这个页面，回到 Cage。"))
-		once.Do(done)
-	})}
-	go func() { _ = server.Serve(listener) }()
-	defer server.Close()
-	if err := s.openHostURL(oauthAuthorizeURL(recipe, flow)); err != nil {
-		diagnostics.Log("warn", "plugin-platform", "opening the sign-in page failed")
-		return oauthTokenReply{}, pluginplatform.Fail(pluginplatform.CodeInternal, "无法在这台电脑上打开浏览器")
-	}
-	timer := time.NewTimer(platformLoginWait)
-	defer timer.Stop()
-	var code string
-	select {
-	case code = <-codes:
-	case err := <-failures:
 		return oauthTokenReply{}, err
-	case <-ctx.Done():
-		return oauthTokenReply{}, pluginplatform.Fail(pluginplatform.CodeApprovalTimeout, "登录已取消")
-	case <-timer.C:
+	}
+	flow.redirect = "http://" + recipe.Redirect.Host + ":" + strconv.Itoa(port) + recipe.Redirect.Path
+	if err := s.openCredentialBrowser(ctx, plugin, c, oauthAuthorizeURL(recipe, flow)); err != nil {
+		return oauthTokenReply{}, err
+	}
+	var callback oauthCallback
+	select {
+	case got, ok := <-callbacks:
+		if !ok {
+			return oauthTokenReply{}, pluginplatform.Fail(pluginplatform.CodeApprovalTimeout, "等待登录超时")
+		}
+		callback = got
+	case <-wait.Done():
+		if ctx.Err() != nil {
+			return oauthTokenReply{}, pluginplatform.Fail(pluginplatform.CodeApprovalTimeout, "登录已取消")
+		}
 		return oauthTokenReply{}, pluginplatform.Fail(pluginplatform.CodeApprovalTimeout, "等待登录超时")
 	}
-	fields := map[string]string{"grant_type": "authorization_code", "code": code, "redirect_uri": flow.redirect, "client_id": recipe.ClientID}
+	// The listener keeps only the matching state; this computer checks it
+	// again before the code is used.
+	if !sameState(callback.State, flow.state) {
+		return oauthTokenReply{}, pluginplatform.Fail(pluginplatform.CodeUserDenied, "登录回调的状态不匹配，请重新登录")
+	}
+	if callback.Error != "" || callback.Code == "" {
+		return oauthTokenReply{}, pluginplatform.Fail(pluginplatform.CodeUserDenied, "登录没有完成："+truncateText(callback.Error, 80))
+	}
+	fields := map[string]string{"grant_type": "authorization_code", "code": callback.Code, "redirect_uri": flow.redirect, "client_id": recipe.ClientID}
 	if recipe.UsesPKCE() {
 		fields["code_verifier"] = flow.verifier
 	}
 	if recipe.TokenFormat == "json" {
 		fields["state"] = flow.state
 	}
-	reply, status, err := s.oauthTokenRequest(ctx, recipe, node, fields)
+	reply, status, err := s.oauthTokenRequest(ctx, recipe, c.Node, fields)
 	if err != nil {
 		return oauthTokenReply{}, err
 	}
@@ -435,11 +414,6 @@ func (s *Server) runOAuthFlow(ctx context.Context, recipe hostbridge.OAuthRecipe
 		return oauthTokenReply{}, pluginplatform.Fail(pluginplatform.CodeUserDenied, fmt.Sprintf("服务商没有发放令牌（HTTP %d），请重新登录", status))
 	}
 	return reply, nil
-}
-
-func loopbackIP(host string) string {
-	// localhost is listened on as 127.0.0.1, the address browsers try.
-	return "127.0.0.1"
 }
 
 func truncateText(text string, limit int) string {

@@ -3799,5 +3799,11 @@
   "清理旧版密钥文件？": "¿Eliminar el archivo de secretos antiguo?",
   "删除后无法恢复。之后如果退回 0.2.4 或更早的版本，需要重新填写插件的密钥类设置。": "No se puede deshacer. Si más adelante vuelve a la versión 0.2.4 o anterior, tendrá que volver a introducir los ajustes de tipo secreto de los plugins.",
   "清理旧版密钥文件": "Eliminar el archivo de secretos antiguo",
-  "已清理旧版密钥文件": "Archivo de secretos antiguo eliminado"
+  "已清理旧版密钥文件": "Archivo de secretos antiguo eliminado",
+  "插件「{0}」请求在环境内浏览器中打开网站": "El plugin «{0}» solicita abrir un sitio en el navegador del entorno",
+  "登录在环境内浏览器中进行，经节点「{0}」": "El inicio de sesión se hace en el navegador del entorno, a través del nodo «{0}»",
+  "登录在环境内浏览器中进行，经环境出口": "El inicio de sesión se hace en el navegador del entorno, a través de la salida del entorno",
+  "插件浏览器可以打开的额外网站": "Sitios adicionales que puede abrir el navegador del plugin",
+  "允许后 Cage 会在环境内的浏览器里、用这个凭据单独的资料打开登录页（绑定了节点时经该节点）；登录完成后令牌保存在这台电脑，插件只拿到名称。": "Si lo permite, Cage abrirá la página de inicio de sesión en el navegador del entorno con un perfil propio de esta credencial (a través de su nodo, si tiene uno vinculado); al terminar, los tokens se guardan en este equipo y el plugin solo recibe el nombre.",
+  "允许后，这个插件的凭据可以在环境内的浏览器里打开这个网站。": "Si lo permite, la credencial de este plugin podrá abrir este sitio en el navegador del entorno."
 }

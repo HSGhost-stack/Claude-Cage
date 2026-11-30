@@ -16,6 +16,7 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/sylvinus/agent-vm/internal/hostbridge"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/pluginplatform"
 )
@@ -53,7 +54,13 @@ type platformTestHooks struct {
 	nodes   func() ([]platformNode, error)
 	network func(ctx context.Context, routeID, node string) error
 	guest   func(ctx context.Context, script string) error
-	openURL func(address string) error
+	// noNetns says the environment cannot make namespaces.
+	noNetns bool
+	// browser stands in for the in-environment browser, callback for the
+	// sign-in redirect listener there, forget for forgetting a profile.
+	browser  func(payload map[string]any) error
+	callback func(ctx context.Context, route string, recipe hostbridge.OAuthRecipe, stateHash string) (int, <-chan oauthCallback, error)
+	forget   func(key string) error
 }
 
 type platformNode struct {
@@ -305,8 +312,8 @@ func (s *Server) preparePluginNetwork(ctx context.Context, routeID, node string)
 // platformNetnsSupported reports whether namespaces can be made: the same
 // condition as for Claude accounts with their own egress.
 func (s *Server) platformNetnsSupported() bool {
-	if hooks := s.pluginPlatform.testHooks; hooks != nil && hooks.network != nil {
-		return true
+	if hooks := s.pluginPlatform.testHooks; hooks != nil && (hooks.network != nil || hooks.noNetns) {
+		return !hooks.noNetns
 	}
 	return s.accountDesktopsSupported()
 }
@@ -353,8 +360,23 @@ func (s *Server) pluginNetns(ctx context.Context, plugin, id string) (map[string
 	}
 	routeID := pluginRouteID(plugin, id)
 	usage := pluginVaultUsage{Plugin: plugin, Handle: handle, Action: "netns", Node: node}
-	// One preparation per plugin at a time, and none for a node that just
-	// failed: preparing shares a lock with Claude accounts' networks.
+	if err := s.prepareCredentialRoute(ctx, plugin, routeID, node); err != nil {
+		usage.Code = pluginplatform.AsError(err).Code
+		s.logPluginVaultUsage(usage)
+		return nil, err
+	}
+	s.logPluginVaultUsage(usage)
+	return map[string]any{"mode": "node", "node": node, "exec": []string{pluginRouteDir + "/run", routeID, "--"}}, nil
+}
+
+// prepareCredentialRoute makes the credential's namespace on its node and
+// the helper that runs programs in it. One preparation per plugin at a
+// time, and none for a node that just failed: preparing shares a lock with
+// Claude accounts' networks.
+func (s *Server) prepareCredentialRoute(ctx context.Context, plugin, routeID, node string) error {
+	if !s.platformNetnsSupported() {
+		return pluginplatform.Fail(pluginplatform.CodeNotSupported, "这个凭据绑定了节点，但当前环境不能建立专属网络；不会改用其他出口")
+	}
 	p := &s.pluginPlatform
 	p.mu.Lock()
 	if p.netnsBusy == nil {
@@ -362,11 +384,11 @@ func (s *Server) pluginNetns(ctx context.Context, plugin, id string) (map[string
 	}
 	if p.netnsBusy[plugin] {
 		p.mu.Unlock()
-		return nil, pluginplatform.Fail(pluginplatform.CodeBusy, "这个插件正在准备另一个专属网络，请稍后再试")
+		return pluginplatform.Fail(pluginplatform.CodeBusy, "这个插件正在准备另一个专属网络，请稍后再试")
 	}
 	if failed, ok := p.nodeFailures[node]; ok && time.Since(failed) < platformNodeRetryAfter {
 		p.mu.Unlock()
-		return nil, pluginplatform.Fail(pluginplatform.CodeNodeOffline, "节点刚刚启动失败，稍后再试；已阻止回落到环境出口")
+		return pluginplatform.Fail(pluginplatform.CodeNodeOffline, "节点刚刚启动失败，稍后再试；已阻止回落到环境出口")
 	}
 	p.netnsBusy[plugin] = true
 	p.mu.Unlock()
@@ -386,24 +408,21 @@ func (s *Server) pluginNetns(ctx context.Context, plugin, id string) (map[string
 	if err == nil {
 		err = s.installPluginRouteHelper(ctx)
 	}
-	if err != nil {
-		var failure *pluginplatform.Error
-		switch {
-		case errors.As(err, &failure):
-		case errors.Is(err, errUnsupportedAccountNetwork):
-			failure = pluginplatform.Fail(pluginplatform.CodeNotSupported, "当前环境不支持专属网络")
-		case errors.Is(err, errAccountRouteFailed):
-			s.recordPlatformNodeHealth(node, false)
-			failure = pluginplatform.Fail(pluginplatform.CodeNodeOffline, err.Error())
-		default:
-			failure = pluginplatform.Fail(pluginplatform.CodeNetnsFailed, "专属网络启动失败，已阻止回落到环境出口")
-		}
-		usage.Code = failure.Code
-		s.logPluginVaultUsage(usage)
-		return nil, failure
+	if err == nil {
+		return nil
 	}
-	s.logPluginVaultUsage(usage)
-	return map[string]any{"mode": "node", "node": node, "exec": []string{pluginRouteDir + "/run", routeID, "--"}}, nil
+	var failure *pluginplatform.Error
+	switch {
+	case errors.As(err, &failure):
+	case errors.Is(err, errUnsupportedAccountNetwork):
+		failure = pluginplatform.Fail(pluginplatform.CodeNotSupported, "当前环境不支持专属网络")
+	case errors.Is(err, errAccountRouteFailed):
+		s.recordPlatformNodeHealth(node, false)
+		failure = pluginplatform.Fail(pluginplatform.CodeNodeOffline, err.Error())
+	default:
+		failure = pluginplatform.Fail(pluginplatform.CodeNetnsFailed, "专属网络启动失败，已阻止回落到环境出口")
+	}
+	return failure
 }
 
 // pluginRouteHelperScript installs the helper when it differs from the one

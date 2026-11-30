@@ -20,7 +20,7 @@ export function isClaudeSignIn(address, explicitLogin = false) {
 
 // Chrome accepts TCP proxy URLs. The only upstream of this loopback listener
 // is the selected account's Unix socket; the relay resolves every name there.
-async function accountProxy(route) {
+export async function accountProxy(route) {
   if (!/^[a-f0-9]{24}$/.test(route)) throw new Error("账号出口无效");
   const sockets = new Set();
   const server = net.createServer(client => {

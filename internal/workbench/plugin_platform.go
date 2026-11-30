@@ -233,6 +233,7 @@ func (s *Server) pluginPlatformHandler() http.Handler {
 	mux.HandleFunc("DELETE /v1/credentials/{id}", s.platformDeleteCredential)
 	mux.HandleFunc("PUT /v1/credentials/{id}/node", s.platformBindNode)
 	mux.HandleFunc("POST /v1/credentials/{id}/netns", s.platformNetns)
+	mux.HandleFunc("POST /v1/credentials/{id}/browser", s.platformBrowser)
 	mux.HandleFunc("POST /v1/secrets/request", s.platformRequestSecret)
 	mux.HandleFunc("POST /v1/oauth/login", s.platformOAuthLogin)
 	mux.HandleFunc("POST /v1/secrets/{id}/release", s.platformRelease)
@@ -322,7 +323,7 @@ func (s *Server) platformFeatures(manifest hostbridge.Manifest) []string {
 		features = append(features, featureOAuth, featureExtraHosts)
 	}
 	if p.Egress {
-		features = append(features, featureNodes, featureEgress)
+		features = append(features, featureNodes, featureEgress, featureBrowser)
 		if s.platformNetnsSupported() {
 			features = append(features, featureNetns)
 		}
@@ -533,6 +534,7 @@ func (s *Server) removePluginCredential(plugin, id string) error {
 		})
 	}
 	s.stopAccountNetworkLink(pluginRouteID(plugin, id))
+	s.forgetCredentialBrowser(plugin, id)
 	s.publishPlatformEvent(plugin, "credential", map[string]string{"handle": pluginplatform.Handle(plugin, id), "change": "revoked"})
 	return nil
 }

@@ -115,6 +115,7 @@ func (s *Server) pluginVaultList(w http.ResponseWriter, r *http.Request) {
 	}
 	credentials := []pluginVaultCredentialView{}
 	approvals := []pluginVaultApproval{}
+	browserHosts := []map[string]string{}
 	_ = s.withPluginCredentials(false, func(data *pluginCredentialsData) error {
 		for _, c := range data.Credentials {
 			view := pluginVaultCredentialView{platformCredentialView: credentialView(c, data), Plugin: c.Plugin}
@@ -125,6 +126,11 @@ func (s *Server) pluginVaultList(w http.ResponseWriter, r *http.Request) {
 				view.NodeName, view.NodeOnline = node.Name, node.Online
 			}
 			credentials = append(credentials, view)
+		}
+		for plugin, hosts := range data.BrowserHosts {
+			for _, host := range hosts {
+				browserHosts = append(browserHosts, map[string]string{"plugin": plugin, "host": host})
+			}
 		}
 		for plugin, list := range data.Nodes {
 			for _, node := range list {
@@ -141,9 +147,11 @@ func (s *Server) pluginVaultList(w http.ResponseWriter, r *http.Request) {
 		"credentials": credentials,
 		"settings":    s.pluginSettingSecrets(),
 		"approvals":   approvals,
-		"nodes":       nodes,
-		"requests":    s.pendingPlatformRequests(),
-		"usage":       s.pluginVaultUsageLog(),
+		// Hosts outside their declaration plugins' browsers may open.
+		"browser_hosts": browserHosts,
+		"nodes":         nodes,
+		"requests":      s.pendingPlatformRequests(),
+		"usage":         s.pluginVaultUsageLog(),
 		// The page offers to remove plugin-secrets.json while it exists.
 		"legacy_file": s.legacyPluginSecretsExist(),
 	})
@@ -271,6 +279,25 @@ func (s *Server) mutatePluginVault(ctx context.Context, input pluginVaultInput) 
 		})
 	case "remove_legacy":
 		return ok, s.removeLegacyPluginSecrets()
+	case "unbrowse":
+		// Withdraws a host the user allowed a plugin's browser to open.
+		if input.Plugin == "" || input.Host == "" {
+			return nil, errors.New("缺少插件或网站")
+		}
+		err := s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
+			if !slices.Contains(data.BrowserHosts[input.Plugin], input.Host) {
+				return errors.New("这个插件没有这个额外允许的网站")
+			}
+			data.BrowserHosts[input.Plugin] = slices.DeleteFunc(data.BrowserHosts[input.Plugin], func(h string) bool { return h == input.Host })
+			if len(data.BrowserHosts[input.Plugin]) == 0 {
+				delete(data.BrowserHosts, input.Plugin)
+			}
+			return nil
+		})
+		if err == nil {
+			s.logPluginVaultUsage(pluginVaultUsage{Plugin: input.Plugin, Action: "browser_host_withdrawn", Host: input.Host})
+		}
+		return ok, err
 	case "unhost":
 		// Withdraws one host beyond the declaration from a credential.
 		if err := needHandle(); err != nil {

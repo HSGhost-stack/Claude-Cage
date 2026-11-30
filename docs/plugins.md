@@ -408,7 +408,7 @@ Cage 界面会按当前软件界面语言自动展示插件的名称与说明（
 curl --unix-socket "$PLUGIN_PLATFORM_SOCKET" -H "Authorization: Bearer $PLUGIN_PLATFORM_TOKEN" http://platform.invalid/v1/capabilities
 ```
 
-`GET /v1/capabilities` 返回 `{"api":1,"plugin","kind","features":[...],"limits":{...}}`。`features` 只列出这台 Cage 支持且清单声明了的：`secrets`、`inject`、`release`、`oauth`、`extra_hosts`、`nodes`、`egress`、`netns`、`events`。声明了 `secrets` 就有 `oauth` 和 `extra_hosts`。`netns` 只在能建立网络命名空间的本地环境里出现。
+`GET /v1/capabilities` 返回 `{"api":1,"plugin","kind","features":[...],"limits":{...}}`。`features` 只列出这台 Cage 支持且清单声明了的：`secrets`、`inject`、`release`、`oauth`、`extra_hosts`、`nodes`、`egress`、`browser`、`netns`、`events`。声明了 `secrets` 就有 `oauth` 和 `extra_hosts`。`netns` 只在能建立网络命名空间的本地环境里出现。
 
 **安全边界**：环境里 Claude 和插件以同一用户运行，插件能调用的接口 Claude 也可能调用。所以接口本身的设计保证：密钥只能经 Cage 发往你同意过的网站，回来的内容里出现的密钥值被替换；添加或更换密钥必须由你在 Cage 的窗口里输入；交出密钥和首次使用某个节点都要你确认。电脑上的外部 Agent 入口可以查看「密钥」页，但不能做任何修改（回答请求、密钥、节点、许可都不行）。环境里以同一用户运行的任何程序都能用 `run` 在某个凭据的专属网络里运行程序：路由 id 是公开的哈希，环境用户本来就有免密码 sudo，这不带来新的权限；专属网络管的是流量走哪条路，不是环境内的访问控制。
 
@@ -429,7 +429,8 @@ curl --unix-socket "$PLUGIN_PLATFORM_SOCKET" -H "Authorization: Bearer $PLUGIN_P
 | `PUT /v1/credentials/{id}/node` | `egress` | 绑定节点：`{"node":"<节点 id>"}`，`""` 为跟随环境出口 |
 | `POST /v1/http` | `inject` | 代发请求：Cage 在电脑上填入密钥后发出，流式返回，见下 |
 | `POST /v1/secrets/{id}/release` | `release` | 拿到密钥本身：`{"handle","value"}` |
-| `POST /v1/oauth/login` | `oauth` | 由 Cage 在电脑上完成订阅登录，见「订阅登录」 |
+| `POST /v1/oauth/login` | `oauth` | 由 Cage 完成订阅登录，见「订阅登录」 |
+| `POST /v1/credentials/{id}/browser` | `browser` | 在凭据自己的环境内浏览器里打开网址（官方命令行工具的登录），见「凭据的浏览器」 |
 | `POST /v1/credentials/{id}/netns` | `netns` | 准备凭据的专属网络，返回运行程序用的命令前缀，见下 |
 | `GET /v1/events` | `events` | Server-Sent Events，见下 |
 
@@ -482,9 +483,11 @@ curl --unix-socket "$PLUGIN_PLATFORM_SOCKET" -H "Authorization: Bearer $PLUGIN_P
 
 登录方式也可以不写进清单，而是随请求带上：`"inline_recipe": {…}`，字段和检查规则与 `platform.oauth` 完全相同，`id` 不能与清单里的重名。这时窗口把登录页和令牌地址的网站标为「不在插件声明范围内」、逐个勾选，并显示客户端编号；按插件和配方的哈希记住，配方变了会重新当作首次登录。刷新令牌时用凭据里保存的这份配方；重新登录时只给 `{"id","recipe"}` 即沿用它。
 
-`POST /v1/oauth/login`，请求体 `{"recipe","inline_recipe"?,"id"?,"label"?,"hosts":[...],"inject"?,"node"?}`：Cage 先在自己的窗口里列出登录服务的网站（首次登录这个方式时特别标出）、令牌可发往的网站和出口节点，你允许后在这台电脑的浏览器里打开登录页，在电脑的回环端口接收回调（校验 `state`），再经凭据绑定的节点换取令牌。访问令牌和刷新令牌都存进密钥库，插件只拿到 `{"handle","created"}`。`inject` 默认是 `Authorization: Bearer`。之后用 `POST /v1/http` 和普通密钥一样发请求，可发往的网站和节点规则完全相同。访问令牌快到期，或服务商回答 401 时，Cage 在电脑上用刷新令牌换新令牌并重发一次（请求体不超过 16 MiB 时）；刷新失败返回 `relogin_required`，凭据标为「需要重新登录」，并发出 `credential` 事件 `relogin_required`，插件用同一个 `id` 再调用一次登录即可。刷新令牌永远不离开电脑；`release` 只交出访问令牌。登录页在你自己的浏览器里打开，走电脑本身的网络，不经过凭据绑定的节点；换取和刷新令牌、以及之后的请求都经过节点。
+`POST /v1/oauth/login`，请求体 `{"recipe","inline_recipe"?,"id"?,"label"?,"hosts":[...],"inject"?,"node"?}`：Cage 先在自己的窗口里列出登录服务的网站（首次登录这个方式时特别标出）、令牌可发往的网站和出口节点，你允许后在**环境内的 Cage 浏览器**里、用这个凭据**单独的资料**（Cookie 与存储互不共享，同一服务商的两个账号不会串号）打开登录页；凭据绑定了节点时，这个浏览器资料经该凭据的专属网络联网（与绑定节点的 Claude 账号授权同一套机制），登录页的出口就是节点；跟随环境出口的凭据则走环境出口。回调由环境里的监听程序在配方的回环端口接收（绑定节点时在同一个专属网络里），只接受回调路径和匹配的 `state`，收到一次即关闭，把 `code` 和 `state` 交回电脑；电脑再校验 `state`，用只在电脑上的 PKCE 校验码经凭据的出口换取令牌，校验码和令牌都不进入环境。访问令牌和刷新令牌都存进密钥库，插件只拿到 `{"handle","created"}`。`inject` 默认是 `Authorization: Bearer`。之后用 `POST /v1/http` 和普通密钥一样发请求，可发往的网站和节点规则完全相同。访问令牌快到期，或服务商回答 401 时，Cage 在电脑上用刷新令牌换新令牌并重发一次（请求体不超过 16 MiB 时）；刷新失败返回 `relogin_required`，凭据标为「需要重新登录」，并发出 `credential` 事件 `relogin_required`，插件用同一个 `id` 再调用一次登录即可。刷新令牌永远不离开电脑；`release` 只交出访问令牌。环境不能建立专属网络时（例如远程主机），绑定节点的凭据无法登录（`not_supported`），绝不改用电脑上的浏览器；跟随环境出口的凭据照常可以登录。撤销凭据或卸载插件时，它的浏览器资料一并删除。
 
 **额外网站**：插件不必为了新的服务商发新版本。添加密钥或订阅登录时可以请求清单范围以外的网站，由你在 Cage 的窗口里逐个勾选同意；同意的网站按凭据保存（凭据里的 `extra_hosts`）。使用时目标必须符合凭据的网站，并且在清单范围内或是你同意过的额外网站。「密钥」页同样标出这些网站，可以单独撤销某一个（凭据只剩这一个网站时请撤销整个凭据）；撤销后插件收到 `credential` 事件 `host_withdrawn`。同意和撤销都记入使用记录（`extra_host_approved`、`extra_host_withdrawn`），插件详情页显示「用户额外允许的网站」的数量。外部 Agent 入口不能同意或撤销。更换密钥和重新登录沿用已保存的网站，不会新增额外网站。
+
+**凭据的浏览器**：官方命令行工具自己发起登录时，用 `POST /v1/credentials/{id}/browser`（`{"url"}`，需要 `browser` 能力，即声明 `egress`）在这个凭据的环境内浏览器资料里打开登录页，资料、专属网络和规则都与上面相同；同一专属网络里运行的命令行工具可以直接收到浏览器发往 `http://localhost:<端口>` 的回调。插件可以把命令行工具的 `BROWSER` 指向一个调用这个接口的小程序。可打开的地址：`https://` 公开域名，主机须在插件声明的范围内（`secrets.hosts` 或页面的 `openUrls`），否则由你在 Cage 的窗口里勾选「不在插件声明范围内」的网站后才打开，按插件和网站记住，可在「密钥」页撤销；以及带端口的 `http://localhost` 或 `http://127.0.0.1` 页面（绑定节点时只在专属网络里解析，碰不到别处）。
 
 **专属网络**：`POST /v1/credentials/{id}/netns`（请求体 `{}`）返回
 

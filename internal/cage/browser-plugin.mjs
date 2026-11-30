@@ -1,0 +1,148 @@
+// The browser plugin credentials sign in with: each credential has a profile
+// of its own (its cookies kept apart, encrypted, under PluginProfiles) and,
+// when the credential is bound to a proxy node, goes out through that
+// credential's namespace like a bound Claude account's sign-in does, using
+// the same per-route proxy. Nothing here changes how accounts sign in.
+import { unlink } from "node:fs/promises";
+import { AccountLoginCookies } from "./browser-cookies.mjs";
+import { accountProxy, formatCDPDiagnostic } from "./browser-login.mjs";
+
+const keyPattern = /^[a-f0-9]{24}$/;
+
+// pluginBrowserURL is a page a credential's browser may open: https, or a
+// local page on a port (a program's own callback or start page), which a
+// bound credential reaches inside its namespace only.
+export function pluginBrowserURL(address) {
+  let url;
+  try { url = new URL(address); } catch { return null; }
+  if (typeof address !== "string" || address.length > 8192 || url.username || url.password) return null;
+  if (url.protocol === "https:") return url;
+  if (url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname) && url.port) return url;
+  return null;
+}
+
+export class PluginCookies extends AccountLoginCookies {
+  async forget(key) {
+    try { await unlink(await this.file(key)); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+}
+
+// Cookies as Storage.setCookies takes them back: host-only cookies stay host
+// only, session cookies stay session cookies.
+export function restorableCookies(cookies) {
+  return cookies.filter(cookie => !cookie.partitionKeyOpaque).map(cookie => {
+    const { size, session, partitionKeyOpaque, ...params } = cookie;
+    if (session) delete params.expires;
+    if (!cookie.domain.startsWith(".")) {
+      params.url = (cookie.secure ? "https://" : "http://") + cookie.domain + "/";
+      delete params.domain;
+    }
+    return params;
+  });
+}
+
+export class PluginBrowser {
+  constructor(cdp, cookies, { commandTimeout = 12000, navigateWait = 3000, proxy = accountProxy } = {}) {
+    this.cdp = cdp;
+    this.cookies = cookies;
+    this.commandTimeout = commandTimeout;
+    this.navigateWait = navigateWait;
+    this.proxy = proxy;
+    this.profiles = new Map();
+    this.targets = new Map();
+  }
+
+  // tab marks a credential's tabs as scoped to its route, as an account's
+  // external sign-in is; other tabs pass unchanged.
+  tab(raw) {
+    const key = this.targets.get(raw.targetId) || [...this.profiles].find(([, p]) => p.browserContextId === raw.browserContextId)?.[0];
+    if (!key) return raw;
+    if (raw.targetId) {
+      this.targets.set(raw.targetId, key);
+      this.profiles.get(key)?.targets.add(raw.targetId);
+    }
+    return { ...raw, routeScoped: true };
+  }
+
+  async open(key, address, activate, { route } = {}) {
+    if (typeof key !== "string" || !keyPattern.test(key)) throw new Error("插件凭据无效");
+    if (route !== undefined && route !== key) throw new Error("插件凭据的出口无效");
+    const url = pluginBrowserURL(address);
+    if (!url) throw new Error("只能打开 https 地址或本机端口上的页面");
+    let profile = this.profiles.get(key);
+    // A credential moved to another way out starts a new profile there.
+    if (profile && profile.route !== route) {
+      await this.close(key, true);
+      profile = undefined;
+    }
+    let stage = "create-context";
+    try {
+      if (!profile) {
+        const proxy = route ? await this.proxy(route) : undefined;
+        try {
+          const { browserContextId } = await this.cdp("Target.createBrowserContext", { disposeOnDetach: true, ...proxy?.options }, undefined, this.commandTimeout);
+          profile = { browserContextId, proxy, route, targets: new Set() };
+        } catch (error) { proxy?.close(); throw error; }
+        this.profiles.set(key, profile);
+        stage = "load-cookies";
+        const cookies = await this.cookies.load(key);
+        if (cookies.length) await this.cdp("Storage.setCookies", { browserContextId: profile.browserContextId, cookies }, undefined, this.commandTimeout);
+      }
+      stage = "create-target";
+      const { targetId } = await this.cdp("Target.createTarget", { browserContextId: profile.browserContextId, url: "about:blank", newWindow: true }, undefined, this.commandTimeout);
+      profile.targets.add(targetId);
+      this.targets.set(targetId, key);
+      stage = "activate-target";
+      const sessionId = await activate({ targetId, browserContextId: profile.browserContextId, type: "page", url: url.href });
+      stage = "navigate";
+      const navigation = Promise.resolve(this.cdp("Page.navigate", { url: url.href }, sessionId));
+      let timer;
+      await Promise.race([navigation, new Promise(resolve => { timer = setTimeout(resolve, this.navigateWait); timer.unref?.(); })]);
+      clearTimeout(timer);
+      void navigation.catch(error => console.error(`Plugin browser navigation failed: ${formatCDPDiagnostic(error)}`));
+      return { id: targetId };
+    } catch (error) {
+      console.error(`Plugin browser open failed (stage=${stage}): ${formatCDPDiagnostic(error)}`);
+      if (profile && !profile.targets.size) await this.close(key, true).catch(() => {});
+      throw new Error("插件的登录页面未能打开");
+    }
+  }
+
+  async targetClosed(id) {
+    const key = this.targets.get(id);
+    if (!key) return;
+    this.targets.delete(id);
+    const profile = this.profiles.get(key);
+    profile?.targets.delete(id);
+    if (profile && !profile.targets.size) await this.close(key, true);
+  }
+
+  // close ends the credential's profile, keeping its cookies when keep.
+  async close(key, keep) {
+    const profile = this.profiles.get(key);
+    if (!profile) return;
+    this.profiles.delete(key);
+    for (const id of profile.targets) this.targets.delete(id);
+    try {
+      if (keep) {
+        const { cookies } = await this.cdp("Storage.getCookies", { browserContextId: profile.browserContextId });
+        await this.cookies.save(key, restorableCookies(cookies || []));
+      }
+    } finally {
+      try { await this.cdp("Target.disposeBrowserContext", { browserContextId: profile.browserContextId }); }
+      finally { profile.proxy?.close(); }
+    }
+  }
+
+  // forget removes everything of a credential that is revoked.
+  async forget(key) {
+    if (typeof key !== "string" || !keyPattern.test(key)) throw new Error("插件凭据无效");
+    await this.close(key, false).catch(() => {});
+    await this.cookies.forget(key);
+  }
+
+  async shutdown() {
+    for (const key of [...this.profiles.keys()]) await this.close(key, true).catch(() => {});
+  }
+}

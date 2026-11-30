@@ -124,11 +124,9 @@ func TestInlineOAuthRecipe(t *testing.T) {
 		}
 		w.Write([]byte("ok"))
 	})
-	f.s.pluginPlatform.testHooks.openURL = func(address string) error {
+	f.complete = func(address string) (oauthCallback, bool) {
 		u, _ := url.Parse(address)
-		q := u.Query()
-		go http.Get(strings.Replace(q.Get("redirect_uri"), "localhost", "127.0.0.1", 1) + "?code=c&state=" + url.QueryEscape(q.Get("state")))
-		return nil
+		return oauthCallback{Code: "c", State: u.Query().Get("state")}, true
 	}
 	recipe := `{"id":"vendor","title":"Vendor","authorizeUrl":"https://example.com/oauth/authorize","tokenUrl":"https://example.com/oauth/token","clientId":"inline-client","redirect":{"host":"localhost","port":0,"path":"/cb"}}`
 	for name, bad := range map[string]string{
