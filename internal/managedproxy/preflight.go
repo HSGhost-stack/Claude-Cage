@@ -256,6 +256,14 @@ func StartPreflight(ctx context.Context, profile string, s Store) (*PreflightPro
 		case <-ticker.C:
 			lastErr = checkRunningSocket(ctx, sockPath, iface, candidate)
 			if lastErr == nil {
+				// /configs can still report a port after a UDP bind failure
+				// has caused Mihomo to close the matching TCP listener.
+				conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+				if err != nil {
+					lastErr = &coreError{stage: "preflight.listener", err: err}
+					continue
+				}
+				_ = conn.Close()
 				if err := host.ProtectFile(sockPath); err != nil {
 					cleanup()
 					return nil, &coreError{stage: "preflight.socket.protect", err: err}
