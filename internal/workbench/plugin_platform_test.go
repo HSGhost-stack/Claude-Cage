@@ -247,7 +247,7 @@ func TestGuestPluginGetsAForwardedSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	socket, addr, _ := strings.Cut(forward, ":")
-	if !strings.HasPrefix(socket, "/tmp/.plugin-platform-mesh-") || !strings.HasSuffix(socket, ".sock") || !strings.HasPrefix(addr, "127.0.0.1:") {
+	if !strings.HasPrefix(socket, "/tmp/.plugin-platform-mesh.") || !strings.HasSuffix(socket, ".sock") || !strings.HasPrefix(addr, "127.0.0.1:") {
 		t.Fatalf("forward %q", forward)
 	}
 	if !slices.Contains(env, platformEnvSocket+"="+socket) || !slices.Contains(env, platformEnvURL+"="+platformGuestHost) {

@@ -353,7 +353,36 @@ func (s *Server) pluginNetns(ctx context.Context, plugin, id string) (map[string
 	}
 	routeID := pluginRouteID(plugin, id)
 	usage := pluginVaultUsage{Plugin: plugin, Handle: handle, Action: "netns", Node: node}
+	// One preparation per plugin at a time, and none for a node that just
+	// failed: preparing shares a lock with Claude accounts' networks.
+	p := &s.pluginPlatform
+	p.mu.Lock()
+	if p.netnsBusy == nil {
+		p.netnsBusy, p.nodeFailures = map[string]bool{}, map[string]time.Time{}
+	}
+	if p.netnsBusy[plugin] {
+		p.mu.Unlock()
+		return nil, pluginplatform.Fail(pluginplatform.CodeBusy, "这个插件正在准备另一个专属网络，请稍后再试")
+	}
+	if failed, ok := p.nodeFailures[node]; ok && time.Since(failed) < platformNodeRetryAfter {
+		p.mu.Unlock()
+		return nil, pluginplatform.Fail(pluginplatform.CodeNodeOffline, "节点刚刚启动失败，稍后再试；已阻止回落到环境出口")
+	}
+	p.netnsBusy[plugin] = true
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		delete(p.netnsBusy, plugin)
+		p.mu.Unlock()
+	}()
 	err := s.preparePluginNetwork(ctx, routeID, node)
+	p.mu.Lock()
+	if err != nil && !errors.Is(err, errUnsupportedAccountNetwork) {
+		p.nodeFailures[node] = time.Now()
+	} else if err == nil {
+		delete(p.nodeFailures, node)
+	}
+	p.mu.Unlock()
 	if err == nil {
 		err = s.installPluginRouteHelper(ctx)
 	}
@@ -395,15 +424,12 @@ func pluginRouteHelperScript() (script, digest string) {
 	return b.String(), digest
 }
 
+// installPluginRouteHelper makes sure the helper is in place. It asks the
+// environment every time, since a rebuilt environment has lost it; the
+// script itself returns at once when the installed digest matches.
 func (s *Server) installPluginRouteHelper(ctx context.Context) error {
-	script, digest := pluginRouteHelperScript()
+	script, _ := pluginRouteHelperScript()
 	p := &s.pluginPlatform
-	p.mu.Lock()
-	done := p.helperDigest == digest
-	p.mu.Unlock()
-	if done {
-		return nil
-	}
 	var err error
 	if hooks := p.testHooks; hooks != nil && hooks.guest != nil {
 		err = hooks.guest(ctx, script)
@@ -414,9 +440,6 @@ func (s *Server) installPluginRouteHelper(ctx context.Context) error {
 		diagnostics.Log("warn", "plugin-platform", "route helper install failed")
 		return pluginplatform.Fail(pluginplatform.CodeNetnsFailed, "无法在环境里安装专属网络的启动程序")
 	}
-	p.mu.Lock()
-	p.helperDigest = digest
-	p.mu.Unlock()
 	return nil
 }
 

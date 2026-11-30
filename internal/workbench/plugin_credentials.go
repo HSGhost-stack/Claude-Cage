@@ -157,7 +157,13 @@ func (s *Server) withPluginCredentials(mutate bool, fn func(*pluginCredentialsDa
 // while Cage is locked and are dropped the next time the vault is written,
 // since a value without a credential is never used.
 func (s *Server) forgetPluginCredentials(name string) {
+	// Its windows close unanswered, so nothing it asked for is saved later.
+	s.cancelPlatformRequests(name)
+	var routes []string
 	_ = s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
+		for _, c := range data.of(name) {
+			routes = append(routes, pluginRouteID(name, c.ID))
+		}
 		data.Credentials = slices.DeleteFunc(data.Credentials, func(c pluginCredential) bool { return c.Plugin == name })
 		delete(data.Nodes, name)
 		delete(data.OAuth, name)
@@ -177,6 +183,10 @@ func (s *Server) forgetPluginCredentials(name string) {
 		return nil
 	})
 	s.pluginPlatform.revoke(name)
+	// Programs it left in its namespaces lose their way out.
+	for _, route := range routes {
+		s.stopAccountNetworkLink(route)
+	}
 }
 
 // pluginVaultUsage is one line of the usage log. It never holds a value, a

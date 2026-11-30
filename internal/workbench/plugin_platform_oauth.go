@@ -255,6 +255,12 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 	if answer.Label != "" {
 		saved.Label = answer.Label
 	}
+	// The node may have been taken back while the window was open.
+	if !request.NodeNeedsApproval {
+		if err := s.requireNodeApproved(plugin, saved.Node); err != nil {
+			return nil, err
+		}
+	}
 	tokens, err := s.runOAuthFlow(ctx, recipe, saved.Node)
 	if err != nil {
 		usage.Code = pluginplatform.AsError(err).Code
@@ -444,6 +450,9 @@ func (s *Server) oauthTokenRequest(ctx context.Context, recipe hostbridge.OAuthR
 // value, the refresh token beside it, the expiry in the metadata.
 func (s *Server) storeOAuthTokens(c pluginCredential, tokens oauthTokenReply, approveNode bool, recipeKey string) error {
 	handle := c.handle()
+	if _, installed := s.platformManifestOf(c.Plugin); !installed {
+		return pluginplatform.Fail(pluginplatform.CodeNotFound, "插件已卸载，登录没有保存")
+	}
 	err := s.account.withPluginVault(true, func(values *pluginVaultValues) error {
 		values.Secrets[handle] = tokens.AccessToken
 		if values.OAuth == nil {
@@ -527,6 +536,11 @@ func (s *Server) oauthAccessToken(ctx context.Context, manifest hostbridge.Manif
 	if current.ID == "" {
 		return "", pluginplatform.Fail(pluginplatform.CodeNotFound, "没有这个凭据")
 	}
+	// Every use of the credential's route needs the node allowed, as for
+	// inject-send: a refresh, and a release that may refresh.
+	if err := s.requireNodeApproved(current.Plugin, current.Node); err != nil {
+		return "", err
+	}
 	value, err := s.pluginSecretValue(handle)
 	if err != nil {
 		return "", err
@@ -565,6 +579,22 @@ func (s *Server) oauthAccessToken(ctx context.Context, manifest hostbridge.Manif
 		return "", err
 	}
 	return reply.AccessToken, nil
+}
+
+// requireNodeApproved refuses a node the user has not allowed the plugin.
+func (s *Server) requireNodeApproved(plugin, node string) error {
+	if node == "" {
+		return nil
+	}
+	approved := false
+	_ = s.withPluginCredentials(false, func(data *pluginCredentialsData) error {
+		approved = data.nodeApproved(plugin, node)
+		return nil
+	})
+	if !approved {
+		return pluginplatform.Fail(pluginplatform.CodeNodeNotApproved, "用户还没有允许这个插件使用这个节点")
+	}
+	return nil
 }
 
 // oauthReloginNeeded marks the credential and tells its plugin.

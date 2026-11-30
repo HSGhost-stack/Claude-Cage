@@ -2,8 +2,10 @@ package pluginplatform
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -19,20 +21,44 @@ type Secret struct {
 }
 
 // Redactions keeps the secrets long enough to redact, longest first, so a
-// value that contains another is replaced whole.
+// value that contains another is replaced whole. Each value is also matched
+// as it reads percent-encoded (in a query or a form, both ways of writing a
+// space) and escaped inside a JSON string, the forms a provider echoes it in.
 func Redactions(secrets []Secret) []Secret {
 	var kept []Secret
+	seen := map[string]bool{}
 	for _, secret := range secrets {
-		if len(secret.Value) >= MinRedacted {
-			kept = append(kept, secret)
+		if len(secret.Value) < MinRedacted {
+			continue
+		}
+		// JSON escapes a string with or without its HTML characters escaped.
+		htmlEscaped, _ := json.Marshal(secret.Value)
+		var plain bytes.Buffer
+		encoder := json.NewEncoder(&plain)
+		encoder.SetEscapeHTML(false)
+		_ = encoder.Encode(secret.Value)
+		plainEscaped := strings.TrimSuffix(plain.String(), "\n")
+		forms := []string{secret.Value, url.QueryEscape(secret.Value), url.PathEscape(secret.Value),
+			string(htmlEscaped[1 : len(htmlEscaped)-1]), plainEscaped[1 : len(plainEscaped)-1]}
+		for _, form := range forms {
+			if !seen[form] {
+				seen[form] = true
+				kept = append(kept, Secret{Value: form, Placeholder: secret.Placeholder})
+			}
 		}
 	}
 	sort.SliceStable(kept, func(i, j int) bool { return len(kept[i].Value) > len(kept[j].Value) })
 	return kept
 }
 
-// RedactString replaces every value in text.
+// RedactString replaces every value in text, in each of the forms of
+// Redactions.
 func RedactString(text string, secrets []Secret) string {
+	return RedactPrepared(text, Redactions(secrets))
+}
+
+// RedactPrepared is RedactString for secrets Redactions already prepared.
+func RedactPrepared(text string, secrets []Secret) string {
 	for _, secret := range secrets {
 		if len(secret.Value) >= MinRedacted && strings.Contains(text, secret.Value) {
 			text = strings.ReplaceAll(text, secret.Value, secret.Placeholder)
@@ -43,9 +69,10 @@ func RedactString(text string, secrets []Secret) string {
 
 // RedactHeaders replaces every value in the header values.
 func RedactHeaders(header http.Header, secrets []Secret) {
+	secrets = Redactions(secrets)
 	for name, values := range header {
 		for i, value := range values {
-			values[i] = RedactString(value, secrets)
+			values[i] = RedactPrepared(value, secrets)
 		}
 		header[name] = values
 	}

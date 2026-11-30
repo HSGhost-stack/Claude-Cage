@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // Limits on the hosts of a secret and of a manifest.
@@ -20,19 +22,25 @@ var hostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // not be sent to one, whichever way they resolve.
 var localSuffixes = []string{".localhost", ".local", ".internal", ".lan", ".home.arpa", ".arpa", ".invalid", ".test", ".example"}
 
-// Pattern is a parsed host pattern: an exact host such as api.example.com, or
-// *.example.com for every name below example.com (not example.com itself),
-// with an optional port that defaults to 443.
+// Pattern is a parsed host pattern: an exact host such as api.example.com;
+// *.example.com for the names one label below example.com, as
+// api.example.com but not a.b.example.com; or **.example.com for every name
+// below it, at any depth. Neither wildcard matches example.com itself. The
+// port is optional and defaults to 443.
 type Pattern struct {
+	// Wildcard is *. (one label), Deep is **. (any depth).
 	Wildcard bool
-	// Host is the exact host, or for a wildcard the suffix after "*.".
+	Deep     bool
+	// Host is the exact host, or for a wildcard the suffix after it.
 	Host string
 	Port int
 }
 
 func (p Pattern) String() string {
 	text := p.Host
-	if p.Wildcard {
+	if p.Deep {
+		text = "**." + text
+	} else if p.Wildcard {
 		text = "*." + text
 	}
 	if p.Port != 443 {
@@ -79,10 +87,18 @@ func ParsePattern(raw string) (Pattern, bool) {
 		}
 		host, p.Port = name, number
 	}
-	if rest, found := strings.CutPrefix(host, "*."); found {
+	if rest, found := strings.CutPrefix(host, "**."); found {
+		p.Deep, host = true, rest
+	} else if rest, found := strings.CutPrefix(host, "*."); found {
 		p.Wildcard, host = true, rest
 	}
 	if !validDNSName(host) {
+		return Pattern{}, false
+	}
+	// A public suffix, such as co.uk or github.io, belongs to no one: it is
+	// refused outright, and as the base of a wildcard, which would reach
+	// every site under it.
+	if publicSuffix(host) {
 		return Pattern{}, false
 	}
 	p.Host = host
@@ -114,8 +130,12 @@ func (p Pattern) Matches(host string, port int) bool {
 		return false
 	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	if p.Wildcard {
+	switch {
+	case p.Deep:
 		return strings.HasSuffix(host, "."+p.Host) && len(host) > len(p.Host)+1
+	case p.Wildcard:
+		label, found := strings.CutSuffix(host, "."+p.Host)
+		return found && label != "" && !strings.Contains(label, ".")
 	}
 	return host == p.Host
 }
@@ -126,10 +146,24 @@ func (p Pattern) Covers(other Pattern) bool {
 	if p.Port != other.Port {
 		return false
 	}
-	if !p.Wildcard {
-		return !other.Wildcard && other.Host == p.Host
+	switch {
+	case p.Deep:
+		// Every name below, and every wildcard at or below the same base.
+		return other.Host != p.Host && strings.HasSuffix(other.Host, "."+p.Host) || (other.Wildcard || other.Deep) && other.Host == p.Host
+	case p.Wildcard:
+		if other.Wildcard || other.Deep {
+			return other.Wildcard && other.Host == p.Host
+		}
+		return p.Matches(other.Host, other.Port)
 	}
-	return other.Host != p.Host && strings.HasSuffix(other.Host, "."+p.Host) || other.Wildcard && other.Host == p.Host
+	return !other.Wildcard && !other.Deep && other.Host == p.Host
+}
+
+// publicSuffix reports whether name is a public suffix, ICANN or private
+// (as github.io or workers.dev), by the list golang.org/x/net carries.
+func publicSuffix(name string) bool {
+	suffix, _ := publicsuffix.PublicSuffix(name)
+	return suffix == name
 }
 
 // AnyMatches reports whether one of the patterns allows host:port.

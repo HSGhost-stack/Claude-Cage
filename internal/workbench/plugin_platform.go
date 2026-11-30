@@ -56,6 +56,9 @@ const (
 	platformEventKeepAlive    = 15 * time.Second
 	platformHealthStaleAfter  = 2 * time.Minute
 	platformNodeCheckDeadline = 10 * time.Second
+	// platformNodeRetryAfter is how long a node whose namespace could not
+	// be prepared is not tried again.
+	platformNodeRetryAfter = 30 * time.Second
 )
 
 type pluginPlatformState struct {
@@ -76,8 +79,11 @@ type pluginPlatformState struct {
 	subscribers map[*platformSubscriber]struct{}
 	health      map[string]platformNodeHealth
 	monitoring  bool
-	// helperDigest is the netns helper known to be installed.
-	helperDigest string
+	// netnsBusy are the plugins preparing a namespace now, one at a time;
+	// nodeFailures are when preparing a node's namespace last failed, so a
+	// plugin retrying an offline node does not hold up account networks.
+	netnsBusy    map[string]bool
+	nodeFailures map[string]time.Time
 	// transports are kept per route, so connections are reused.
 	transports map[string]*http.Transport
 	// refreshing serializes refreshing each sign-in.
@@ -131,7 +137,8 @@ func (s *Server) pluginPlatformEnv(manifest hostbridge.Manifest) (env []string, 
 	if manifest.Kind != hostbridge.KindGuest {
 		return []string{platformEnvURL + "=http://" + addr, platformEnvToken + "=" + token}, "", nil
 	}
-	socket := platformGuestSocketDir + "/" + platformGuestSocketPrefix + guestPluginFolder(manifest.Name) + "-" + randomToken()[:12] + ".sock"
+	// The folder name holds no dot, so "<folder>." names one plugin only.
+	socket := platformGuestSocketDir + "/" + platformGuestSocketPrefix + guestPluginFolder(manifest.Name) + "." + randomToken()[:12] + ".sock"
 	return []string{platformEnvURL + "=" + platformGuestHost, platformEnvSocket + "=" + socket, platformEnvToken + "=" + token}, socket + ":" + addr, nil
 }
 
@@ -683,6 +690,9 @@ func (s *Server) storePluginSecret(c pluginCredential, value string, approveNode
 	if value == "" || len(value) > platformSecretValueLimit || strings.ContainsAny(value, "\x00\r\n") {
 		return pluginplatform.Fail(pluginplatform.CodeBadRequest, "密钥不能为空、不能超过 16 KiB，也不能含有换行")
 	}
+	if _, installed := s.platformManifestOf(c.Plugin); !installed {
+		return pluginplatform.Fail(pluginplatform.CodeNotFound, "插件已卸载，密钥没有保存")
+	}
 	handle := c.handle()
 	err := s.account.withPluginVault(true, func(values *pluginVaultValues) error {
 		values.Secrets[handle] = value
@@ -873,7 +883,7 @@ func (s *Server) redactPluginOutput(text string) string {
 	if len(text) < pluginplatform.MinRedacted {
 		return text
 	}
-	return pluginplatform.RedactString(text, s.cachedPluginRedactions())
+	return pluginplatform.RedactPrepared(text, s.cachedPluginRedactions())
 }
 
 func (s *Server) cachedPluginRedactions() []pluginplatform.Secret {
@@ -922,5 +932,5 @@ func guestPluginForwardFlags(forward string) []string {
 
 // guestPluginSocketGlob matches the sockets earlier runs of the plugin left.
 func guestPluginSocketGlob(name string) string {
-	return path.Join(platformGuestSocketDir, platformGuestSocketPrefix+guestPluginFolder(name)+"-")
+	return path.Join(platformGuestSocketDir, platformGuestSocketPrefix+guestPluginFolder(name)+".")
 }

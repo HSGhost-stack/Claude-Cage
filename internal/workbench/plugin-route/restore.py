@@ -1,5 +1,5 @@
 """As the caller again: restores the caller's environment and folder, then
-runs the program. The state files are removed before the program starts."""
+runs the program. The state files are removed before anything else."""
 
 import os
 import sys
@@ -7,12 +7,17 @@ import sys
 
 def main():
     state = sys.argv[1]
-    with open(state, "rb") as file:
-        raw = file.read()
-    with open(state + ".cwd", "rb") as file:
-        cwd = file.read()
-    os.unlink(state)
-    os.unlink(state + ".cwd")
+    try:
+        with open(state, "rb") as file:
+            raw = file.read()
+        with open(state + ".cwd", "rb") as file:
+            cwd = file.read()
+    finally:
+        for path in (state, state + ".cwd"):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
     env = {}
     for entry in raw.split(b"\0"):
         name, sep, value = entry.partition(b"=")

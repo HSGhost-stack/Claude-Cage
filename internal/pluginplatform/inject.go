@@ -42,7 +42,12 @@ var (
 
 // forbiddenHeaders are never set by a plugin nor by a secret: they belong to
 // the connection or to the way the request is carried.
-var forbiddenHeaders = []string{"host", "content-length", "transfer-encoding", "connection", "upgrade", "te", "trailer", "keep-alive", "expect"}
+//
+// Accept-Encoding and the range headers are never passed on either: the
+// answer is redacted, which needs it whole and in plain bytes. The transport
+// asks for compression itself and decompresses before redaction.
+var forbiddenHeaders = []string{"host", "content-length", "transfer-encoding", "connection", "upgrade", "te", "trailer", "keep-alive", "expect",
+	"accept-encoding", "range", "if-range"}
 
 // ForbiddenHeader reports whether a request header may not be passed on.
 func ForbiddenHeader(name string) bool {

@@ -385,7 +385,7 @@ Cage 界面会按当前软件界面语言自动展示插件的名称与说明（
 
 | 字段 | 说明 |
 | --- | --- |
-| `secrets.hosts` | 1–64 个域名规则：`api.example.com` 只匹配这个名字；`*.example.net` 匹配它下面的任意一级或多级名字，不含 `example.net` 本身；可以加 `:端口`，不写端口只匹配 443。不能是 IP 地址、`localhost` 或 `.local`、`.internal` 等本地名称。这是插件任何密钥能发往的上限，审查时可见 |
+| `secrets.hosts` | 1–64 个域名规则：`api.example.com` 只匹配这个名字；`*.example.net` 只匹配它下面**一级**的名字（`a.example.net`，不含 `a.b.example.net`）；`**.example.net` 匹配下面任意级；两种通配都不含 `example.net` 本身。可以加 `:端口`，不写端口只匹配 443。不能是 IP 地址、`localhost` 或 `.local`、`.internal` 等本地名称；公共后缀（公共后缀列表里的条目，例如 `co.uk`、`github.io`、`workers.dev`、`googleapis.com`）本身和以它为基础的通配都不允许，请写出下面的具体域名。这是插件任何密钥能发往的上限，审查时可见 |
 | `secrets.release` | 可选，默认 `false`。为 `true` 时插件可以申请拿到密钥本身（每个密钥由你确认一次） |
 | `egress` | 可选，默认 `false`。允许插件列出节点、把凭据绑定到节点、在凭据专属的网络命名空间里运行程序 |
 | `oauth` | 可选，最多 8 个登录方式（需要同时声明 `secrets`），见下文「订阅登录」 |
@@ -410,7 +410,9 @@ curl --unix-socket "$PLUGIN_PLATFORM_SOCKET" -H "Authorization: Bearer $PLUGIN_P
 
 `GET /v1/capabilities` 返回 `{"api":1,"plugin","kind","features":[...],"limits":{...}}`。`features` 只列出这台 Cage 支持且清单声明了的：`secrets`、`inject`、`release`、`nodes`、`egress`、`netns`、`events`。`netns` 只在能建立网络命名空间的本地环境里出现。
 
-**安全边界**：环境里 Claude 和插件以同一用户运行，插件能调用的接口 Claude 也可能调用。所以接口本身的设计保证：密钥只能经 Cage 发往你同意过的网站，回来的内容里出现的密钥值被替换；添加或更换密钥必须由你在 Cage 的窗口里输入；交出密钥和首次使用某个节点都要你确认。
+**安全边界**：环境里 Claude 和插件以同一用户运行，插件能调用的接口 Claude 也可能调用。所以接口本身的设计保证：密钥只能经 Cage 发往你同意过的网站，回来的内容里出现的密钥值被替换；添加或更换密钥必须由你在 Cage 的窗口里输入；交出密钥和首次使用某个节点都要你确认。电脑上的外部 Agent 入口可以查看「密钥」页，但不能做任何修改（回答请求、密钥、节点、许可都不行）。环境里以同一用户运行的任何程序都能用 `run` 在某个凭据的专属网络里运行程序：路由 id 是公开的哈希，环境用户本来就有免密码 sudo，这不带来新的权限；专属网络管的是流量走哪条路，不是环境内的访问控制。
+
+环境内插件的套接字名为 `/tmp/.plugin-platform-<目录名>.<随机>.sock`；目录名里不会有点，所以清理旧套接字时不会删到别的插件的。
 
 #### 接口
 
@@ -453,8 +455,9 @@ curl --unix-socket "$PLUGIN_PLATFORM_SOCKET" -H "Authorization: Bearer $PLUGIN_P
 
 - 只发 `https`，主机名和端口要同时符合这个密钥的 `hosts` 和清单当前的 `secrets.hosts`；IP 地址、本地名称、带用户名的地址一律拒绝。方法只能是 GET、HEAD、POST、PUT、PATCH、DELETE、OPTIONS。`timeout` 以秒计，1–3600，默认 300，含流式读取的全部时间。
 - 经凭据绑定的节点（或环境出口）发出，域名也经同一条路解析。**节点不可用时直接失败（`node_offline`），绝不改走环境出口。**
+- 插件给的 `Accept-Encoding`、`Range`、`If-Range` 不会转发：回应要完整、以明文检查是否含有密钥。压缩由 Cage 自己请求并在检查前解压；仍是压缩编码的回应（例如服务商主动返回的 `br`）不会交给插件，而是返回 `upstream_unreachable`。
 - 服务商的回应原样流回：状态码、响应头（去掉逐跳头和 `Set-Cookie`）、正文逐块转发，SSE 不会被攒批；带 `X-Plugin-Upstream: 1`。平台自己的错误不带它，而是带 `X-Plugin-Error: <错误码>` 和 JSON 错误体。不跟随重定向，3xx 原样返回。
-- 回应里出现的密钥值（请求头和正文）都被替换为 `[secret:<句柄>]`。
+- 回应里出现的密钥值（请求头和正文）都被替换为 `[secret:<句柄>]`，包括它的百分号编码形式和在 JSON 字符串里转义后的形式。
 - 插件断开连接时，对服务商的请求一并取消。同一插件最多同时 16 个代发请求。
 
 **交出密钥**：只有在命令行工具等必须拿到值本身时才用。每个密钥第一次交出时由你确认，确认窗口写明交出后在环境里可见；之后直到更换或你收回许可都不再询问。「密钥」页给交出过的密钥标上「环境内可见」。已经交出的值无法收回，请到服务商处作废。主机插件同样需要确认。
@@ -485,7 +488,7 @@ curl --unix-socket "$PLUGIN_PLATFORM_SOCKET" -H "Authorization: Bearer $PLUGIN_P
 { "mode": "node", "node": "<节点 id>", "exec": ["/usr/local/lib/plugin-routes/run", "<路由 id>", "--"] }
 ```
 
-把 `exec` 接在要运行的命令前面，例如 `subprocess.Popen(r["exec"] + ["tool", "login"])`。程序保留调用者的用户、环境变量、当前目录和标准输入输出，只是所有 TCP 连接和域名解析都经这个节点；其他 UDP 不通，IPv6 关闭，系统解析服务的套接字被屏蔽。命名空间没有通往环境出口的路，节点离线时连接失败，不会回落。凭据跟随环境出口时返回 `{"mode":"environment","exec":[]}`，直接运行即可。改绑节点后（收到 `rebound` 事件）请重新获取。命名空间沿用 Claude 账号专属出口的同一套机制，以凭据自己的 id 建立，互不影响。
+把 `exec` 接在要运行的命令前面，例如 `subprocess.Popen(r["exec"] + ["tool", "login"])`。程序保留调用者的用户、环境变量、当前目录和标准输入输出，只是所有 TCP 连接和域名解析都经这个节点；其他 UDP 不通，IPv6 关闭，系统解析服务的套接字被屏蔽。命名空间没有通往环境出口的路，节点离线时连接失败，不会回落。凭据跟随环境出口时返回 `{"mode":"environment","exec":[]}`，直接运行即可。改绑节点后（收到 `rebound` 事件）请重新获取。同一插件同一时间只准备一个专属网络（否则返回 `busy`）；某个节点准备失败后 30 秒内直接返回 `node_offline`，不再尝试，以免拖慢 Claude 账号的专属网络。命名空间沿用 Claude 账号专属出口的同一套机制，以凭据自己的 id 建立，互不影响。
 
 **事件**：`GET /v1/events`（`Accept: text/event-stream`），每 15 秒一行 `: keep-alive`。
 
@@ -535,7 +538,7 @@ data: {"locked":true}
 
 设置里的「密钥」列出每个凭据：所属插件、名称、种类（密钥、仅网络、设置项）、密钥末 4 位、可发往的网站与填入方式、出口节点和是否在线、是否「环境内可见」。可以添加、更换、撤销、改出口、收回交出许可；还列出每个插件可以使用的节点（可收回，收回后绑定到它的凭据立即被切断）和最近 500 条使用记录（时间、插件、句柄、动作、目标网站、结果，不含密钥、路径、查询串或内容）。
 
-密钥值保存在 `plugin-vault.json`（随 Cage 账户加密，Windows 上再用 DPAPI 绑定到当前用户），只在 Cage 解锁时可读；其余信息在 `plugin-credentials.json`，使用记录在 `plugin-vault-usage.jsonl`。卸载插件时它的凭据、节点许可和值一并删除。插件返回给 Claude 或页面的任何内容中，8 个字符以上的密钥值（包括设置里的密钥）都会被替换为 `[secret:<句柄>]`。
+密钥值保存在 `plugin-vault.json`（随 Cage 账户加密，Windows 上再用 DPAPI 绑定到当前用户），只在 Cage 解锁时可读；其余信息在 `plugin-credentials.json`，使用记录在 `plugin-vault-usage.jsonl`。卸载插件时它的凭据、节点许可和值一并删除。插件返回给 Claude 或页面的任何内容中，8 个字符以上的密钥值（包括设置里的密钥、订阅登录的刷新令牌，以及它们的百分号编码和 JSON 转义形式）都会被替换为 `[secret:<句柄>]`。以 base64 等方式编码的二进制内容不在检查范围内。卸载插件时，它所有凭据的专属网络立即断开，还没回答的窗口一并关闭，之后不会再为它保存任何密钥。
 
 ### 工具的命名和说明
 

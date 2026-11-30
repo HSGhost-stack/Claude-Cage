@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/miekg/dns"
@@ -353,6 +354,13 @@ func (s *Server) platformSendRequest(w http.ResponseWriter, r *http.Request, cli
 	}
 	defer resp.Body.Close()
 	s.recordPlatformNodeHealth(c.Node, true)
+	// The transport asked for compression and decompressed what it got. An
+	// answer still encoded (one the provider compressed unasked, or with an
+	// encoding Go does not read) cannot be checked for the key, so it is
+	// not passed on.
+	if encoding := strings.TrimSpace(resp.Header.Get("Content-Encoding")); encoding != "" && !strings.EqualFold(encoding, "identity") {
+		return 0, pluginplatform.Fail(pluginplatform.CodeUpstreamUnreachable, "服务商返回了压缩内容（"+truncateText(encoding, 20)+"），无法检查其中是否含有密钥")
+	}
 	secrets := []pluginplatform.Secret{{Value: value, Placeholder: pluginplatform.Placeholder(handle)}}
 	header := pluginplatform.ResponseHeaders(resp.Header)
 	pluginplatform.RedactHeaders(header, secrets)

@@ -175,7 +175,7 @@ exec env -i HOME="$HOME" USER="$(id -un)" LOGNAME="$(id -un)" SHELL="${SHELL:-/b
 const guestPluginSettingsScript = `umask 077
 mkdir -p "$(dirname "$HOME/$1")"
 cat > "$HOME/$1.env"
-case "$2" in /tmp/.plugin-platform-*-) rm -f -- "$2"*.sock ;; esac`
+case "$2" in /tmp/.plugin-platform-*.) rm -f -- "$2"*.sock ;; esac`
 
 // guestPluginSettingsFile prepends the settings to the arguments of env, as
 // NAME=value words, so the run script needs no parsing of its own.

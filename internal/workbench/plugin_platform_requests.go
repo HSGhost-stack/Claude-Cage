@@ -110,6 +110,23 @@ func (s *Server) pendingPlatformRequests() []platformRequest {
 	return pending
 }
 
+// cancelPlatformRequests refuses every question of the plugin still
+// waiting, as when it is uninstalled.
+func (s *Server) cancelPlatformRequests(plugin string) {
+	p := &s.pluginPlatform
+	p.mu.Lock()
+	var ids []string
+	for id, request := range p.requests {
+		if request.Plugin == plugin {
+			ids = append(ids, id)
+		}
+	}
+	p.mu.Unlock()
+	for _, id := range ids {
+		s.answerPlatformRequest(id, platformAnswer{})
+	}
+}
+
 // answerPlatformRequest passes the user's answer on. It reports whether the
 // question was still waiting.
 func (s *Server) answerPlatformRequest(id string, answer platformAnswer) bool {

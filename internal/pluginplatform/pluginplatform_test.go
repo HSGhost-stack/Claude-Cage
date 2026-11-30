@@ -13,13 +13,15 @@ import (
 )
 
 func TestPatternsAcceptOnlyPublicNames(t *testing.T) {
-	for _, good := range []string{"api.example.com", "*.fal.run", "api.example.com:8443", "a-b.c.io"} {
+	for _, good := range []string{"api.example.com", "*.fal.run", "**.fal.ai", "generativelanguage.googleapis.com", "user.github.io", "*.bbc.co.uk", "api.example.com:8443", "a-b.c.io"} {
 		if _, ok := ParsePattern(good); !ok {
 			t.Errorf("%s refused", good)
 		}
 	}
 	for _, bad := range []string{"", "localhost", "example", "1.2.3.4", "10.1", "*.local", "a.localhost", "svc.internal", "API.example.com",
-		"*.*.example.com", "example.com:0", "example.com:65536", "example.com:08", "https://example.com", "a@b.com", "[::1]", "*.", "*.com.", "x.home.arpa", "-a.com"} {
+		"*.*.example.com", "*.googleapis.com", "***.example.com", "*.**.example.com", "example.com:0",
+		// Public suffixes, ICANN and private, alone or as a wildcard's base.
+		"*.co.uk", "**.co.uk", "co.uk", "*.github.io", "*.workers.dev", "**.com", "github.io", "example.com:65536", "example.com:08", "https://example.com", "a@b.com", "[::1]", "*.", "*.com.", "x.home.arpa", "-a.com"} {
 		if _, ok := ParsePattern(bad); ok {
 			t.Errorf("%s accepted", bad)
 		}
@@ -34,6 +36,7 @@ func TestPatternsAcceptOnlyPublicNames(t *testing.T) {
 
 func TestPatternMatchingAndCover(t *testing.T) {
 	wild, _ := ParsePattern("*.example.com")
+	deep, _ := ParsePattern("**.example.com")
 	exact, _ := ParsePattern("api.example.com")
 	port, _ := ParsePattern("api.example.com:8443")
 	cases := []struct {
@@ -42,7 +45,8 @@ func TestPatternMatchingAndCover(t *testing.T) {
 		port int
 		want bool
 	}{
-		{wild, "a.example.com", 443, true}, {wild, "a.b.example.com", 443, true}, {wild, "example.com", 443, false},
+		{wild, "a.example.com", 443, true}, {wild, "a.b.example.com", 443, false}, {wild, "example.com", 443, false},
+		{deep, "a.example.com", 443, true}, {deep, "a.b.example.com", 443, true}, {deep, "example.com", 443, false},
 		{wild, "badexample.com", 443, false}, {wild, "a.example.com", 80, false},
 		{exact, "api.example.com", 443, true}, {exact, "API.example.com.", 443, true}, {exact, "x.api.example.com", 443, false},
 		{port, "api.example.com", 443, false}, {port, "api.example.com", 8443, true},
@@ -54,10 +58,14 @@ func TestPatternMatchingAndCover(t *testing.T) {
 	}
 	deeper, _ := ParsePattern("*.x.example.com")
 	apex, _ := ParsePattern("example.com")
-	if !wild.Covers(exact) || !wild.Covers(deeper) || !wild.Covers(wild) || wild.Covers(apex) || exact.Covers(wild) || wild.Covers(port) {
-		t.Fatal("cover rules are wrong")
+	two, _ := ParsePattern("a.b.example.com")
+	if !wild.Covers(exact) || wild.Covers(deeper) || wild.Covers(two) || !wild.Covers(wild) || wild.Covers(deep) || wild.Covers(apex) || exact.Covers(wild) || wild.Covers(port) {
+		t.Fatal("one-label wildcard cover rules are wrong")
 	}
-	if AllCovered([]Pattern{exact}, []Pattern{exact, deeper}) || !AllCovered([]Pattern{wild, apex}, []Pattern{exact, apex}) {
+	if !deep.Covers(exact) || !deep.Covers(two) || !deep.Covers(deeper) || !deep.Covers(wild) || !deep.Covers(deep) || deep.Covers(apex) {
+		t.Fatal("any-depth wildcard cover rules are wrong")
+	}
+	if AllCovered([]Pattern{exact}, []Pattern{exact, deeper}) || !AllCovered([]Pattern{wild, apex}, []Pattern{exact, apex}) || AllCovered([]Pattern{wild}, []Pattern{deep}) {
 		t.Fatal("AllCovered is wrong")
 	}
 }
@@ -120,6 +128,11 @@ func TestSendRequestEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 	header := request.OutgoingHeaders(Inject{Type: "header", Name: "authorization"})
+	for _, name := range []string{"Accept-Encoding", "Range", "If-Range"} {
+		if !ForbiddenHeader(name) {
+			t.Errorf("%s may be passed on", name)
+		}
+	}
 	if header.Get("Accept") != "text/event-stream" || header.Get("Authorization") != "" || header.Get("Host") != "" || header.Get("X-Plugin-Request") != "" {
 		t.Fatalf("headers %v", header)
 	}
@@ -166,6 +179,21 @@ func TestRedactorAcrossWritesWithoutDelayingEvents(t *testing.T) {
 	}
 	if RedactString("a short word sk-ABCDEFGH12345", secrets) != "a short word [secret:p/a]" {
 		t.Fatal("RedactString")
+	}
+	// Echoed percent-encoded, as from a query, or escaped in JSON.
+	odd := []Secret{{Value: "k/y+z=<&>\"1234", Placeholder: "[s]"}}
+	for _, echoed := range []string{`?key=k%2Fy%2Bz%3D%3C%26%3E%221234`, `{"key":"k/y+z=\u003c\u0026\u003e\"1234"}`, `{"key":"k/y+z=<&>\"1234"}`, `/k%2Fy+z=%3C&%3E%221234`} {
+		if got := RedactString(echoed, odd); strings.Contains(got, "1234") {
+			t.Errorf("%s redacted to %s", echoed, got)
+		}
+	}
+	var streamed bytes.Buffer
+	r = NewRedactor(&streamed, odd)
+	r.Write([]byte(`{"echo":"k%2Fy%2Bz%3D`))
+	r.Write([]byte(`%3C%26%3E%221234"}`))
+	r.Flush()
+	if strings.Contains(streamed.String(), "1234") {
+		t.Fatalf("streamed encoded echo %s", streamed.String())
 	}
 	header := http.Header{"X-Echo": {"Bearer sk-ABCDEFGH12345"}}
 	RedactHeaders(header, secrets)

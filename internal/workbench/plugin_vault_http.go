@@ -168,11 +168,11 @@ func (s *Server) pluginVaultMutation(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input, 64<<10) {
 		return
 	}
-	// Questions plugins put to the user are answered by the user. The
-	// agent adapter reaches every other action here, as the user's own
-	// host-side tool; it is told to leave these to the person.
-	if r.Header.Get(jobInitiatorHeader) == jobInitiatorAgent && (input.Action == "answer" || input.Action == "add" || input.Action == "rotate") {
-		http.Error(w, "插件的确认与密钥只能由用户在 Cage 窗口中处理", http.StatusForbidden)
+	// Every change here is the user's: answering a plugin, keys, nodes,
+	// approvals. The agent adapter may read the page but changes none of it;
+	// actions open to it would be listed here, and there are none.
+	if r.Header.Get(jobInitiatorHeader) == jobInitiatorAgent && !pluginVaultAgentActions[input.Action] {
+		http.Error(w, "密钥、节点与插件的确认只能由用户在 Cage 窗口中处理", http.StatusForbidden)
 		return
 	}
 	result, err := s.mutatePluginVault(r.Context(), input)
@@ -182,6 +182,10 @@ func (s *Server) pluginVaultMutation(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonReply(w, result)
 }
+
+// pluginVaultAgentActions are the actions of the 「密钥」 page the agent
+// adapter may take: none.
+var pluginVaultAgentActions = map[string]bool{}
 
 func (s *Server) mutatePluginVault(ctx context.Context, input pluginVaultInput) (map[string]any, error) {
 	ok := map[string]any{"ok": true}
@@ -329,6 +333,11 @@ func (s *Server) pluginViewRequestSecret(w http.ResponseWriter, r *http.Request)
 		Secret platformSecretInput `json:"secret"`
 	}
 	if !readJSON(w, r, &input, 64<<10) {
+		return
+	}
+	// A page is the user's; the agent adapter does not open windows for it.
+	if r.Header.Get(jobInitiatorHeader) == jobInitiatorAgent {
+		http.Error(w, "只有插件页面可以请求添加密钥", http.StatusForbidden)
 		return
 	}
 	manifest, found := s.platformManifestOf(input.Plugin)
