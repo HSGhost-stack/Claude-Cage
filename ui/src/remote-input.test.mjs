@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { webcrypto } from "node:crypto";
 import { translate } from "./message-catalog.mjs";
+import { shortcutKey } from "./platform.mjs";
 import { caretPollDelay, caretPollFast, caretFreshFor } from "./caret-poll.mjs";
 const source = readFileSync(
   new URL("./remote-input.js", import.meta.url),
@@ -74,6 +75,7 @@ function fixture(native = false, browserComposition = false, options = {}) {
     caretPollFast,
     caretFreshFor,
     translate,
+    shortcutKey,
     Promise,
     Map,
     Set,
@@ -297,6 +299,71 @@ test("a desktop uses its scoped clipboard and preserves held Control during past
     assert.equal(synced, 1);
     assert.equal(f.reads(), 0);
     assert.ok(!f.keys.some(([sym, , down]) => sym === 0xffe3 && down === false));
+  } finally { f.controller.dispose(); }
+});
+
+test("browser paste synchronizes the clipboard on the Russian keyboard layout", async () => {
+  let synced = 0;
+  const f = fixture(true, false, {
+    clipboardActive: () => true,
+    syncClipboard: async () => { synced++; },
+  });
+  try {
+    f.setMode("native");
+    const event = f.key("keydown", "М", "KeyV", { ctrlKey: true, shiftKey: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(synced, 1);
+    assert.equal(event.defaultPrevented, true);
+    assert.ok(f.keys.some(([sym, code, down]) => sym === 0x76 && code === "KeyV" && down));
+  } finally { f.controller.dispose(); }
+});
+
+test("web workbench reads the clipboard for non-Latin paste without a native bridge", async () => {
+  const f = fixture(false);
+  try {
+    const e = f.key("keydown", "м", "KeyV", {ctrlKey:true});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(e.defaultPrevented, true);
+    assert.equal(f.reads(), 1);
+    assert.deepEqual(f.pastes, ["中文🙂"]);
+  } finally { f.controller.dispose(); }
+});
+
+test("browser paste keeps Shift after clipboard synchronization", async () => {
+  let finishSync;
+  const sync = new Promise(resolve => { finishSync = resolve; });
+  const f = fixture(true, false, {
+    clipboardActive: () => true,
+    syncClipboard: () => sync,
+  });
+  try {
+    f.setMode("native");
+    f.key("keydown", "Shift", "ShiftLeft", { shiftKey: true });
+    f.key("keydown", "V", "KeyV", { ctrlKey: true, shiftKey: true });
+    f.key("keyup", "Shift", "ShiftLeft");
+    finishSync();
+    await new Promise(resolve => setImmediate(resolve));
+    const pasteIndex = f.keys.findIndex(([sym, code, down]) => sym === 0x76 && code === "KeyV" && down);
+    assert.ok(pasteIndex > 0);
+    const shifts = f.keys.slice(0, pasteIndex).filter(([, code]) => code === "ShiftLeft");
+    assert.deepEqual(shifts.at(-1), [0xffe1, "ShiftLeft", true]);
+    assert.ok(f.keys.slice(pasteIndex).some(([, code, down]) => code === "ShiftLeft" && !down));
+  } finally { f.controller.dispose(); }
+});
+
+test("the browser handles Ctrl+C and Ctrl+X on the Russian keyboard layout", () => {
+  const f = fixture(true, false, { clipboardActive: () => true });
+  try {
+    f.setMode("native");
+    for (const [cyrillic, code, expected] of [["с", "KeyC", 0x63], ["ч", "KeyX", 0x78]]) {
+      const event = f.key("keydown", cyrillic, code, { ctrlKey: true });
+      assert.equal(event.defaultPrevented, true);
+      assert.ok(f.keys.some(([sym, physical, down]) => sym === expected && physical === code && down));
+      f.key("keyup", cyrillic, code);
+    }
+    const beforeAltGr = f.keys.length;
+    f.key("keydown", "с", "KeyC", { ctrlKey: true, altKey: true });
+    assert.equal(f.keys.length, beforeAltGr, "AltGr must not send a guest copy chord");
   } finally { f.controller.dispose(); }
 });
 

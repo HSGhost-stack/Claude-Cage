@@ -1,6 +1,7 @@
 import { getKeycode, getKeysym } from "../.generated/novnc/core/input/util.js";
 import { api, writeClipboard, nativeAvailable, native } from "./api";
 import { translate } from "./message-catalog.mjs";
+import { shortcutKey } from "./platform.mjs";
 import { caretPollDelay, caretPollFast, caretFreshFor } from "./caret-poll.mjs";
 import {
   readClipboardContent,
@@ -688,9 +689,7 @@ export function installRemoteInput(
           event.metaKey &&
           /^Key[A-Z]$/.test(code) &&
           !/^[a-z]$/i.test(event.key),
-        key = malformedCommandLetter
-          ? code[3].toLowerCase()
-          : event.key.toLowerCase();
+        key = malformedCommandLetter ? code[3].toLowerCase() : shortcutKey(event, code);
       if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) physical.add(code);
       if (event.key === "Shift") {
         const sym = getKeysym(event);
@@ -735,7 +734,7 @@ export function installRemoteInput(
         event.stopImmediatePropagation();
         handled.add(code);
         if (key === "v") {
-          if (nativeAvailable()) {
+          if (nativeAvailable() || event.key.toLowerCase() !== "v") {
             event.preventDefault();
             void readAndPaste(event.shiftKey);
           } else {

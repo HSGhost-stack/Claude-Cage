@@ -1,4 +1,4 @@
-import { isMac, terminalModifier } from "./platform.mjs";
+import { isMac, terminalModifier, shortcutKey } from "./platform.mjs";
 import { terminalZoomAction } from "./workbench-shortcuts.mjs";
 import React, {
   useEffect,
@@ -615,15 +615,15 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
         return false;
       }
       if (event.type !== "keydown") return true;
+      const key = shortcutKey(event);
       const claudeImagePaste = ((session.terminalKind || session.kind) === "claude" || session.cli_session_id) &&
-        event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "v";
+        event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && key === "v";
       if (claudeImagePaste && nativeAvailable()) {
         event.preventDefault();
         receive(readClipboardContent());
         return false;
       }
       if (!terminalModifier(event)) return true;
-      const key = event.key.toLowerCase();
       if (key === "c") {
         event.preventDefault();
         copySelection();
