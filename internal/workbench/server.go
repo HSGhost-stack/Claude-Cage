@@ -165,6 +165,9 @@ type Server struct {
 	clientBridge    serverClientPluginBridge
 	// pluginSettingsMu serializes reading and writing plugin-settings.json.
 	pluginSettingsMu sync.Mutex
+	// pluginPlatform serves the plugin platform API: the secret vault and
+	// per-credential node egress. See plugin_platform.go.
+	pluginPlatform pluginPlatformState
 	// defaultPluginsMu serializes reading and writing default-plugins.json.
 	defaultPluginsMu sync.Mutex
 	// draftStoreOverride stands in for the guest extension-submissions folder in tests.
@@ -481,6 +484,10 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/vault", s.vaultList)
 	mux.HandleFunc("POST /api/vault", s.vaultMutation)
 	mux.HandleFunc("POST /api/vault/browser", s.vaultBrowser)
+	mux.HandleFunc("GET /api/plugin-vault", s.pluginVaultList)
+	mux.HandleFunc("POST /api/plugin-vault", s.pluginVaultMutation)
+	mux.HandleFunc("GET /api/plugin-vault/requests", s.pluginVaultRequests)
+	mux.HandleFunc("POST /api/plugin-vault/view-request", s.pluginViewRequestSecret)
 	mux.HandleFunc("GET /api/account", s.accountStatus)
 	mux.HandleFunc("POST /api/account/{action}", s.accountAction)
 	mux.HandleFunc("GET /api/settings", s.getSettings)

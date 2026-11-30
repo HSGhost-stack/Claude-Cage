@@ -30,6 +30,8 @@ type Contributes struct {
 	DesktopApps []DesktopApp `json:"desktopApps,omitempty"`
 	// Accounts are applications whose accounts Cage keeps. See AccountsApp.
 	Accounts []AccountsApp `json:"accounts,omitempty"`
+	// Platform asks for the plugin platform API. See Platform.
+	Platform *Platform `json:"platform,omitempty"`
 }
 
 // Setting is a value the user enters for the plugin, such as an address or
@@ -391,6 +393,9 @@ func (m *Manifest) check() error {
 	if err := m.checkAccounts(); err != nil {
 		return err
 	}
+	if err := m.checkPlatform(); err != nil {
+		return err
+	}
 	if len(m.Contributes.Settings) > 0 {
 		if floor, ok := engineFloor(m.Engines.Cage); !ok || slices.Compare(floor[:], settingsSince[:]) < 0 {
 			return fmt.Errorf("settings need engines.cage of at least %d.%d.%d", settingsSince[0], settingsSince[1], settingsSince[2])
@@ -450,6 +455,9 @@ func (m Manifest) requiredEngineFloor() [3]int {
 		}
 		if len(m.Contributes.Accounts) > 0 {
 			bump(accountsSince)
+		}
+		if m.Contributes.Platform != nil {
+			bump(platformSince)
 		}
 	}
 	if len(m.Roles) > 0 {

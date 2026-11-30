@@ -2,7 +2,8 @@ import { MobilePairSettings } from "./mobile-pair-settings";
 import { ArchivedSessions } from "./cli-sessions";
 import { Smartphone } from "lucide-react";
 import { PasswordVaultSettings } from "./password-vault";
-import { KeyRound } from "lucide-react";
+import { PluginSecretSettings } from "./plugin-secrets";
+import { KeyRound, LockKeyhole } from "lucide-react";
 import { InlineSelect } from "./inline-select";
 import { LanguageSettings } from "./language-settings";
 import { clientKeyboard, isRemoteClient, saveClientKeyboard } from "./client-context.mjs";
@@ -51,6 +52,7 @@ const sectionGroups = [
   [
     ["account", "账户", UserRound],
     ["vault", "密码保险箱", KeyRound],
+    ["plugin-secrets", "密钥", LockKeyhole],
     ["archived-sessions", "已归档会话", Archive],
   ],
   [
@@ -297,6 +299,7 @@ export function SettingsPanel({
           {section === "about" && <AboutSettings />}
           {section === "archived-sessions" && <ArchivedSessions ready={status.ready && !busy} />}
           {section === "vault" && <PasswordVaultSettings onConfirm={onConfirm} onDirty={setAccountDirty} />}
+          {section === "plugin-secrets" && <PluginSecretSettings onConfirm={onConfirm} />}
           {section === "account" && <AccountSettings busy={busy} onDirty={setAccountDirty} onConfirm={onConfirm} />}
           <fieldset className="settings-fields" disabled={busy && !(section === "project" && status.storage_recovery?.required)}>
             {section === "mobile" && (isRemoteClient()

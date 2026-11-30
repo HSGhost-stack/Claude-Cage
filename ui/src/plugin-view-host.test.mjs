@@ -116,3 +116,23 @@ test("malformed messages, notifications, unknown methods and floods are answered
   releases.at(-1)({ tools: [] });
   assert.deepEqual((await again).result, { tools: [] });
 });
+
+test("ui/requestSecret gives the page a handle only, and maps refusals to page errors", async () => {
+  const asked = [];
+  const replies = [{ handle: "mesh/fal-1", created: true, value: "never-passed-on" }, { error: { code: "user_cancelled", message: "cancelled" } }, { error: { code: "host_not_allowed", message: "no" } }];
+  const page = host({ requestSecret: async params => { asked.push(params); return replies.shift(); } });
+  await page.handle(request(1, "ui/initialize", { protocolVersion: 1 }));
+  const added = await page.handle(request(2, "ui/requestSecret", { label: "fal", hosts: ["fal.run"], inject: { type: "header", name: "Authorization" } }));
+  assert.deepEqual(added.result, { handle: "mesh/fal-1", created: true });
+  assert.deepEqual(asked[0].hosts, ["fal.run"]);
+  const cancelled = await page.handle(request(3, "ui/requestSecret", {}));
+  assert.equal(cancelled.error.code, ERRORS.denied);
+  assert.equal(cancelled.error.data.code, "user_cancelled");
+  const refused = await page.handle(request(4, "ui/requestSecret", {}));
+  assert.equal(refused.error.code, ERRORS.notAllowed);
+  const bad = await page.handle(request(5, "ui/requestSecret", { label: 3 }));
+  assert.equal(bad.error.code, ERRORS.invalidParams);
+  const without = host();
+  await without.handle(request(1, "ui/initialize", { protocolVersion: 1 }));
+  assert.equal((await without.handle(request(2, "ui/requestSecret", {}))).error.code, ERRORS.notAllowed);
+});

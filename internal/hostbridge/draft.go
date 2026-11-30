@@ -126,6 +126,10 @@ func TranslateDraftManifest(draft DraftManifest, overrideKind, minEngine string)
 		if floor, ok := engineFloor(minEngine); (len(draft.Contributes.Accounts) > 0 || len(draft.Roles) > 0) && (!ok || slices.Compare(floor[:], accountsSince[:]) < 0) {
 			minEngine = fmt.Sprintf(">=%d.%d.%d", accountsSince[0], accountsSince[1], accountsSince[2])
 		}
+		// The platform API needs the first version that serves it.
+		if floor, ok := engineFloor(minEngine); draft.Contributes.Platform != nil && (!ok || slices.Compare(floor[:], platformSince[:]) < 0) {
+			minEngine = fmt.Sprintf(">=%d.%d.%d", platformSince[0], platformSince[1], platformSince[2])
+		}
 	}
 	platforms := draft.Platforms
 	if kind == KindGuest {

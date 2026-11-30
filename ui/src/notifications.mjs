@@ -26,8 +26,13 @@ export function normalizeNotificationPreferences(raw) {
 // from Claude fail meanwhile.
 export const hostChannelDownKind = "host_channel_down";
 
+// A plugin waits for the user in Cage's own window: a secret to add, a node
+// or a release to allow. It is told whatever the settings say, as nothing
+// happens until the user answers.
+export const pluginRequestKind = "plugin_request";
+
 export function notificationModeForEvent(prefs, kind) {
-  if (kind === hostChannelDownKind) return "always";
+  if (kind === hostChannelDownKind || kind === pluginRequestKind) return "always";
   const normalized = normalizeNotificationPreferences(prefs);
   if (kind === "turn_completed") return normalized.turn_completion;
   if (kind === "approval_requested") return normalized.approval;
@@ -53,6 +58,9 @@ export function buildNotificationContent(event, tr = (text, ...values) =>
       title: tr("与电脑工具的连接中断"),
       body: tr("第 {0} 段不通，自动恢复超过 1 分钟仍未成功。可在插件页重新加载，或重启环境。", Number(event.segment) || "?"),
     };
+  }
+  if (event?.kind === pluginRequestKind) {
+    return { title: tr("插件等待你的确认"), body: tr("请回到 Cage 窗口处理插件的请求") };
   }
   if (event?.kind === "approval_requested") {
     return {

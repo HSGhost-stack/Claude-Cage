@@ -701,6 +701,7 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		_ = s.recordHostPluginOn(body.Remove, true)
 		_ = s.hostGrantStore().revokePlugin(body.Remove)
 		s.forgetPluginSettings(body.Remove)
+		s.forgetPluginCredentials(body.Remove)
 		s.forgetPluginOrigin(body.Remove)
 		s.markDefaultPluginDismissed(body.Remove, true)
 	}

@@ -373,25 +373,34 @@ func (e scrubbedError) Unwrap() error { return e.cause }
 // ScrubResult scrubs a tool's result in place: its text, embedded resources
 // and structured content. Images are passed on as they are.
 func (s *Scrubber) ScrubResult(result *mcp.CallToolResult) {
-	if s == nil || result == nil {
+	if s == nil {
+		return
+	}
+	MapResultText(result, s.Scrub)
+}
+
+// MapResultText applies change, in place, to the text of a tool's result:
+// its text, embedded resources, links and structured content.
+func MapResultText(result *mcp.CallToolResult, change func(string) string) {
+	if result == nil {
 		return
 	}
 	for _, content := range result.Content {
 		switch c := content.(type) {
 		case *mcp.TextContent:
-			c.Text = s.Scrub(c.Text)
+			c.Text = change(c.Text)
 		case *mcp.EmbeddedResource:
 			if c.Resource != nil {
-				c.Resource.Text = s.Scrub(c.Resource.Text)
-				c.Resource.URI = s.Scrub(c.Resource.URI)
+				c.Resource.Text = change(c.Resource.Text)
+				c.Resource.URI = change(c.Resource.URI)
 			}
 		case *mcp.ResourceLink:
-			c.URI = s.Scrub(c.URI)
+			c.URI = change(c.URI)
 		}
 	}
 	if result.StructuredContent != nil {
 		if raw, err := json.Marshal(result.StructuredContent); err == nil {
-			if clean, changed := mapJSONStrings(raw, s.Scrub); changed {
+			if clean, changed := mapJSONStrings(raw, change); changed {
 				result.StructuredContent = clean
 			}
 		}
@@ -400,20 +409,27 @@ func (s *Scrubber) ScrubResult(result *mcp.CallToolResult) {
 
 // scrubPrompt scrubs the text of a prompt a plugin returned, in place.
 func (s *Scrubber) scrubPrompt(result *mcp.GetPromptResult) {
-	if s == nil || result == nil {
+	if s == nil {
 		return
 	}
-	result.Description = s.Scrub(result.Description)
+	mapPromptText(result, s.Scrub)
+}
+
+func mapPromptText(result *mcp.GetPromptResult, change func(string) string) {
+	if result == nil {
+		return
+	}
+	result.Description = change(result.Description)
 	for _, message := range result.Messages {
 		if message == nil {
 			continue
 		}
 		switch c := message.Content.(type) {
 		case *mcp.TextContent:
-			c.Text = s.Scrub(c.Text)
+			c.Text = change(c.Text)
 		case *mcp.EmbeddedResource:
 			if c.Resource != nil {
-				c.Resource.Text = s.Scrub(c.Resource.Text)
+				c.Resource.Text = change(c.Resource.Text)
 			}
 		}
 	}

@@ -75,6 +75,7 @@ export function PluginView({ plugin, view, visible = true, presentation, onResiz
       saveState: state => saveState(key, state),
       resize: next => actions.current.onResize?.(next),
       theme: currentTheme,
+      requestSecret: secret => api("/plugin-vault/view-request", { plugin, secret }),
     });
     const receive = event => {
       if (!frame.current || event.source !== frame.current.contentWindow) return;

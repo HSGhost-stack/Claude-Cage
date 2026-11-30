@@ -174,7 +174,8 @@ exec env -i HOME="$HOME" USER="$(id -un)" LOGNAME="$(id -un)" SHELL="${SHELL:-/b
 // run script reads the settings from. Only the user can read it.
 const guestPluginSettingsScript = `umask 077
 mkdir -p "$(dirname "$HOME/$1")"
-cat > "$HOME/$1.env"`
+cat > "$HOME/$1.env"
+case "$2" in /tmp/.plugin-platform-*-) rm -f -- "$2"*.sock ;; esac`
 
 // guestPluginSettingsFile prepends the settings to the arguments of env, as
 // NAME=value words, so the run script needs no parsing of its own.
@@ -386,6 +387,13 @@ func (s *Server) guestPluginCommand(ctx context.Context, manifest hostbridge.Man
 	if err != nil {
 		return nil, err
 	}
+	// A plugin that declares platform reaches the API through a socket its
+	// own session forwards; see plugin_platform.go.
+	platformEnv, forward, err := s.pluginPlatformEnv(manifest)
+	if err != nil {
+		return nil, fmt.Errorf("starting the platform API: %w", err)
+	}
+	env = append(env, platformEnv...)
 	var extra map[string][]byte
 	if manifest.Name == cagePluginName {
 		extra = map[string][]byte{"market-catalog.json": s.guestMarketCatalogJSON(ctx)}
@@ -407,7 +415,13 @@ func (s *Server) guestPluginCommand(ctx context.Context, manifest hostbridge.Man
 	}
 	settings := "0"
 	if len(env) > 0 {
-		write := s.sshCommand(prepare, "-T", s.sshTarget(), "--", "sh -c "+shellQuote(guestPluginSettingsScript)+" sh "+shellQuote(folder))
+		// Sockets an earlier run of the plugin left are removed, so a new
+		// forward can be made; the old run's token no longer works anyway.
+		stale := ""
+		if forward != "" {
+			stale = guestPluginSocketGlob(manifest.Name)
+		}
+		write := s.sshCommand(prepare, "-T", s.sshTarget(), "--", "sh -c "+shellQuote(guestPluginSettingsScript)+" sh "+shellQuote(folder)+" "+shellQuote(stale))
 		// Values travel on standard input, never on a command line.
 		write.Stdin = strings.NewReader(guestPluginSettingsFile(env))
 		if output, err := write.CombinedOutput(); err != nil {
@@ -421,5 +435,9 @@ func (s *Server) guestPluginCommand(ctx context.Context, manifest hostbridge.Man
 	}
 	// Not tied to ctx, which ends with the call that starts the program: the
 	// plugin's own Close ends it.
+	if forward != "" {
+		args := append([]string{"-T"}, guestPluginForwardFlags(forward)...)
+		return s.sshCommandWithForwarding(s.lifetimeContext(), append(args, s.sshTarget(), "--", line)...), nil
+	}
 	return s.sshCommand(s.lifetimeContext(), "-T", s.sshTarget(), "--", line), nil
 }

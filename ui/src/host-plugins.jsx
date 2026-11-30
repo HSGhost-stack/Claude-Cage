@@ -1305,7 +1305,7 @@ function SettingsPage({ model, status, onConfirm }) {
 }
 
 const fileStatusNames = { added: "新增", removed: "已删除", changed: "已修改" };
-const surfaceNames = { settings: "设置项", openUrls: "页面可打开的网址", desktopApps: "桌面应用", proxy: "转接的服务" };
+const surfaceNames = { settings: "设置项", openUrls: "页面可打开的网址", desktopApps: "桌面应用", proxy: "转接的服务", platform: "密钥" };
 
 // DraftFileBody shows a draft's file: as a line diff against the installed
 // version when that differs, whole otherwise or when either is too long.

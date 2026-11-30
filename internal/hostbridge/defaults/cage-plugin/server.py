@@ -104,7 +104,9 @@ Required fields:
 - `description`: concise one-sentence functional summary.
 - `target`: `"workspace"` (the default; runs beside the current session without a confirmation per call) or `"local"` (for tools that need the user's desktop apps, screen or input; the user confirms each call).
 - `permissions`: array of required capabilities from `["files", "commands", "screen", "input", "network"]`, or `[]`.
-- `contributes`: object containing `mcpServers` (at most 1 server), optional `views`, optional `settings`, and optional `accounts`.
+- `contributes`: object containing `mcpServers` (at most 1 server), optional `views`, optional `settings`, optional `accounts`, and optional `platform`.
+
+For API keys, prefer the vault over `secret` settings: declare `contributes.platform` and let the app keep the key and fill it into each request, so the key never reaches the workspace. The same declaration lets each credential use its own proxy node. See the `platform` topic.
 
 To let the user keep several accounts of another app (a desktop or terminal assistant app), write an account adapter: see the `accounts` topic.
 
@@ -267,6 +269,63 @@ Declare up to 20 user-configurable settings. Values are passed to your MCP serve
 ```
 - `type`: `"string"`, `"secret"` (encrypted at rest, cannot have `default`), `"boolean"` (`"true"`/`"false"`), or `"choice"` (requires 1..20 unique `choices`).
 - `env`: `^[A-Z][A-Z0-9_]{0,63}$`, unique per extension, cannot be `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `LANG`, `LC_ALL`, `TZ`, or start with `LD_` / `DYLD_`.
+
+A `secret` setting is handed to the program as an environment variable, so for a plugin with target `"workspace"` it is readable in the workspace. For API keys use the vault instead: see the `platform` topic.
+""",
+    "platform": """# Secret Vault & Per-Credential Egress (`contributes.platform`)
+
+The app can keep a plugin's API keys in its vault on the user's computer and fill them into requests there, so the plugin (and the workspace) holds only a name such as `my-plugin/key-1`. It can also send each credential's traffic through a proxy node of its own. Nothing here is specific to one plugin.
+
+```json
+"contributes": {
+  "mcpServers": [{"id": "main", "command": ["python3", "server.py"]}],
+  "platform": {
+    "secrets": {"hosts": ["api.example.com", "*.example.net"], "release": false},
+    "egress": true
+  }
+}
+```
+- `secrets.hosts`: 1-64 host patterns, the most any of the plugin's keys may ever be sent to. `api.example.com` matches that name; `*.example.net` matches names below it, not `example.net`; add `:port` for a port other than 443. No IP addresses or local names.
+- `secrets.release`: optional; lets the plugin ask for a key's value itself (the user approves each key once). Avoid it unless a program truly needs the value.
+- `egress`: optional; lets the plugin list proxy nodes, bind a credential to one, and run a program whose traffic goes only through that node.
+- The installed plugin needs app version 0.2.5 or later. A change to `platform` always goes back to the user's review.
+
+## Reaching the API
+The program receives `PLUGIN_PLATFORM_TOKEN` and `PLUGIN_PLATFORM_URL`; with target `"workspace"` also `PLUGIN_PLATFORM_SOCKET`, a Unix socket to connect to (send HTTP with `Host: platform.invalid`). Send `Authorization: Bearer <token>`. Without these variables the app does not offer the API: fall back to the plugin's own storage, so the plugin also runs on its own.
+
+```python
+import http.client, json, os, socket
+class Conn(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.connect(os.environ["PLUGIN_PLATFORM_SOCKET"])
+def api(method, path, body=None, headers=None):
+    c = Conn("platform.invalid", timeout=660)
+    c.request(method, path, json.dumps(body) if body is not None else None,
+              {"Authorization": "Bearer " + os.environ["PLUGIN_PLATFORM_TOKEN"], **(headers or {})})
+    return c.getresponse()
+```
+
+## Endpoints (all under `/v1`)
+- `GET /capabilities` -> `{"api": 1, "features": [...]}`: `secrets`, `inject`, `release`, `nodes`, `egress`, `netns`, `events` as declared and supported.
+- `POST /secrets/request` `{"id"?, "label", "hint"?, "hosts": [...], "inject": {...}, "node"?}` opens the app's own add-key window (the user types the value there; the call waits up to 10 minutes) -> `{"handle", "created"}`. `inject` is `{"type": "header", "name": "Authorization", "prefix": "Bearer "}`, `{"type": "query", "name": "key"}` or `{"type": "json", "field": "api_key"}`. With an existing `id` the window replaces the value only. A view can do the same with the page method `ui/requestSecret`.
+- `POST /http`: send a request without the key. Header `X-Plugin-Request` = base64url of `{"credential": "key-1", "method": "POST", "url": "https://api.example.com/v1/x", "headers": {...}, "timeout": 600}`; the body is passed on as it is. The app fills the key in, sends it through the credential's node and streams the answer back (Server-Sent Events arrive as they come), with the key's value replaced by `[secret:<handle>]`. A failure of the app itself carries `X-Plugin-Error: <code>`; the provider's own answer carries `X-Plugin-Upstream: 1`. Redirects are returned, not followed.
+- `GET /nodes` -> `{"nodes": [{"id", "name", "region", "online", "environment"}]}`.
+- `PUT /credentials/{id}` `{"label"}` makes a network-only credential (for a login that lives in the workspace). `PUT /credentials/{id}/node` `{"node": "<id>" or ""}` binds it; the first use of each node asks the user.
+- `POST /credentials/{id}/netns` `{}` -> `{"mode": "node", "exec": [...]}`: run `exec + [program, args...]` and all its traffic goes through the node, never elsewhere. `{"mode": "environment", "exec": []}`: run it directly.
+- `POST /secrets/{id}/release` -> `{"value"}` (needs `release`; asks the user once per key).
+- `POST /oauth/login` `{"recipe", "id"?, "label"?, "hosts": [...], "inject"?, "node"?}` -> `{"handle", "created"}`: sign in to a provider's subscription. Needs a recipe in `platform.oauth` (see below). The app shows its window, opens the provider's sign-in page in the user's browser on the computer, takes the redirect there, and keeps the access and refresh tokens. Use the handle with `POST /http` like any key (`inject` defaults to `Authorization: Bearer`); the app refreshes the token when it is about to expire, or once when the provider answers 401, and retries. When refreshing fails the error is `relogin_required`: call `/oauth/login` again with the same `id`. The refresh token never leaves the computer; `release` gives the access token only.
+
+## OAuth recipes (`platform.oauth`, needs `platform.secrets`)
+```json
+"oauth": [{"id": "vendor", "title": "Vendor", "authorizeUrl": "https://auth.example.com/oauth/authorize", "tokenUrl": "https://auth.example.com/oauth/token",
+  "clientId": "app_123", "scopes": ["openid", "offline_access"], "redirect": {"host": "localhost", "port": 1455, "path": "/auth/callback"},
+  "authorizeParams": {"prompt": "login"}, "tokenFormat": "form"}]
+```
+PKCE (S256) is always used unless `"pkce": false`. `redirect.port` 0 takes any free port, for providers that accept any loopback port; otherwise give the port the provider registered. `clientSecret` only for providers whose desktop clients ship one. `tokenFormat` is `form` (default) or `json`.
+- `GET /credentials`, `GET`/`DELETE /credentials/{id}`; `GET /events` (Server-Sent Events: `node` online/offline, `credential` revoked/rotated/rebound/..., `lock`).
+
+Error bodies are `{"error": {"code", "message"}}`. Branch on `code`: `relogin_required` (sign in again), `node_offline` (the bound node is down; nothing fell back to another way out: switch to the next account), `node_not_approved`, `host_not_allowed`, `url_not_allowed`, `vault_locked`, `user_cancelled`, `user_denied`, `approval_timeout`, `not_found`, `not_supported`, `busy`, `upstream_unreachable`, `upstream_timeout`, `egress_closed`, `netns_failed`.
 """,
 }
 
@@ -308,7 +367,7 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "topic": {
                     "type": "string",
-                    "enum": ["overview", "mcp", "view", "settings", "search", "proxy", "accounts"],
+                    "enum": ["overview", "mcp", "view", "settings", "search", "proxy", "accounts", "platform"],
                     "description": "Optional section to read. Omit for the full guide.",
                 }
             },
@@ -1405,6 +1464,51 @@ def account_tools_needed(manifest: dict[str, Any]) -> set[str]:
     return needed
 
 
+def validate_platform(platform: Any) -> list[str]:
+    """Checks the shape of contributes.platform; the app checks the rest."""
+    if platform is None:
+        return []
+    if not isinstance(platform, dict):
+        return ["contributes.platform must be an object"]
+    errors: list[str] = []
+    unknown = sorted(set(platform.keys()) - {"secrets", "egress", "oauth"})
+    if unknown:
+        errors.append(f"contributes.platform has unknown fields: {', '.join(unknown)}")
+    if "egress" in platform and not isinstance(platform["egress"], bool):
+        errors.append("contributes.platform.egress must be true or false")
+    secrets = platform.get("secrets")
+    if secrets is not None:
+        if not isinstance(secrets, dict):
+            errors.append("contributes.platform.secrets must be an object")
+        else:
+            unknown = sorted(set(secrets.keys()) - {"hosts", "release"})
+            if unknown:
+                errors.append(f"contributes.platform.secrets has unknown fields: {', '.join(unknown)}")
+            hosts = secrets.get("hosts")
+            if not isinstance(hosts, list) or not 1 <= len(hosts) <= 64 or not all(isinstance(h, str) and h for h in hosts):
+                errors.append("contributes.platform.secrets.hosts must list 1 to 64 host patterns such as api.example.com or *.example.com")
+            if "release" in secrets and not isinstance(secrets["release"], bool):
+                errors.append("contributes.platform.secrets.release must be true or false")
+    oauth = platform.get("oauth")
+    if oauth is not None:
+        if not isinstance(oauth, list) or not 1 <= len(oauth) <= 8 or not all(isinstance(r, dict) for r in oauth):
+            errors.append("contributes.platform.oauth must list 1 to 8 sign-in recipes")
+        else:
+            allowed = {"id", "title", "authorizeUrl", "tokenUrl", "clientId", "clientSecret", "scopes", "pkce", "redirect", "authorizeParams", "tokenFormat"}
+            for idx, recipe in enumerate(oauth):
+                unknown = sorted(set(recipe.keys()) - allowed)
+                if unknown:
+                    errors.append(f"contributes.platform.oauth[{idx}] has unknown fields: {', '.join(unknown)}")
+                missing = [k for k in ("id", "title", "authorizeUrl", "tokenUrl", "clientId", "redirect") if k not in recipe]
+                if missing:
+                    errors.append(f"contributes.platform.oauth[{idx}] is missing: {', '.join(missing)}")
+        if secrets is None:
+            errors.append("contributes.platform.oauth needs contributes.platform.secrets: its hosts bound where the tokens are sent")
+    if secrets is None and platform.get("egress") is not True:
+        errors.append("contributes.platform asks for nothing: declare secrets, egress or both")
+    return errors
+
+
 def validate_manifest_dict(data: Any, expected_name: str) -> tuple[list[str], list[str], dict[str, Any] | None]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -1473,10 +1577,12 @@ def validate_manifest_dict(data: Any, expected_name: str) -> tuple[list[str], li
         errors.append("contributes must be an object")
         return errors, warnings, None
 
-    allowed_contributes = {"mcpServers", "views", "settings", "accounts"}
+    allowed_contributes = {"mcpServers", "views", "settings", "accounts", "platform"}
     unknown_c = sorted(set(contributes.keys()) - allowed_contributes)
     if unknown_c:
         errors.append(f"contributes contains unknown fields: {', '.join(unknown_c)}")
+
+    errors.extend(validate_platform(contributes.get("platform")))
 
     servers = contributes.get("mcpServers") or []
     views = contributes.get("views") or []

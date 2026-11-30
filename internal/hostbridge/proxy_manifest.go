@@ -85,8 +85,8 @@ func (m Manifest) checkProxy(server MCPServer) error {
 		return fmt.Errorf("mcpServers %s: a proxy plugin has exactly one server", id)
 	case len(m.Permissions) > 0:
 		return fmt.Errorf("mcpServers %s: a proxy plugin runs no program and declares no permissions", id)
-	case len(m.Contributes.Views) > 0 || len(m.Contributes.URIHandlers) > 0 || len(m.Contributes.DesktopApps) > 0 || len(m.Contributes.Settings) > 0:
-		return fmt.Errorf("mcpServers %s: a proxy plugin contributes only its server: no views, uriHandlers, desktopApps or settings", id)
+	case len(m.Contributes.Views) > 0 || len(m.Contributes.URIHandlers) > 0 || len(m.Contributes.DesktopApps) > 0 || len(m.Contributes.Settings) > 0 || m.Contributes.Platform != nil:
+		return fmt.Errorf("mcpServers %s: a proxy plugin contributes only its server: no views, uriHandlers, desktopApps, settings or platform", id)
 	case len(m.Roles) > 0:
 		return fmt.Errorf("mcpServers %s: a proxy plugin cannot take a role", id)
 	case !slices.Contains(ProxyHosts, target.Host):

@@ -192,9 +192,9 @@ func (h *notificationHub) subscribe() (<-chan notificationEvent, func()) {
 }
 
 func (h *notificationHub) publish(ev notificationEvent) bool {
-	// Only an alert about the way to this computer's tools belongs to no
-	// terminal.
-	if ev.ID == "" || ev.Kind == "" || ev.TerminalID == "" && ev.Kind != "host_channel_down" {
+	// Only an alert about the way to this computer's tools, and a plugin's
+	// question waiting in the workbench, belong to no terminal.
+	if ev.ID == "" || ev.Kind == "" || ev.TerminalID == "" && ev.Kind != "host_channel_down" && ev.Kind != "plugin_request" {
 		return false
 	}
 	h.mu.Lock()

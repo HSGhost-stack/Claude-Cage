@@ -108,6 +108,7 @@ func StartGateControl(configPath, instanceDir string, gate *EgressGate) (func(),
 		return nil, err
 	}
 	nodes := nodeListeners{dir: dir, configPath: configPath, gate: gate, verify: verifyNodeExit}
+	environment := environmentRoute{dir: dir, gate: gate}
 	server := &http.Server{ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
 	// Keep watchdog reads and control transitions in one order, so a stale
 	// watchdog snapshot cannot close a newly synchronized checking session.
@@ -156,6 +157,8 @@ func StartGateControl(configPath, instanceDir string, gate *EgressGate) (func(),
 			switch command.Action {
 			case "account-node":
 				operationError = nodes.prepare(command.Node)
+			case "environment-route":
+				operationError = environment.prepare()
 			case "proxy-revision":
 				operationError = gate.SyncProxyRevision(cfg)
 				if operationError == nil {
@@ -216,6 +219,7 @@ func StartGateControl(configPath, instanceDir string, gate *EgressGate) (func(),
 		once.Do(func() {
 			cancel()
 			nodes.close()
+			environment.close()
 			gate.Close("网络控制服务已停止")
 			_ = server.Close()
 			// The watcher may be writing a diagnostic into the instance folder;
