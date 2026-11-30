@@ -440,6 +440,32 @@ try {
         Invoke-Helper @('-Operation','complete','-Target',$old,'-Receipt',$receipt)
         Check (!(Test-Path -LiteralPath $receipt)) 'Completing a failed detach left its receipt.'
 
+        # #1208: verify a legacy stranded receipt without changing it, even
+        # on success. A changed old file or remaining recovery data blocks
+        # manual archival. Use the actual receipt written by prepare.
+        $scenario = Join-Path $root 'stranded-receipt'
+        $old = Join-Path $scenario 'Cage'; $stage = Join-Path $scenario 'stage'
+        $receipt = "$old.cage-installation.json"; $backup = "$old-backup"
+        App $old 'old'; App $stage 'new'
+        foreach ($appRoot in @($old, $stage)) {
+            Copy-Item -LiteralPath (Join-Path $appRoot 'program.txt') -Destination (Join-Path $appRoot 'Cage.exe')
+            $manifestPath = Join-Path $appRoot 'Cage.install-files.json'
+            $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+            $manifest.files += @{path='Cage.exe'; sha256=(Get-FileHash -LiteralPath (Join-Path $appRoot 'Cage.exe')).Hash}
+            $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+        }
+        Prepare $old $stage $receipt
+        $verify = @('-Operation','verify-rollback','-Target',$old)
+        Invoke-Helper $verify 1 # stage still present
+        [IO.Directory]::Move($stage, "$stage-retained-by-test")
+        $receiptHash = (Get-FileHash -LiteralPath $receipt).Hash
+        Invoke-Helper $verify
+        Check ((Get-FileHash -LiteralPath $receipt).Hash -eq $receiptHash) 'Verification modified the receipt.'
+        Write-File (Join-Path $old 'program.txt') 'changed'
+        Invoke-Helper $verify 1
+        Check ((Get-Content -LiteralPath (Join-Path $old 'program.txt') -Raw) -eq 'changed') 'Verification overwrote a changed file.'
+        Check ((Get-FileHash -LiteralPath $receipt).Hash -eq $receiptHash) 'Verification discarded evidence after a mismatch.'
+
         # A process still running the replaced program keeps its file open:
         # cleanup can neither delete it nor move its folder. Unchanged program
         # bytes stay behind; anything else keeps the receipt until it moves.
