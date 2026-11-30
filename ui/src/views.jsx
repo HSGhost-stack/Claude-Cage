@@ -1,4 +1,5 @@
 import { isMac, terminalModifier, shortcutKey } from "./platform.mjs";
+import { signInHistoryHint } from "./backend-message.mjs";
 import { terminalZoomAction } from "./workbench-shortcuts.mjs";
 import React, {
   useEffect,
@@ -449,7 +450,14 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
       write(data, historical, done) {
         replayingHistory.current = historical;
         terminal.options.disableStdin = historical || paused.current;
-        terminal.write(data, () => {
+        let output = data;
+        if (historical && (session.terminalKind || session.kind) === "claude-login") {
+          const history = new TextDecoder().decode(data);
+          if (history.trimEnd() === signInHistoryHint) {
+            output = tr(signInHistoryHint) + history.slice(signInHistoryHint.length);
+          }
+        }
+        terminal.write(output, () => {
           if (disposed) return;
           replayingHistory.current = false;
           terminal.options.disableStdin = paused.current;

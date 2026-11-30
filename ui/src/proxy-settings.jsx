@@ -1079,7 +1079,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
       </p>
       <div className="proxy-diagnostics" role="log">
         {logs.map((line, i) => (
-          <div key={i}>{line}</div>
+          <div key={i}>{localizeBackendMessage(line, tr)}</div>
         ))}
       </div>
       <label>

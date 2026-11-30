@@ -1695,7 +1695,7 @@ function App() {
   const claudeLabels = new Map(claudeProfiles.accounts?.map((account) => [account.id, account.label || account.email]));
   const claudeNumbers = new Map(claudeProfiles.accounts?.map(account => [account.id, account.number]));
   const terminalAccountName = (tab) => claudeLabels.get(tab.claude_account_id) ||
-    (tab.terminalKind === "claude-login" ? "新账号登录" : tab.claude_account_id ? "Claude 账号" : "");
+    (tab.terminalKind === "claude-login" ? tr("新账号登录") : tab.claude_account_id ? tr("Claude 账号") : "");
   const displayTabs = orderedTabs(tabs, metadata).map((tab) =>
     tab.claude_account_id || tab.terminalKind === "claude-login" ? { ...tab,
       claudeLabel: terminalAccountName(tab), claudeAccountNumber: claudeNumbers.get(tab.claude_account_id) } : tab);
@@ -1929,7 +1929,7 @@ function App() {
               <p>
                 <LoaderCircle size={16} className="spin" />{" "}
                 {status?.job?.running
-                  ? tr(status.job.message)
+                  ? localizeBackendMessage(status.job.message, tr)
                   : tr("正在确认环境已停止…")}
               </p>
             )}

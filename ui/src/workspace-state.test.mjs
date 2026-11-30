@@ -8,8 +8,18 @@ import {
   projectSaveOpens,
   sameState,
   shouldShowBrowserError,
+  tabName,
   togglePinnedProject,
 } from "./workspace-state.mjs";
+
+test("tabName translates the default Claude sign-in title and preserves custom titles", () => {
+  const title = "Claude 账号登录";
+  const tab = { id: "terminal:login", kind: "terminal", terminalKind: "claude-login", title };
+  const localize = (name) => name === title ? "Вход в Claude" : name;
+  assert.equal(tabName(tab, {}, "", localize), "Вход в Claude");
+  assert.equal(tabName(tab, { [tab.id]: { title: "Мой вход" } }, "", localize), "Мой вход");
+  assert.equal(tabName({ ...tab, kind: "web", terminalKind: undefined }, {}, "", localize), title);
+});
 
 test("sameState compares nested JSON values structurally without false negatives", () => {
   assert.equal(sameState(null, null), true);

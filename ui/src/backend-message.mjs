@@ -23,6 +23,23 @@ const JOB_NAMES = new Set([
   "本次操作",
 ]);
 
+// The controller sends this placeholder when replaying a sign-in terminal.
+export const signInHistoryHint = "请在 Cage 浏览器的临时登录页完成授权。若页面提供验证码，可返回此终端输入。";
+
+const desktopProgressMessages = [
+  [/^正在下载并安装 (.+)，可在操作详情查看进度…$/, "正在下载并安装 {0}，可在操作详情查看进度…"],
+  [/^正在把 (.+) 更新到官方最新版本，可在操作详情查看进度…$/, "正在把 {0} 更新到官方最新版本，可在操作详情查看进度…"],
+  [/^正在打开 (.+)…$/, "正在打开 {0}…"],
+  [/^正在关闭 (.+)…$/, "正在关闭 {0}…"],
+  [/^正在卸载 (.+)…$/, "正在卸载 {0}…"],
+];
+
+const deviceValueMessages = [
+  ["实际值：", "实际值：{0}"],
+  ["检测到软件渲染：", "检测到软件渲染：{0}"],
+  ["虚拟 GPU 驱动：", "虚拟 GPU 驱动：{0}"],
+];
+
 export const backendMessageKeys = [
   // Accounts of apps that plugins add (item 7)
   "账号不存在，请刷新后重试",
@@ -68,6 +85,47 @@ export const backendMessageKeys = [
   "账号命令名须以字母或数字开头，最多 64 个字符，可含 -、_ 和 .。不能使用纯数字、内部 ID 或保留命令。",
   // Windows app update stopped by a PowerShell language-mode policy.
   "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。",
+  ...desktopProgressMessages.map(([, key]) => key),
+  "Claude 账号登录",
+  signInHistoryHint,
+  // Manual update notices returned by the desktop launcher.
+  "Linux 版本使用系统安装包更新。请保存工作、停止环境并退出 Cage，再安装新版 .deb；用户数据会保留。",
+  "轻量客户端使用独立安装包更新。退出客户端后更换程序；连接配置会保留，云端任务继续运行。",
+  // Isolation report check titles.
+  "环境外出站约束",
+  "终端检测通道",
+  "DNS 与解析约束",
+  "系统时区与语言",
+  "浏览器时区与语言",
+  "共享文件与宿主私有目录",
+  "宿主管理接口",
+  "代理故障关闭",
+  "UDP 出站约束",
+  "IPv6 出站约束",
+  "出口符合已保存规则",
+  "第三方 IP 信誉",
+  "地区语言建议",
+  // Proxy diagnostics summary.
+  "客机公网 UDP、IPv6、ICMP：阻断",
+  "业务 DNS：经选定节点转发",
+  "代理基础设施 DNS：{0}（主机网络，并行查询）",
+  "内置核心运行中；已读回当前节点选择",
+  "中转自动切换：已启用（最终出口保持固定）",
+  "内置核心未就绪；不会直连回退",
+  // Device diagnostics.
+  ...deviceValueMessages.map(([, key]) => key),
+  "浏览器观测",
+  "浏览器 UA 与 Client Hints",
+  "WebGL 渲染正确性",
+  "实际图形后端",
+  "Canvas 渲染与读取",
+  "浏览器音频设备",
+  "客机主机名",
+  "工作账户",
+  "工作主目录",
+  "系统音频设备",
+  "Claude Desktop 应用",
+  "Claude Desktop 内部渲染器",
   // Issue #749: local proxy node validation & migration
   "本机代理端口不能用作节点。请导入原客户端的具体节点，在 Cage 中按中转到最终出口的顺序重新配置并应用",
   "原代理链包含本机代理端口。请导入各跳的具体节点后重建代理链",
@@ -372,6 +430,14 @@ export function localizeBackendMessage(message, localize = translate) {
   const direct = localize(trimmed);
   if (direct !== trimmed) return direct;
 
+  for (const [pattern, key] of desktopProgressMessages) {
+    const match = trimmed.match(pattern);
+    if (match) return translateTemplate(localize, key, match[1]) ?? trimmed;
+  }
+  for (const [prefix, key] of deviceValueMessages) {
+    if (trimmed.startsWith(prefix)) return translateTemplate(localize, key, trimmed.slice(prefix.length)) ?? trimmed;
+  }
+
   let m;
   for (const prefix of ["插件安装失败：", "插件没有通过加载检查：", "新版本加载失败，已恢复旧版本：", "插件加载失败，没有安装："]) {
     if (trimmed.startsWith(prefix) && trimmed.length > prefix.length) {
@@ -389,6 +455,9 @@ export function localizeBackendMessage(message, localize = translate) {
   if ((m = trimmed.match(/（代码 ([a-z0-9]+(?:[.-][a-z0-9]+)*)）$/))) {
     const coded = translateTemplate(localize, m[1]);
     if (coded) return `${coded} (${m[1]})`;
+  }
+  if ((m = trimmed.match(/^代理基础设施 DNS：(.*)（主机网络，并行查询）$/))) {
+    return translateTemplate(localize, "代理基础设施 DNS：{0}（主机网络，并行查询）", m[1].replaceAll("、", ", ")) ?? trimmed;
   }
   if ((m = trimmed.match(/^节点 ("(?:[^"\\]|\\.)*") 需要迁移：([\s\S]+)$/))) {
     return translateTemplate(localize, "节点 {0} 需要迁移：{1}", unquoteGo(m[1]), localizeBackendMessage(m[2], localize)) ?? trimmed;

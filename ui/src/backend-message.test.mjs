@@ -15,6 +15,78 @@ test("localizeBackendMessage preserves original Chinese in default locale", () =
   assert.equal(localizeBackendMessage(routeErr, formatMessage), routeErr);
 });
 
+test("desktop app progress uses the selected locale and preserves app names", () => {
+  const messages = [
+    "正在下载并安装 Claude Desktop，可在操作详情查看进度…",
+    "正在把 Codex 更新到官方最新版本，可在操作详情查看进度…",
+    "正在打开 Claude Desktop…",
+    "正在关闭 Claude Desktop…",
+    "正在卸载 Codex…",
+  ];
+  for (const { id } of languages) {
+    const catalog = JSON.parse(read(`./locales/${id}.json`));
+    const localize = (source, ...values) => formatMessage(catalog[source] ?? source, ...values);
+    for (const message of messages) {
+      const app = message.includes("Claude Desktop") ? "Claude Desktop" : "Codex";
+      const result = localizeBackendMessage(message, localize);
+      assert.notEqual(result, message, `${id} leaked ${message}`);
+      assert.ok(result.includes(app), `${id} lost the app name in ${result}`);
+    }
+  }
+  assert.equal(localizeBackendMessage(messages[0], formatMessage), messages[0]);
+});
+
+test("the workbench translates manual update notices returned by the native launcher", () => {
+  const catalog = JSON.parse(read("./locales/ru.json"));
+  const localize = (source, ...values) => formatMessage(catalog[source] ?? source, ...values);
+  const linux = localizeBackendMessage("Linux 版本使用系统安装包更新。请保存工作、停止环境并退出 Cage，再安装新版 .deb；用户数据会保留。", localize);
+  const client = localizeBackendMessage("轻量客户端使用独立安装包更新。退出客户端后更换程序；连接配置会保留，云端任务继续运行。", localize);
+  assert.match(linux, /установите новый пакет \.deb/u);
+  assert.match(client, /Настройки подключения сохранятся/u);
+  assert.doesNotMatch(linux + client, /\p{Script=Han}/u);
+});
+
+test("all check titles in an isolation report have a Russian translation", () => {
+  const catalog = JSON.parse(read("./locales/ru.json"));
+  const titles = [
+    "环境外出站约束", "终端检测通道", "DNS 与解析约束", "系统时区与语言", "浏览器时区与语言",
+    "共享文件与宿主私有目录", "宿主管理接口", "代理故障关闭", "UDP 出站约束", "IPv6 出站约束",
+    "出口符合已保存规则", "第三方 IP 信誉", "地区语言建议",
+  ];
+  for (const title of titles) {
+    const translation = localizeBackendMessage(title, source => catalog[source] ?? source);
+    assert.match(translation, /\p{Script=Cyrillic}/u, title);
+    assert.doesNotMatch(translation, /\p{Script=Han}/u, title);
+  }
+});
+
+test("proxy diagnostics translate the summary and preserve the configured resolvers", () => {
+  const catalog = JSON.parse(read("./locales/ru.json"));
+  const localize = (source, ...values) => formatMessage(catalog[source] ?? source, ...values);
+  const diagnostics = [
+    "客机公网 UDP、IPv6、ICMP：阻断",
+    "业务 DNS：经选定节点转发",
+    "代理基础设施 DNS：https://dns.example.test/dns-query、https://other.example.test/dns-query（主机网络，并行查询）",
+    "内置核心运行中；已读回当前节点选择",
+    "中转自动切换：已启用（最终出口保持固定）",
+    "内置核心未就绪；不会直连回退",
+  ];
+  const translated = diagnostics.map(line => localizeBackendMessage(line, localize));
+  assert.doesNotMatch(translated.join("\n"), /\p{Script=Han}/u);
+  assert.match(translated[2], /https:\/\/dns\.example\.test\/dns-query, https:\/\/other\.example\.test\/dns-query/);
+  assert.deepEqual(diagnostics.map(line => localizeBackendMessage(line, formatMessage)), diagnostics);
+});
+
+test("device diagnostics translate check labels and preserve observed hardware fields", () => {
+  const catalog = JSON.parse(read("./locales/ru.json"));
+  const localize = (source, ...values) => formatMessage(catalog[source] ?? source, ...values);
+  const report = ["浏览器 UA 与 Client Hints", "WebGL 渲染正确性", "工作主目录", "实际值：/home/work", "检测到软件渲染：llvmpipe", "虚拟 GPU 驱动：virgl"];
+  assert.deepEqual(report.map(message => localizeBackendMessage(message, localize)), [
+    "User-Agent и Client Hints браузера", "Корректность рендеринга WebGL", "Домашний каталог рабочего пользователя",
+    "Фактическое значение — /home/work", "Обнаружен программный рендеринг — llvmpipe", "Драйвер виртуального GPU — virgl",
+  ]);
+});
+
 test("localizeBackendMessage translates ErrLocalProxyNode and dynamic backend errors across all 14 languages", () => {
   const errLocalNode = "本机代理端口不能用作节点。请导入原客户端的具体节点，在 Cage 中按中转到最终出口的顺序重新配置并应用";
   const samples = [
