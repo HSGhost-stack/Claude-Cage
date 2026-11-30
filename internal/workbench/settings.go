@@ -179,16 +179,18 @@ type Settings struct {
 	ExitPolicy        cage.ExitPolicy `json:"exit_policy"`
 }
 type Location struct {
-	IP                       string    `json:"ip"`
-	Country                  string    `json:"country"`
-	CountryCode              string    `json:"country_code"`
-	Region                   string    `json:"region"`
-	RegionCode               string    `json:"region_code,omitempty"`
-	SuggestedLocale          string    `json:"suggested_locale,omitempty"`
-	SuggestedBrowserLanguage string    `json:"suggested_browser_language,omitempty"`
-	City                     string    `json:"city"`
-	Timezone                 string    `json:"timezone"`
-	CheckedAt                time.Time `json:"checked_at"`
+	IP                       string                       `json:"ip"`
+	Country                  string                       `json:"country"`
+	CountryCode              string                       `json:"country_code"`
+	Region                   string                       `json:"region"`
+	RegionCode               string                       `json:"region_code,omitempty"`
+	SuggestedLocale          string                       `json:"suggested_locale,omitempty"`
+	SuggestedBrowserLanguage string                       `json:"suggested_browser_language,omitempty"`
+	City                     string                       `json:"city"`
+	Timezone                 string                       `json:"timezone"`
+	CheckedAt                time.Time                    `json:"checked_at"`
+	Network                  *exitpolicy.NetworkDetails   `json:"network,omitempty"`
+	IPClassification         *exitpolicy.IPClassification `json:"ip_classification,omitempty"`
 }
 type savedProfile struct {
 	Config      cage.Config `json:"config"`

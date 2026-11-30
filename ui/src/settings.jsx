@@ -48,6 +48,49 @@ import { DiagnosticSettings } from "./diagnostics.jsx";
 import { AccountSettings } from "./account";
 import { AboutSettings } from "./about-settings";
 import { useTranslation } from "./interface-language.mjs";
+
+function ExitIPDetails({ location, checked, tr }) {
+  const { network, ip_classification: classification } = location;
+  const proxyLabel = {
+    VPN: "VPN",
+    TOR: "Tor",
+    DCH: tr("数据中心"),
+    RES: tr("住宅代理"),
+  }[classification?.proxy_type] ?? classification?.proxy_type;
+  const usageLabel = classification?.usage_type === "DCH"
+    ? tr("数据中心")
+    : classification?.usage_type;
+  const types = [...new Set([proxyLabel, usageLabel].filter(Boolean))].join(" · ");
+  const networkFields = [
+    network?.asn && `AS${network.asn}`,
+    network?.organization,
+    network?.isp !== network?.organization && network?.isp,
+  ].filter(Boolean);
+  const classificationFields = [
+    types || tr("未知"),
+    classification?.country_code,
+    classification?.asn && `AS${classification.asn}`,
+    classification?.organization,
+    classification?.isp !== classification?.organization && classification?.isp,
+    classification?.source,
+  ].filter(Boolean);
+  return (
+    <>
+      {networkFields.length > 0 && (
+        <small className="settings-exit-meta" title={network.source}>
+          {networkFields.join(" · ")}
+        </small>
+      )}
+      {checked && (
+        <small className="settings-exit-meta">
+          <span>{tr("IP 属性")}</span>
+          <span>{classificationFields.join(" · ")}</span>
+        </small>
+      )}
+    </>
+  );
+}
+
 const sectionGroups = [
   [
     ["account", "账户", UserRound],
@@ -345,6 +388,13 @@ export function SettingsPanel({
                           </>
                         ) : tr("通过当前节点查询 IP 和位置")}
                       </small>
+                      {currentLoc && (
+                        <ExitIPDetails
+                          location={currentLoc}
+                          checked={Boolean(probe) && !probeFailed && !probing}
+                          tr={tr}
+                        />
+                      )}
                     </div>
                     <div className="settings-row-control">
                       <button

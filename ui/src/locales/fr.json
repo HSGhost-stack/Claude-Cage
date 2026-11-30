@@ -3860,5 +3860,8 @@
   "向上拆分": "Scinder vers le haut",
   "向下拆分": "Scinder vers le bas",
   "调整终端窗格宽度": "Ajuster la largeur des terminaux",
-  "调整终端窗格高度": "Ajuster la hauteur des terminaux"
+  "调整终端窗格高度": "Ajuster la hauteur des terminaux",
+  "IP 属性": "Attributs de l’adresse IP",
+  "数据中心": "Centre de données",
+  "住宅代理": "Proxy résidentiel"
 }
