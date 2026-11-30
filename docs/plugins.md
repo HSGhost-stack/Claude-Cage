@@ -412,7 +412,7 @@ curl --unix-socket "$PLUGIN_PLATFORM_SOCKET" -H "Authorization: Bearer $PLUGIN_P
 
 **安全边界**：环境里 Claude 和插件以同一用户运行，插件能调用的接口 Claude 也可能调用。所以接口本身的设计保证：密钥只能经 Cage 发往你同意过的网站，回来的内容里出现的密钥值被替换；添加或更换密钥必须由你在 Cage 的窗口里输入；交出密钥和首次使用某个节点都要你确认。电脑上的外部 Agent 入口可以查看「密钥」页，但不能做任何修改（回答请求、密钥、节点、许可都不行）。环境里以同一用户运行的任何程序都能用 `run` 在某个凭据的专属网络里运行程序：路由 id 是公开的哈希，环境用户本来就有免密码 sudo，这不带来新的权限；专属网络管的是流量走哪条路，不是环境内的访问控制。
 
-凭据的浏览器标签与 Claude 账号的授权标签受同样保护：不能读写 Cookie，只显示来源和固定标题「插件授权」；外部 Agent 入口在标签列表里只看到占位，不能指名操作这些标签，当前标签是它们时也不能做任何浏览器或输入操作（新开标签除外），也拿不到浏览器事件流。凭据的浏览器资料（`/home/cage-browser/PluginProfiles`）和账号授权浏览器一样，环境用户凭免密码 sudo 可以读到，请把它当作环境可见的登录会话。「密钥」页的任何修改都只接受 Cage 本机窗口或经 SSH 认证的桌面客户端（与主机工具相同的受信任窗口检查），其他浏览器和已配对的手机不能修改。
+凭据的浏览器标签与 Claude 账号的授权标签受同样保护：不能读写 Cookie，只显示来源和固定标题「插件授权」；外部 Agent 入口在标签列表里只看到占位，不能指名操作这些标签（字段名按处理程序的方式不分大小写读取，字段重复的请求直接拒绝），当前标签是它们时也不能做任何浏览器、输入、文件或密码填充操作（新开标签除外，发往桌面或终端的输入不受影响），拿不到浏览器事件流；只要有插件凭据的登录标签开着，它也拿不到屏幕的 VNC 密码，也不能更改浏览器扩展。凭据的浏览器资料（`/home/cage-browser/PluginProfiles`）和账号授权浏览器一样，环境用户凭免密码 sudo 可以读到，请把它当作环境可见的登录会话。「密钥」页的任何修改都只接受 Cage 本机窗口或经 SSH 认证的桌面客户端（与主机工具相同的受信任窗口检查），其他浏览器和已配对的手机不能修改。
 
 环境内插件的套接字名为 `/tmp/.plugin-platform-<目录名>.<随机>.sock`；目录名里不会有点，所以清理旧套接字时不会删到别的插件的。
 
@@ -460,7 +460,7 @@ curl --unix-socket "$PLUGIN_PLATFORM_SOCKET" -H "Authorization: Bearer $PLUGIN_P
 - 经凭据绑定的节点（或环境出口）发出，域名也经同一条路解析。**节点不可用时直接失败（`node_offline`），绝不改走环境出口。**
 - 插件给的 `Accept-Encoding`、`Range`、`If-Range` 不会转发：回应要完整、以明文检查是否含有密钥。压缩由 Cage 自己请求并在检查前解压；仍是压缩编码的回应（例如服务商主动返回的 `br`）不会交给插件，而是返回 `upstream_unreachable`。
 - 服务商的回应原样流回：状态码、响应头（去掉逐跳头和 `Set-Cookie`）、正文逐块转发，SSE 不会被攒批；带 `X-Plugin-Upstream: 1`。平台自己的错误不带它，而是带 `X-Plugin-Error: <错误码>` 和 JSON 错误体。不跟随重定向，3xx 原样返回。
-- 回应里出现的密钥值（请求头和正文）都被替换为 `[secret:<句柄>]`，包括它的百分号编码形式（大小写十六进制、空格写成 `+` 或 `%20`）和在 JSON 字符串里转义后的形式（含 `\/` 和 `\uXXXX`）。订阅令牌刷新重试后，旧令牌和新令牌都会被替换。`Content-Encoding` 只要有一个值不是 `identity` 就拒绝转发。
+- 回应里出现的密钥值（请求头和正文）都被替换为 `[secret:<句柄>]`，不论它怎样写：检查时边读边解码，百分号编码（大小写均可，空格写成 `+` 或 `%20`）、JSON 的 `\uXXXX`（大小写均可，含代理对）、`\/` 及其他转义，混用也能认出。订阅令牌刷新重试后，旧令牌和新令牌都会被替换。`Content-Encoding` 只要有一个值不是 `identity` 就拒绝转发。
 - 插件断开连接时，对服务商的请求一并取消。同一插件最多同时 16 个代发请求。
 
 **交出密钥**：只有在命令行工具等必须拿到值本身时才用。每个密钥第一次交出时由你确认，确认窗口写明交出后在环境里可见；之后直到更换或你收回许可都不再询问。「密钥」页给交出过的密钥标上「环境内可见」。已经交出的值无法收回，请到服务商处作废。主机插件同样需要确认。
@@ -718,6 +718,7 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
 - 可以运行脚本，但没有工作台的身份，拿不到任何凭据。
 - 只能加载入口文件所在文件夹里的脚本、样式、图片和字体。脚本必须放在单独的文件里，不能写在 HTML 里；样式可以内联，图片可以用 `data:` 地址。
 - 不能联网，不能提交表单，不能再嵌套框架，不能使用 Worker 和 `eval`。需要的数据通过调用本插件的工具获得。
+- 可以播放自己提供的音频和视频，但只能来自 `data:` 地址或页面用自己的数据生成的 `blob:` 地址（例如把工具返回的 base64 内容转成 Blob 再 `URL.createObjectURL`），不能来自任何外部网址，也不能来自插件目录里的文件；连接仍然一律禁止（`connect-src 'none'`）。没有源的沙箱页面只能用自己手里的数据生成 Blob，所以这不会多出任何联网途径。`ui/initialize` 的结果里 `capabilities.media` 为 `true` 时表示支持（需要 `engines.cage` 至少为 `0.2.5`）。
 - 页面没有自己的源，所以 `localStorage`、`alert`、`window.open` 等都不可用。要保存状态请用 `ui/setState`，要提示用户请用 `ui/notify` 或 `ui/confirm`，要打开网址请用 `ui/openUrl`。
 - 文件按扩展名识别类型：`.html`、`.htm`、`.js`、`.mjs`、`.css`、`.json`、`.txt`、`.svg`、`.png`、`.jpg`、`.jpeg`、`.gif`、`.webp`、`.ico`、`.woff`、`.woff2`、`.ttf`、`.otf`、`.wasm`。其他扩展名的文件不会提供给页面。单个文件不超过 20 MiB。
 - 离开页面时页面会被关闭，下次打开时重新加载。需要保留的内容请用 `ui/setState` 保存。
@@ -737,7 +738,7 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
 
 | 方法 | 参数 | 结果 |
 | --- | --- | --- |
-| `ui/initialize` | `{"protocolVersion":1}` | `{"protocolVersion":1,"plugin","view","presentation":"page"或"floating","theme":{"scheme":"light"或"dark","tokens":{…}},"locale","state"}`。`locale` 为当前工作台界面语言 |
+| `ui/initialize` | `{"protocolVersion":1}` | `{"protocolVersion":1,"plugin","view","presentation":"page"或"floating","theme":{"scheme":"light"或"dark","tokens":{…}},"locale","state","capabilities":{"media":true}}`。`locale` 为当前工作台界面语言；`capabilities.media` 表示页面可以播放 `data:`/`blob:` 音视频（0.2.5 起） |
 | `tools/list` | 无 | `{"tools":[{"name","description","inputSchema"}]}` |
 | `tools/call` | `{"name","arguments":{…}}` | MCP 的调用结果：`{"content":[…],"structuredContent"?,"isError"?}`。工具名不超过 200 个字符 |
 | `ui/openUrl` | `{"url"}` | `{}`。地址必须匹配清单的 `openUrls`，不超过 4096 个字符，在应用的内置浏览器里打开 |

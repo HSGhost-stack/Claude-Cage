@@ -47,6 +47,17 @@ func TestPluginViewFilesAreServedConfined(t *testing.T) {
 	if page.Code != 200 || page.Body.String() != "<p>page</p>" || !strings.HasPrefix(page.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("page: %d %q %q", page.Code, page.Body, page.Header().Get("Content-Type"))
 	}
+	// Media from the page's own data only; images and connections unchanged.
+	if want := "default-src 'none'; script-src http://localhost:1234/plugin-views/notes/; style-src http://localhost:1234/plugin-views/notes/ 'unsafe-inline'; " +
+		"img-src http://localhost:1234/plugin-views/notes/ data:; media-src data: blob:; font-src http://localhost:1234/plugin-views/notes/; connect-src 'none'; " +
+		"frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors http://localhost:1234; sandbox allow-scripts"; policy != want {
+		t.Errorf("policy\n got %s\nwant %s", policy, want)
+	}
+	for _, directive := range strings.Split(policy, ";") {
+		if strings.HasPrefix(strings.TrimSpace(directive), "media-src") && (strings.Contains(directive, "http") || strings.Contains(directive, "*") || strings.Contains(directive, "'self'")) {
+			t.Errorf("media may come from elsewhere: %s", directive)
+		}
+	}
 	for _, want := range []string{"default-src 'none'", "connect-src 'none'", "script-src http://localhost:1234/plugin-views/notes/;", "frame-ancestors http://localhost:1234", "form-action 'none'", "base-uri 'none'", "sandbox allow-scripts"} {
 		if !strings.Contains(policy, want) {
 			t.Errorf("policy lacks %q: %s", want, policy)

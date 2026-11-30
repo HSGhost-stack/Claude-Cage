@@ -61,7 +61,9 @@ export function createPluginViewHost({
     "ui/initialize": params => {
       if (params?.protocolVersion !== PROTOCOL_VERSION) throw new ProtocolError(ERRORS.invalidParams, "unsupported protocolVersion");
       initialized = true;
-      return { protocolVersion: PROTOCOL_VERSION, plugin, view, presentation, theme: theme(), locale, state: loadState() ?? null };
+      // media: the page may play audio and video it builds itself, from data:
+      // or blob: addresses made from its own data; never from elsewhere.
+      return { protocolVersion: PROTOCOL_VERSION, plugin, view, presentation, theme: theme(), locale, state: loadState() ?? null, capabilities: { media: true } };
     },
     "tools/list": async () => {
       if (!hasServer) throw new ProtocolError(ERRORS.unavailable, "this page has no server");

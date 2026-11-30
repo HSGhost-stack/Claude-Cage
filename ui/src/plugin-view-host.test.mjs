@@ -51,6 +51,7 @@ test("a page must initialize first and then gets its plugin, theme and saved sta
   const ready = await page.handle(request(3, "ui/initialize", { protocolVersion: 1 }));
   assert.deepEqual(ready, { jsonrpc: "2.0", id: 3, result: {
     protocolVersion: 1, plugin: "tailscale", view: "tailscale", presentation: "page", theme: { scheme: "dark", tokens: { paper: "#111" } }, locale: "zh-CN", state: { query: "laptop" },
+    capabilities: { media: true },
   } });
 });
 
