@@ -376,6 +376,12 @@ export function localizeBackendMessage(message, localize = translate) {
   if ((m = trimmed.match(/^插件实际提供的工具与清单里声明的不一致，已拒绝加载：([\s\S]+)$/))) {
     return translateTemplate(localize, "插件实际提供的工具与清单里声明的不一致，已拒绝加载：{0}", m[1]) ?? trimmed;
   }
+  // A failure that carries a code is translated as a whole under that code;
+  // the code stays visible, as it names the failure in any language.
+  if ((m = trimmed.match(/（代码 ([a-z0-9]+(?:[.-][a-z0-9]+)*)）$/))) {
+    const coded = translateTemplate(localize, m[1]);
+    if (coded) return `${coded} (${m[1]})`;
+  }
   if ((m = trimmed.match(/^节点 ("(?:[^"\\]|\\.)*") 需要迁移：([\s\S]+)$/))) {
     return translateTemplate(localize, "节点 {0} 需要迁移：{1}", unquoteGo(m[1]), localizeBackendMessage(m[2], localize)) ?? trimmed;
   }

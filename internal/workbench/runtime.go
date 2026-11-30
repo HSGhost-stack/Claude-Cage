@@ -383,9 +383,10 @@ func (s *Server) runCage(args ...string) error {
 }
 func setupProxyPreflightFailure(cause error) error {
 	reason := "启动前的代理出口检查未通过"
-	if errors.Is(cause, cage.ErrProxyConnectFailed) {
+	if errors.Is(cause, cage.ErrProxyConnectFailed) && usererror.Code(cause) == "" {
 		// The SOCKS core can acknowledge CONNECT before dialing the upstream.
-		// A failed exit probe alone cannot identify which hop failed.
+		// A failed exit probe alone cannot identify which hop failed; a coded
+		// cause comes from the core's own log and already names the step.
 		reason = "代理出口预检未通过，首跳状态未确定，请检查宿主机经物理网卡到首跳节点端口的连接"
 	}
 	detail := usererror.Display("验证代理出口", cause, "请重新检测；仍失败时导出诊断包。")

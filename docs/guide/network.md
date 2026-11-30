@@ -211,6 +211,32 @@ Windows 主机只选择带可用 IPv4 和默认路由的硬件网卡；VPN、TUN
 
 代理页“诊断”可检查核心状态、重启 Cage 核心或选择独立监听端口。端口占用时选择未占用端口即可，修改后按提示重启环境。具体症状见[故障排查](troubleshooting.md#节点已应用但无法联网)。
 
+### 节点连不上时提示里的代码
+
+内置核心连不上节点时，检查提示会说明停在哪一步，并以“（代码 …）”结尾。提交问题时附上这个代码即可，不需要附节点地址。
+
+| 代码 | 停在哪一步 | 先看什么 |
+|---|---|---|
+| `node.bind.interface-missing` | 核心绑定的本机网卡已不存在，连接没有离开本机 | 确认本机网络已连接；Cage 发现网卡变化后会自动重新绑定。 |
+| `node.bind.address-unavailable` | 系统拒绝从绑定的网卡发出连接（Windows 上为 Winsock 错误 10049） | 该网卡是否有 IPv4 地址；本机其他代理软件的 TUN、虚拟网卡或过滤驱动是否接管了它；节点域名是否被本机 hosts 或 DNS 解析为 `0.0.0.0`。更换加密 DNS 端点没有帮助。 |
+| `node.bind.refused` | 系统不允许核心使用网卡 | 安全软件或防火墙是否拦截了 Cage 的代理核心。 |
+| `node.resolve.not-found` | 节点域名没有解析到地址 | 域名是否仍有效，先更新订阅；服务商指定了解析用的 DNS 时填写节点 DNS。 |
+| `node.resolve.unavailable` | 解析节点域名的 DNS 都没有应答 | 本机能否访问“节点域名解析”里的 DoH 地址。 |
+| `node.connect.refused` | 节点端口没有开放 | 节点地址和端口，节点是否已下线。 |
+| `node.connect.timeout` | 节点端口没有应答 | 本机到节点的网络，节点是否已下线。 |
+| `node.connect.unreachable` | 本机没有到节点的路由 | 本机网络；内网或 Tailscale 节点对应的网络是否接通。 |
+| `node.connect.reset` | 连接被对方或途中的设备中断 | 稍后重试或切换节点。 |
+| `node.handshake.reality` | REALITY 认证未通过 | 见下文“VLESS REALITY 握手失败”。 |
+| `node.handshake.certificate` | 节点证书没有通过验证 | `servername`、自签证书的 `skip-cert-verify`、REALITY 的 `public-key`。 |
+| `node.handshake.not-tls` | 节点端口没有按 TLS 应答 | 端口、协议和 `tls` 设置是否与服务端一致。 |
+| `node.handshake.rejected` | 节点拒绝了认证 | 密码、UUID 或用户名；订阅是否到期。 |
+| `node.handshake.timeout` | 握手发出后没有应答 | Hysteria2、TUIC 需要 UDP 可达；TLS 或 gRPC 节点见下文“TLS 节点无 client-fingerprint 时握手超时”。 |
+| `node.handshake.closed` | 节点在握手完成前关闭了连接 | 协议、传输方式（ws 或 gRPC 的路径）、密码或 UUID；代理链中则可能是中转到不了这个节点。 |
+| `node.handshake.tls` | 与节点的 TLS 握手失败 | `servername`、`alpn`、`client-fingerprint`。 |
+| `node.forward.closed` | 节点接受了连接，却没有转发数据 | 密码、UUID、加密方式或传输设置是否与服务端一致；订阅是否到期；节点出口是否提供 IPv4。 |
+
+使用代理链时，提示还会说明是中转节点还是最终出口节点。除最后一项外，这些判断来自内置核心自己的日志。节点接受连接后不转发数据时核心不会记录，最后一项是由“核心没有记录连接失败、请求却都被关闭”推断的；其余情况仍按出口检测的结果提示，不带代码。
+
 ### VLESS REALITY 握手失败
 
 从 V2rayN 等客户端迁入 VLESS + TCP + REALITY 节点后，可能出现配置校验通过、真实 HTTPS 请求失败，核心日志报 `REALITY authentication failed` 的情况。先逐项对照原客户端与服务端参数，包括服务器、端口、UUID、传输方式、SNI、客户端指纹、flow、公钥和 short-id；配置语法正确仍可能存在握手兼容问题。
