@@ -104,7 +104,7 @@ func (s *Server) sshCommandWithForwarding(ctx context.Context, args ...string) *
 }
 func (s *Server) sshCommandOptions(ctx context.Context, maintenance bool, args ...string) *exec.Cmd {
 	cfg := filepath.Join(s.instanceDir(), "ssh.config")
-	base := []string{"-q", "-e", "none", "-F", cfg, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "PermitLocalCommand=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "ProxyCommand=none", "-o", "ProxyJump=none", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2", "-o", "ForwardAgent=no", "-o", "IdentityAgent=none", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none"}
+	base := []string{"-q", "-e", "none", "-F", cfg, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "PermitLocalCommand=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "ProxyCommand=none", "-o", "ProxyJump=none", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "-o", "ForwardAgent=no", "-o", "IdentityAgent=none", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none"}
 	if maintenance {
 		for index, value := range base {
 			if value == "ClearAllForwardings=yes" {
@@ -172,7 +172,7 @@ func (s *Server) attach() error {
 	if err := s.requireCurrentLinuxTransferMount(); err != nil {
 		return err
 	}
-	ctx, cancel := s.controlContext()
+	ctx, cancel := s.attachContext()
 	defer cancel()
 	if containerenv.Configured(s.profile) {
 		environment, err := containerenv.Load(s.profile)
@@ -228,6 +228,7 @@ func (s *Server) attach() error {
 		}
 		return err
 	}
+	s.closeIdleBrowserConnections()
 	if _, err = s.guestAPI(ctx, credentials.Token, "GET", "/health", nil); err != nil {
 		return browserControlError{err}
 	}
@@ -255,10 +256,45 @@ func (s *Server) attach() error {
 	s.browserViews.background(s.changeBrowserVisibility)
 	return nil
 }
+const monitorHealthFailureThreshold = 2
+
+func (s *Server) checkEnvironmentHealth(token string) error {
+	ctx, cancel := s.controlContext()
+	_, err := s.guestAPI(ctx, token, "GET", "/health", nil)
+	cancel()
+	if err == nil {
+		return nil
+	}
+	// A pooled SSH -W tunnel can go stale silently after host sleep/wake or
+	// QEMU/AV stalls on Windows. Flush idle connections and retry once on a
+	// fresh tunnel before counting the tick as failed.
+	s.closeIdleBrowserConnections()
+	retryCtx, retryCancel := s.controlContext()
+	defer retryCancel()
+	_, err = s.guestAPI(retryCtx, token, "GET", "/health", nil)
+	return err
+}
+
+func (s *Server) monitorHealthTick(token string, healthFailures *int) {
+	if err := s.checkEnvironmentHealth(token); err != nil {
+		*healthFailures++
+		if *healthFailures >= monitorHealthFailureThreshold || !s.vmRunning() {
+			s.mu.Lock()
+			s.ready = false
+			s.mu.Unlock()
+			*healthFailures = 0
+		}
+		return
+	}
+	*healthFailures = 0
+	s.ensureHostTools()
+}
+
 func (s *Server) monitor(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	skipped := 0
+	healthFailures := 0
 	for ctx.Err() == nil {
 		timing := s.startMonitorTiming()
 		if s.op.TryLock() {
@@ -269,18 +305,10 @@ func (s *Server) monitor(ctx context.Context) {
 				token := s.credentials.Token
 				s.mu.Unlock()
 				if !ready {
+					healthFailures = 0
 					_ = s.attach()
 				} else {
-					ctx, cancel := s.controlContext()
-					_, err := s.guestAPI(ctx, token, "GET", "/health", nil)
-					cancel()
-					if err != nil {
-						s.mu.Lock()
-						s.ready = false
-						s.mu.Unlock()
-					} else {
-						s.ensureHostTools()
-					}
+					s.monitorHealthTick(token, &healthFailures)
 				}
 				timing.stage("environment_health")
 			} else {
