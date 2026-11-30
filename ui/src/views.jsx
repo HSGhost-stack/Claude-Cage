@@ -1,5 +1,4 @@
 import { isMac, terminalModifier, shortcutKey } from "./platform.mjs";
-import { signInHistoryHint } from "./backend-message.mjs";
 import { terminalZoomAction } from "./workbench-shortcuts.mjs";
 import React, {
   useEffect,
@@ -12,6 +11,7 @@ import { useAppearance } from "./appearance";
 import { terminalTheme, systemCodeFont } from "./appearance-state.mjs";
 import { Terminal } from "../.generated/xterm.mjs";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { signInHistoryHint } from "./backend-message.mjs";
 import { claudeLoginLink, isClaudeLoginLink } from "./terminal-login-link.mjs";
 import { FitAddon } from "@xterm/addon-fit";
 import RFB from "../.generated/novnc/core/rfb.js";
