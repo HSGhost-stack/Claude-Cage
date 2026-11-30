@@ -193,3 +193,46 @@ func TestLimaRotateIdentity(t *testing.T) {
 		t.Fatal("accepted invalid identity")
 	}
 }
+
+func TestLimaSetGuestHostnamePreservesIdentity(t *testing.T) {
+	l := newTestLima(t)
+	ctx := t.Context()
+	none := []Mount{}
+	const name = "rename"
+	if err := l.Create(ctx, name, "template:debian-13", Settings{Mounts: &none}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := l.inspect(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := l.CurrentIdentity(ctx, name)
+	if err != nil || before.Identity == nil {
+		t.Fatalf("missing original identity: %v", err)
+	}
+	vzPath := filepath.Join(inst.Dir, filenames.VzIdentifier)
+	isoPath := filepath.Join(inst.Dir, filenames.CIDataISO)
+	const identifier = "vz-identifier-fixture"
+	for _, path := range []string{vzPath, isoPath} {
+		if err := os.WriteFile(path, []byte(identifier), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const target = "New-Desktop"
+	if err := l.SetGuestHostname(ctx, name, target); err != nil {
+		t.Fatal(err)
+	}
+	after, err := l.CurrentIdentity(ctx, name)
+	want := *before.Identity
+	want.Hostname = target
+	if err != nil || after.Identity == nil || *after.Identity != want {
+		t.Fatalf("guest identity did not retain its other fields: %v", err)
+	}
+	if data, err := os.ReadFile(vzPath); err != nil || string(data) != identifier {
+		t.Fatalf("VZ identifier changed: %v", err)
+	}
+	if _, err := os.Stat(isoPath); !os.IsNotExist(err) {
+		t.Fatalf("stale boot metadata was retained: %v", err)
+	}
+}

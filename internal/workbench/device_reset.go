@@ -106,21 +106,23 @@ type deviceResetResult struct {
 }
 
 type deviceResetStatus struct {
-	Supported         bool                      `json:"supported"`
-	UnsupportedReason string                    `json:"unsupported_reason,omitempty"`
-	RuntimeKind       string                    `json:"runtime_kind"`
-	HostOS            string                    `json:"host_os"`
-	Container         bool                      `json:"container"`
-	VMRunning         bool                      `json:"vm_running"`
-	Ready             bool                      `json:"ready"`
-	LegacyProfile     bool                      `json:"legacy_profile"`
-	Current           deviceResetSummary        `json:"current"`
-	Targets           []deviceResetTarget       `json:"targets"`
-	Protected         []string                  `json:"protected"`
-	Archives          []deviceResetArchive      `json:"archives"`
-	RecoveryBatches   []deviceResetBatch        `json:"recovery_batches"`
-	LastResult        *deviceResetResult        `json:"last_result,omitempty"`
-	AudioModels       []guestprofile.AudioModel `json:"audio_models"`
+	CanRenameHostname        bool                      `json:"can_rename_hostname"`
+	HostnameRecoveryRequired bool                      `json:"hostname_recovery_required"`
+	Supported                bool                      `json:"supported"`
+	UnsupportedReason        string                    `json:"unsupported_reason,omitempty"`
+	RuntimeKind              string                    `json:"runtime_kind"`
+	HostOS                   string                    `json:"host_os"`
+	Container                bool                      `json:"container"`
+	VMRunning                bool                      `json:"vm_running"`
+	Ready                    bool                      `json:"ready"`
+	LegacyProfile            bool                      `json:"legacy_profile"`
+	Current                  deviceResetSummary        `json:"current"`
+	Targets                  []deviceResetTarget       `json:"targets"`
+	Protected                []string                  `json:"protected"`
+	Archives                 []deviceResetArchive      `json:"archives"`
+	RecoveryBatches          []deviceResetBatch        `json:"recovery_batches"`
+	LastResult               *deviceResetResult        `json:"last_result,omitempty"`
+	AudioModels              []guestprofile.AudioModel `json:"audio_models"`
 }
 
 type guestResetInspectResponse struct {
@@ -212,6 +214,7 @@ func protectedDeviceResetItems() []string {
 }
 
 func (s *Server) registerDeviceReset(mux *discoverableMux) {
+	mux.HandleFunc("POST /api/environment/device-reset/hostname", s.guestHostnameHandler)
 	mux.HandleFunc("GET /api/environment/device-reset", s.deviceResetStatusHandler)
 	mux.HandleFunc("POST /api/environment/device-reset/preview", s.deviceResetPreviewHandler)
 	mux.HandleFunc("POST /api/environment/device-reset/execute", s.deviceResetExecuteHandler)
@@ -483,6 +486,10 @@ func (s *Server) deviceResetStatusHandler(w http.ResponseWriter, r *http.Request
 
 	runtimeKind, id, _ := s.detectRuntimeAndIdentity(ctx)
 	status.RuntimeKind = runtimeKind
+	if s.canManageGuestHostname(r) {
+		status.HostnameRecoveryRequired = s.hostnameChangePending()
+		status.CanRenameHostname = ready && profile != nil && id != nil && !status.HostnameRecoveryRequired
+	}
 
 	var guestHostname, guestMidPrefix string
 	if ready {
