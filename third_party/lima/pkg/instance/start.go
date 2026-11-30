@@ -297,6 +297,10 @@ func StartWithPaths(ctx context.Context, inst *limatype.Instance, launchHostAgen
 		// Not exec.CommandContext: the hostagent outlives this call, and os/exec
 		// would kill it whenever ctx ends, even after Start returned.
 		haCmd = exec.Command(limactl, args...)
+		// The hostagent outlives the caller: run it in the instance
+		// directory, not in whatever directory the caller was started from,
+		// which it would otherwise keep in use (busy, undeletable on Windows).
+		haCmd.Dir = inst.Dir
 
 		haCmd.SysProcAttr = executil.BackgroundSysProcAttr
 
