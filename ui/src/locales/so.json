@@ -3910,5 +3910,20 @@
   "Claude Desktop 内部渲染器": "Matoorka gudaha ee Claude Desktop",
   "实际值：{0}": "Qiimaha la arkay — {0}",
   "检测到软件渲染：{0}": "Soo bandhigid barnaamij ayaa la helay — {0}",
-  "虚拟 GPU 驱动：{0}": "Darawalka GPU-ga dalwaddii — {0}"
+  "虚拟 GPU 驱动：{0}": "Darawalka GPU-ga dalwaddii — {0}",
+  "打开账号浏览器": "Fur biraawsarka akoonka",
+  "账号浏览器名称": "Magaca biraawsarka akoonka",
+  "创建并打开浏览器": "Samee oo fur biraawsarka",
+  "先在浏览器核验出口": "Marka hore biraawsarka ka xaqiiji marinka bixitaanka",
+  "直接授权": "Oggolow hadda",
+  "查询出口 IP": "Hubi IP-ga bixitaanka",
+  "Desktop 登录身份不匹配": "Akoonka Desktop ee lagu soo galay isma waafaqo",
+  "确认将此账号的出口切换为「{0}」？": "U beddel marinka bixitaanka akoonkan «{0}»?",
+  "删除会清除该实例的浏览器和 Desktop 资料。": "Tirtiriddu waxay masaxaysaa xogta biraawsarka iyo Desktop ee nuqulkan.",
+  "关闭前请先保存该账号浏览器和 Desktop 中的工作。": "Kaydi shaqadaada biraawsarka akoonka iyo Desktop ka hor intaadan xidhin.",
+  "账号出口不可用，请检查节点或确认切换出口。": "Marinka bixitaanka akoonku lama heli karo. Hubi noodhka ama xaqiiji beddelka marinka.",
+  "账号浏览器未能打开，请检查 Chromium 和账号出口。": "Biraawsarka akoonka lama furi karin. Hubi Chromium iyo marinka bixitaanka akoonka.",
+  "账号浏览器未能打开页面，请确认配置已打开。": "Biraawsarka akoonku bogga ma furi karin. Hubi in astaanta biraawsarku furan tahay.",
+  "请先关闭账号浏览器和 Desktop。": "Marka hore xidh biraawsarka akoonka iyo Desktop.",
+  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "Akoonka lagu soo galay kuma habboona astaanta biraawsarka. Mar kale ku oggolow akoonka ku habboon."
 }

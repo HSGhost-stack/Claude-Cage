@@ -4,9 +4,12 @@ import json
 import os
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -124,6 +127,114 @@ def sign_in(url):
         return False
 
 
+MAX_ADDRESS = 8192
+
+
+def browser_address(address):
+    if len(address.encode("utf-8")) > MAX_ADDRESS or any(c.isspace() or ord(c) < 32 for c in address):
+        raise ValueError("invalid browser address")
+    if address in ("", "about:blank"):
+        return address
+    url = urlsplit(address)
+    if url.scheme not in ("http", "https") or not url.hostname or url.username is not None or url.password is not None:
+        raise ValueError("invalid browser address")
+    return address
+
+
+def send_account_address(path, address):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(5)
+        connection.connect(str(path))
+        connection.sendall(browser_address(address).encode("utf-8"))
+        connection.shutdown(socket.SHUT_WR)
+        return 0 if connection.recv(1) == b"1" else 1
+
+
+def account_opener(args):
+    if len(args) < 2 or not re.fullmatch(r"[a-f0-9]{24}", args[0]):
+        return 2
+    account, *args = args
+    if args[0] == "--login-id":
+        if len(args) < 3 or not re.fullmatch(r"[a-f0-9]{24}", args[1]):
+            return 2
+        args = args[2:]
+    if len(args) != 1:
+        return 2
+    if args[0] == "--finish-login":
+        # The account owns browser lifetime, including other browsing tabs.
+        return 0
+    data = sys.stdin.buffer.read(MAX_ADDRESS + 1).decode("utf-8") if args[0] == "--stdin" else args[0]
+    return send_account_address(Path("/run", "desktop-" + account, "account-browser.sock"), data)
+
+
+def serve_account_browser(browser_only):
+    # This process inherits the selected Desktop display, keyring and network
+    # namespace. Only its workspace user can reach this filesystem socket.
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    profile = Path.home() / ".config/chromium"
+    browser = shutil.which("chromium") or shutil.which("google-chrome-stable")
+    if not browser:
+        return 1
+    lang = resolve_language(os.environ, str(runtime))
+    env = clean_environment()
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    flags = browser_flags(profile, lang)
+    children = []
+
+    def open_address(address):
+        nonlocal children
+        address = browser_address(address)
+        children = [child for child in children if child.poll() is None]
+        if not children:
+            save_language_prefs(profile, lang)
+        elif not address and browser_only:
+            return
+        children.append(subprocess.Popen(
+            [browser, *flags, address or "about:blank"], env=env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        ))
+
+    def stop(_signum, _frame):
+        raise SystemExit(0)
+
+    path = runtime / "account-browser.sock"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        server.bind(str(path))
+        try:
+            path.chmod(0o600)
+            server.listen(8)
+            server.settimeout(0.5)
+            signal.signal(signal.SIGTERM, stop)
+            if browser_only:
+                open_address("")
+            while not browser_only or any(child.poll() is None for child in children):
+                try:
+                    connection, _ = server.accept()
+                except TimeoutError:
+                    continue
+                with connection:
+                    connection.settimeout(2)
+                    try:
+                        with connection.makefile("rb") as incoming:
+                            open_address(incoming.read(MAX_ADDRESS + 1).decode("utf-8"))
+                        connection.sendall(b"1")
+                    except (OSError, ValueError):
+                        # A failed open closes this request without exposing its URL.
+                        pass
+        finally:
+            path.unlink(missing_ok=True)
+            running = [child for child in children if child.poll() is None]
+            for child in running:
+                child.terminate()
+            deadline = time.monotonic() + 5
+            for child in running:
+                try:
+                    child.wait(timeout=max(0, deadline - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    break
+    return 0
+
+
 def main(address):
     if len(address) > 8192 or any(ord(c) < 32 for c in address):
         return 2
@@ -137,6 +248,8 @@ def main(address):
     lang = resolve_language(os.environ, temporary)
     env = clean_environment(os.environ)
     regular = Path.home() / ".config/chromium"
+    if Path(temporary, "account-browser").is_file():
+        return send_account_address(Path(temporary, "account-browser.sock"), address)
     if not sign_in(url) or Path("/etc/claude-cage/login-browser-mode").exists():
         try:
             save_language_prefs(regular, lang)
@@ -157,6 +270,16 @@ def main(address):
 
 if __name__ == "__main__":
     try:
-        sys.exit(main(sys.argv[1]) if len(sys.argv) == 2 else 2)
+        args = sys.argv[1:]
+        if len(args) == 2 and args[0] == "--serve" and args[1] in ("browser", "start"):
+            sys.exit(serve_account_browser(args[1] == "browser"))
+        if args and args[0] == "--account-id":
+            result = account_opener(args[1:])
+            if result == 1:
+                print("账号浏览器未能打开页面，请先打开此配置。", file=sys.stderr)
+            sys.exit(result)
+        sys.exit(main(args[0]) if len(args) == 1 else 2)
     except (OSError, ValueError):
+        if len(sys.argv) > 1 and sys.argv[1] == "--account-id":
+            print("账号浏览器未能打开页面，请先打开此配置。", file=sys.stderr)
         sys.exit(1)

@@ -71,6 +71,28 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
+	if a.BrowserProfile {
+		if a.ProxyNodeID != "" {
+			if err := s.ensureAccountNetwork(ctx, a.ID, a.ProxyNodeID); err != nil {
+				requestError(w, err)
+				return
+			}
+			if err := s.checkAccountBrowserNode(ctx, a.ProxyNodeID); err != nil {
+				requestError(w, err)
+				return
+			}
+		}
+		if err := s.sendAccountBrowser(ctx, a, input.URL); err != nil {
+			requestError(w, err)
+			return
+		}
+		terminal.mu.Lock()
+		terminal.loginRequested = time.Now()
+		terminal.mu.Unlock()
+		w.Header().Set("Cache-Control", "no-store")
+		jsonReply(w, map[string]string{"desktop_instance_id": a.DesktopInstanceID, "account_id": a.ID})
+		return
+	}
 	s.mu.Lock()
 	reuse := s.preferences.ReuseClaudeLogin
 	s.mu.Unlock()

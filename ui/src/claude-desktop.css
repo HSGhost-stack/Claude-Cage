@@ -155,3 +155,8 @@
 .desktop-create-actions {display:flex;gap:6px;align-items:stretch;}
 .desktop-create-actions > button {min-height:32px;padding:6px 10px;font-size:.85rem;}
 .desktop-create-actions > .primary {flex:1;}
+
+.account-desktop-pane > .account-browser-header {flex-wrap:wrap;gap:6px 10px;}
+.account-browser-heading {display:grid;gap:3px;min-width:0;}
+.account-browser-heading small {color:var(--muted);font-weight:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.account-browser-actions {display:flex;flex-wrap:wrap;gap:4px;margin-inline-start:auto;}

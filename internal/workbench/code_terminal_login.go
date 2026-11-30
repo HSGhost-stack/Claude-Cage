@@ -30,7 +30,7 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 			done()
 			return nil, err
 		}
-		if a.Source == "managed" && !a.CodeUnlinked && a.Email != "" {
+		if a.BrowserProfile || a.Source == "managed" && !a.CodeUnlinked && a.Email != "" {
 			draft.GuestID = a.guestID()
 			existingProfile = true
 		}

@@ -18,9 +18,10 @@ import (
 var desktopInspection string
 
 type desktopObservation struct {
-	Generation int                  `json:"generation,omitempty"`
-	Running    bool                 `json:"running"`
-	Identity   *claudeGuestSnapshot `json:"identity"`
+	Generation  int                  `json:"generation,omitempty"`
+	Running     bool                 `json:"running"`
+	Identity    *claudeGuestSnapshot `json:"identity"`
+	BrowserOnly bool                 `json:"browser_only,omitempty"`
 }
 
 func validDesktopInstance(id string) bool { return id == "default" || validClaudeID(id) }
@@ -111,7 +112,8 @@ func (list *claudeAccountList) desktopOwner(id string) *claudeAccount {
 func (list *claudeAccountList) desktopEntry(id string) desktopEntry {
 	var entry desktopEntry
 	if a := list.desktopOwner(id); a != nil {
-		entry = desktopEntry{ID: id, AccountID: a.ID, Number: a.Number, Label: a.Label, Dedicated: a.DesktopDedicatedNetwork || a.ProxyNodeID != ""}
+		entry = desktopEntry{ID: id, AccountID: a.ID, Number: a.Number, Label: a.Label, Dedicated: a.DesktopDedicatedNetwork || a.ProxyNodeID != "",
+			BrowserProfile: a.BrowserProfile, AccountBound: a.Email != "", ProxyNodeID: a.ProxyNodeID}
 	} else {
 		label := "待登录 Desktop"
 		if id == "default" {
@@ -165,6 +167,7 @@ func (list *claudeAccountList) deleteDesktop(id string) bool {
 	if owner := list.desktopOwner(id); owner != nil {
 		owner.DesktopInstanceID = ""
 		owner.DesktopStatus = ""
+		owner.BrowserProfile = false
 	}
 	if list.DesktopRedirects["default"] == id {
 		list.DefaultDesktopRemoved = true
@@ -453,6 +456,21 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 		}
 		return false, id, false
 	}
+	if owner != nil && owner.BrowserProfile {
+		if owner.Email == "" && list.bySubject(subject) == nil {
+			owner.Email, owner.Organization = observation.email(), strings.TrimSpace(observation.Organization)
+			owner.DesktopStatus, owner.CodeUnlinked = "ready", true
+			list.undismissDefault(subject)
+			return true, id, false
+		}
+		// This display owns persistent web data and a chosen route. A
+		// different login cannot inherit the profile or change its route.
+		if owner.DesktopStatus != "identity_conflict" {
+			owner.DesktopStatus = "identity_conflict"
+			return true, id, false
+		}
+		return false, id, false
+	}
 	if owner == nil && id != "default" && id != list.PendingDesktop {
 		return false, id, false
 	}
@@ -632,6 +650,7 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 		e := list.desktopEntry(id)
 		e.Running = observed[id].Running
 		e.Generation = observed[id].Generation
+		e.BrowserOnly = observed[id].BrowserOnly
 		instances = append(instances, e)
 	}
 	if list.hasDefaultDesktop() {

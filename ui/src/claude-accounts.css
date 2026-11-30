@@ -633,3 +633,5 @@
 .claude-add-form {display:grid;gap:12px;margin-top:10px;padding:12px;border:1px solid var(--line);border-radius:6px;}
 .claude-add-form label {display:grid;gap:5px;}
 .claude-add-form > div {display:flex;gap:8px;}
+
+.claude-add-form > div {flex-wrap:wrap;}

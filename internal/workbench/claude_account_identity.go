@@ -89,8 +89,14 @@ func (s *Server) archiveCodeReading(ctx context.Context, list *claudeAccountList
 	} else {
 		for i := range list.Accounts {
 			owner := &list.Accounts[i]
-			if owner.Source != "managed" || owner.guestID() != guest || owner == dest {
+			if owner.Source != "managed" || owner.guestID() != guest {
 				continue
+			}
+			if owner == dest {
+				continue
+			}
+			if owner.BrowserProfile && (owner.Email != "" || dest != nil) {
+				return empty, errAccountBrowserIdentity
 			}
 			if owner.Email == "" && dest == nil {
 				dest = owner

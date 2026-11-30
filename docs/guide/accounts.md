@@ -24,6 +24,23 @@ keywords: 多账号 账号池 登录 加入调度 自动分配 接续 切换 分
 
 Cage 可以直接从 Desktop 识别登录。
 
+## 在账号浏览器中先核验出口
+
+在运行 Debian 虚拟机的工作台，打开“Claude 账号管理 → 添加账号 → 先在浏览器核验出口”。填写配置名称，选择账号出口，再点“创建并打开浏览器”。此时账号仍待绑定。已有独立账号也可以从账号卡片启用浏览器。
+
+<figure class="guide-shot">
+  <a href="../../www/public/docs/screenshots/account-browser-egress.png" target="_blank" rel="noopener"><img src="../../www/public/docs/screenshots/account-browser-egress.png" alt="添加名为研发浏览器的账号配置，并选择测试节点" width="1008" height="818" loading="lazy" decoding="async" /></a>
+  <figcaption>添加账号浏览器并选择出口。示例使用合成配置和测试节点。</figcaption>
+</figure>
+
+窗口顶部显示配置名称和账号出口。用 Chromium 地址栏访问你选择的 IP 检测站，或点“查询出口 IP”在本窗口打开 IP.SB。点击后，IP.SB 会看到此浏览器的公网出口。页面显示的是网站实际看到的 IP，节点名称只表示已选配置。
+
+核验后，在同一窗口点“授权 Code”，或打开该编号的 Claude Desktop 并在其中发起授权。官方客户端确认订阅身份后，Cage 会把它绑定到这张账号卡片。“claude.ai”可在同一浏览器里打开网页端；只登录网页端时，账号卡片仍等待官方客户端确认身份。如果身份已属于另一张卡片，请在原卡片重新授权，或在当前配置中登录另一身份。
+
+之后从账号卡片点“打开账号浏览器”即可继续使用。Cookie、站点存储和 Chromium 登录资料按配置保存在环境内。账号浏览器发起的授权使用这份持久资料。第一次从浏览器打开 Claude Desktop 时，Cage 会重建显示会话，浏览器资料可继续使用。账号的 Code、编号 Desktop 和浏览器共用所选出口，系统与开发项目继续共用。
+
+节点不可用、已移除或未通过出口检查时，该账号的网络请求会失败。需要换节点时，先关闭该账号的浏览器、Desktop 和终端，再到卡片的“账号出口”确认切换。“跟随环境出口”也是显式选择。独立账号浏览器目前适用于 Debian 虚拟机，绑定了默认 Desktop 的账号可继续使用原来的默认入口。
+
 ## 在 Linux 工作台并排使用两个 Desktop
 
 安装 Claude Desktop 后，仅有一个实例时侧栏直接平铺显示“Claude Desktop”，点击即可打开；将鼠标移到该行右侧点“新建 Desktop”，选择所属账号或“在此实例中登录”，再点“打开 Desktop”即可创建新实例，随后侧栏会切换为树状列表以便管理多个实例。一个账号保留一份实例。再次打开会回到已有窗口；关闭后重开会继续使用原资料。“默认 Desktop”保留原有环境的桌面。

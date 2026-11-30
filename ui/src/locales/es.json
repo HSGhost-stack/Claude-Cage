@@ -3910,5 +3910,20 @@
   "Claude Desktop 内部渲染器": "Renderizador interno de Claude Desktop",
   "实际值：{0}": "Valor observado — {0}",
   "检测到软件渲染：{0}": "Se detectó renderizado por software — {0}",
-  "虚拟 GPU 驱动：{0}": "Controlador de GPU virtual — {0}"
+  "虚拟 GPU 驱动：{0}": "Controlador de GPU virtual — {0}",
+  "打开账号浏览器": "Abrir el navegador de la cuenta",
+  "账号浏览器名称": "Nombre del navegador de la cuenta",
+  "创建并打开浏览器": "Crear y abrir el navegador",
+  "先在浏览器核验出口": "Verificar primero la salida en el navegador",
+  "直接授权": "Autorizar ahora",
+  "查询出口 IP": "Consultar la IP de salida",
+  "Desktop 登录身份不匹配": "La identidad de Desktop no coincide",
+  "确认将此账号的出口切换为「{0}」？": "¿Cambiar la salida de esta cuenta a «{0}»?",
+  "删除会清除该实例的浏览器和 Desktop 资料。": "La eliminación borrará los datos del navegador y de Desktop de esta instancia.",
+  "关闭前请先保存该账号浏览器和 Desktop 中的工作。": "Guarda tu trabajo en el navegador de la cuenta y en Desktop antes de cerrar.",
+  "账号出口不可用，请检查节点或确认切换出口。": "La salida de la cuenta no está disponible. Comprueba el nodo o confirma el cambio de salida.",
+  "账号浏览器未能打开，请检查 Chromium 和账号出口。": "No se pudo abrir el navegador de la cuenta. Comprueba Chromium y la salida de la cuenta.",
+  "账号浏览器未能打开页面，请确认配置已打开。": "El navegador de la cuenta no pudo abrir la página. Comprueba que el perfil esté abierto.",
+  "请先关闭账号浏览器和 Desktop。": "Cierra primero el navegador de la cuenta y Desktop.",
+  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "La identidad de inicio de sesión no coincide con el navegador de la cuenta. Vuelve a autorizar con la cuenta correspondiente."
 }

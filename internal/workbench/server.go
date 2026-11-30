@@ -507,6 +507,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/app-accounts/{app}/{account}/desktop/{action}", s.serveAppAccountDesktop)
 	mux.HandleFunc("GET /api/token-usage", s.getTokenUsage)
 	mux.HandleFunc("POST /api/token-usage", s.mutateTokenUsage)
+	mux.HandleFunc("POST /api/claude-account-browsers", s.newAccountBrowser)
 	mux.HandleFunc("GET /api/vault", s.vaultList)
 	mux.HandleFunc("POST /api/vault", s.vaultMutation)
 	mux.HandleFunc("POST /api/vault/browser", s.agentBrowserGate(s.vaultBrowser))
