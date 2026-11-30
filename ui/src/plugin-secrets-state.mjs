@@ -12,6 +12,25 @@ export function describeInject(inject, tr = text => text) {
   return "";
 }
 
+// consoleHost is the host of a provider console address, shown plainly
+// beside the button that opens it.
+export function consoleHost(address) {
+  try {
+    const url = new URL(address);
+    return url.protocol === "https:" ? url.host : "";
+  } catch { return ""; }
+}
+
+// releaseReminder is the warning shown before a value that was handed out
+// is replaced or revoked; empty for one that never was.
+export function releaseReminder(credential, guest, tr = (text, ...values) => values.reduce((out, value, index) => out.replace("{" + index + "}", value), text)) {
+  if (!credential?.ever_released) return "";
+  const plugin = credential.plugin || "";
+  const base = guest ? tr("这个值曾经交给插件「{0}」（在环境内可见），在服务商处作废之前仍然有效。", plugin) : tr("这个值曾经交给插件「{0}」，在服务商处作废之前仍然有效。", plugin);
+  const host = consoleHost(credential.console_url);
+  return host ? base + " " + tr("请到服务商处作废旧值：{0}", host) : base;
+}
+
 export function nodeLabel(credential, tr = text => text) {
   if (!credential?.node) return tr("跟随环境出口");
   const name = credential.node_name || credential.node;

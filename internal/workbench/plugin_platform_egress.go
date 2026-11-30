@@ -61,8 +61,10 @@ type platformTestHooks struct {
 	browser  func(payload map[string]any) error
 	callback func(ctx context.Context, route string, recipe hostbridge.OAuthRecipe, stateHash string) (int, <-chan oauthCallback, error)
 	forget   func(key string) error
-	// browserTabs stands in for the browser's tab list.
+	// browserTabs stands in for the browser's tab list; openURL for the
+	// user's own browser.
 	browserTabs func() ([]byte, error)
+	openURL     func(address string) error
 }
 
 type platformNode struct {

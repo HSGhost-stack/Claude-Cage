@@ -3805,5 +3805,12 @@
   "登录在环境内浏览器中进行，经环境出口": "Galitaanku wuxuu ka dhacayaa browser-ka deegaanka, isagoo maraya bixitaanka deegaanka",
   "插件浏览器可以打开的额外网站": "Mareego dheeri ah oo uu browser-ka plugin-ku furi karo",
   "允许后 Cage 会在环境内的浏览器里、用这个凭据单独的资料打开登录页（绑定了节点时经该节点）；登录完成后令牌保存在这台电脑，插件只拿到名称。": "Marka aad oggolaato, Cage wuxuu bogga galitaanka ka furayaa browser-ka deegaanka, isagoo adeegsanaya profile gaar u ah aqoonsigan (isagoo maraya node-ka haddii mid lagu xiray); marka galitaanku dhammaado, token-nada waxaa lagu kaydiyaa kombiyuutarkan, plugin-kuna wuxuu helaa magaca oo keliya.",
-  "允许后，这个插件的凭据可以在环境内的浏览器里打开这个网站。": "Marka aad oggolaato, aqoonsiga plugin-kan wuxuu mareegtan ka furi karaa browser-ka deegaanka."
+  "允许后，这个插件的凭据可以在环境内的浏览器里打开这个网站。": "Marka aad oggolaato, aqoonsiga plugin-kan wuxuu mareegtan ka furi karaa browser-ka deegaanka.",
+  "曾交出": "Hore loo dhiibay",
+  "打开服务商控制台（{0}）": "Fur console-ka bixiyaha adeegga ({0})",
+  "这个值曾经交给插件「{0}」（在环境内可见），在服务商处作废之前仍然有效。": "Qiimahan hore ayaa loo dhiibay plugin-ka “{0}” (wuxuu ka muuqday deegaanka), wuuna shaqaynayaa ilaa aad ka burisid bixiyaha adeegga.",
+  "这个值曾经交给插件「{0}」，在服务商处作废之前仍然有效。": "Qiimahan hore ayaa loo dhiibay plugin-ka “{0}”, wuuna shaqaynayaa ilaa aad ka burisid bixiyaha adeegga.",
+  "更换前请注意": "Ka hor intaadan beddelin",
+  "仍然更换": "Haddana beddel",
+  "请到服务商处作废旧值：{0}": "Fadlan qiimaha hore ka buri bixiyaha adeegga: {0}"
 }

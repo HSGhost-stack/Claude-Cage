@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,16 @@ type oauthCallback struct {
 	Code  string `json:"code"`
 	State string `json:"state"`
 	Error string `json:"error"`
+}
+
+// openHostURL opens an address in the user's own browser on this computer.
+func (s *Server) openHostURL(address string) error {
+	if hooks := s.pluginPlatform.testHooks; hooks != nil && hooks.openURL != nil {
+		return hooks.openURL(address)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return hostOpenCommand(ctx, runtime.GOOS, address, false).Run()
 }
 
 // openCredentialBrowser opens address in the credential's own profile of

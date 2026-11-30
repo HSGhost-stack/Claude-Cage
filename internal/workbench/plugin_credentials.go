@@ -63,11 +63,19 @@ type pluginCredential struct {
 	// ProfileSalt, made with the credential and again when its way out
 	// changes, names its browser profile: a credential made again under the
 	// same id, or moved to another node, never finds an old sign-in.
-	ProfileSalt string    `json:"profile_salt,omitempty"`
-	Expires     time.Time `json:"expires,omitempty"`
-	Relogin     bool      `json:"relogin,omitempty"`
-	Created     time.Time `json:"created"`
-	Rotated     time.Time `json:"rotated"`
+	ProfileSalt string `json:"profile_salt,omitempty"`
+	// EverReleased says the current value was handed out at least once: a
+	// release withdrawn later leaves it set, since the value stays valid at
+	// the provider. Replacing the value, which the user does through a
+	// window that says so, clears it.
+	EverReleased bool `json:"ever_released,omitempty"`
+	// ConsoleURL is the provider's page where the user revokes the value,
+	// offered to open in the user's own browser.
+	ConsoleURL string    `json:"console_url,omitempty"`
+	Expires    time.Time `json:"expires,omitempty"`
+	Relogin    bool      `json:"relogin,omitempty"`
+	Created    time.Time `json:"created"`
+	Rotated    time.Time `json:"rotated"`
 }
 
 func (c pluginCredential) handle() string { return pluginplatform.Handle(c.Plugin, c.ID) }

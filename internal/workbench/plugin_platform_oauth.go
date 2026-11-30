@@ -56,11 +56,13 @@ type oauthLoginInput struct {
 	// the same fields and rules as platform.oauth, with its hosts shown to
 	// the user as outside the declaration.
 	InlineRecipe *hostbridge.OAuthRecipe `json:"inline_recipe"`
-	ID           string                  `json:"id"`
-	Label        string                  `json:"label"`
-	Hosts        []string                `json:"hosts"`
-	Inject       *pluginplatform.Inject  `json:"inject"`
-	Node         *string                 `json:"node"`
+	// ConsoleURL is the provider's page where the user manages the sign-in.
+	ConsoleURL string                 `json:"console_url"`
+	ID         string                 `json:"id"`
+	Label      string                 `json:"label"`
+	Hosts      []string               `json:"hosts"`
+	Inject     *pluginplatform.Inject `json:"inject"`
+	Node       *string                `json:"node"`
 }
 
 // oauthState is a sign-in started for a plugin, its PKCE verifier and the
@@ -183,7 +185,12 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 	if inline {
 		request.ClientID = recipe.ClientID
 	}
-	saved := pluginCredential{Plugin: plugin, ID: input.ID, Label: input.Label, Kind: credentialOAuth, Recipe: recipe.ID}
+	consoleURL, err := checkConsoleURL(input.ConsoleURL)
+	if err != nil {
+		return nil, err
+	}
+	request.GuestVisible = client.manifest.Kind == hostbridge.KindGuest
+	saved := pluginCredential{Plugin: plugin, ID: input.ID, Label: input.Label, Kind: credentialOAuth, Recipe: recipe.ID, ConsoleURL: consoleURL}
 	if inline {
 		copied := recipe
 		saved.InlineRecipe = &copied
@@ -198,6 +205,10 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 			return nil, pluginplatform.Fail(pluginplatform.CodeBadRequest, "重新登录时不能修改可发送的网站、注入方式或节点")
 		}
 		saved.Hosts, saved.ExtraHosts, saved.Inject, saved.Node, saved.ProfileSalt, request.Rotate = existing.Hosts, existing.ExtraHosts, existing.Inject, existing.Node, existing.ProfileSalt, true
+		request.EverReleased, request.ConsoleURL = existing.EverReleased, existing.ConsoleURL
+		if consoleURL != "" {
+			request.ConsoleURL = consoleURL
+		}
 		if saved.ProfileSalt == "" {
 			// A credential from before profiles were salted: the profile kept
 			// under its old name goes.
@@ -532,11 +543,20 @@ func (s *Server) storeOAuthTokens(c pluginCredential, tokens oauthTokenReply, re
 		}
 		if existing != nil {
 			existing.Masked, existing.Rotated, existing.Expires, existing.Released, existing.Relogin = maskSecret(tokens.AccessToken), now, tokens.expiry(now), false, false
+			// Signing in again replaces what was handed out, through a window
+			// that reminded the user; a refresh does not, as the access token
+			// handed out may still be valid.
+			if recipeKey != "" {
+				existing.EverReleased = false
+			}
 			if c.InlineRecipe != nil {
 				existing.InlineRecipe = c.InlineRecipe
 			}
 			if existing.ProfileSalt == "" {
 				existing.ProfileSalt = c.ProfileSalt
+			}
+			if c.ConsoleURL != "" {
+				existing.ConsoleURL = c.ConsoleURL
 			}
 			if c.Label != "" {
 				existing.Label = c.Label

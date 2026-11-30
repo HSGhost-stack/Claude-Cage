@@ -358,27 +358,29 @@ func (s *Server) platformCapabilities(w http.ResponseWriter, r *http.Request) {
 
 // platformCredentialView is a credential as its plugin sees it.
 type platformCredentialView struct {
-	Handle     string                 `json:"handle"`
-	ID         string                 `json:"id"`
-	Label      string                 `json:"label,omitempty"`
-	Kind       string                 `json:"kind"`
-	Masked     string                 `json:"masked,omitempty"`
-	Hosts      []string               `json:"hosts,omitempty"`
-	ExtraHosts []string               `json:"extra_hosts,omitempty"`
-	Inject     *pluginplatform.Inject `json:"inject,omitempty"`
-	Node       string                 `json:"node"`
-	NodeState  string                 `json:"node_state"`
-	Released   bool                   `json:"released"`
-	Recipe     string                 `json:"recipe,omitempty"`
-	Expires    *time.Time             `json:"expires,omitempty"`
-	Relogin    bool                   `json:"relogin,omitempty"`
-	Created    time.Time              `json:"created"`
-	Rotated    time.Time              `json:"rotated"`
+	Handle       string                 `json:"handle"`
+	ID           string                 `json:"id"`
+	Label        string                 `json:"label,omitempty"`
+	Kind         string                 `json:"kind"`
+	Masked       string                 `json:"masked,omitempty"`
+	Hosts        []string               `json:"hosts,omitempty"`
+	ExtraHosts   []string               `json:"extra_hosts,omitempty"`
+	Inject       *pluginplatform.Inject `json:"inject,omitempty"`
+	Node         string                 `json:"node"`
+	NodeState    string                 `json:"node_state"`
+	Released     bool                   `json:"released"`
+	EverReleased bool                   `json:"ever_released"`
+	ConsoleURL   string                 `json:"console_url,omitempty"`
+	Recipe       string                 `json:"recipe,omitempty"`
+	Expires      *time.Time             `json:"expires,omitempty"`
+	Relogin      bool                   `json:"relogin,omitempty"`
+	Created      time.Time              `json:"created"`
+	Rotated      time.Time              `json:"rotated"`
 }
 
 func credentialView(c pluginCredential, data *pluginCredentialsData) platformCredentialView {
 	view := platformCredentialView{Handle: c.handle(), ID: c.ID, Label: c.Label, Kind: c.Kind, Masked: c.Masked, Hosts: c.Hosts, ExtraHosts: c.ExtraHosts,
-		Inject: c.Inject, Node: c.Node, Released: c.Released, Recipe: c.Recipe, Relogin: c.Relogin, Created: c.Created, Rotated: c.Rotated}
+		Inject: c.Inject, Node: c.Node, Released: c.Released, EverReleased: c.EverReleased, ConsoleURL: c.ConsoleURL, Recipe: c.Recipe, Relogin: c.Relogin, Created: c.Created, Rotated: c.Rotated}
 	if !c.Expires.IsZero() {
 		expires := c.Expires
 		view.Expires = &expires
@@ -562,6 +564,8 @@ type platformSecretInput struct {
 	Hosts  []string               `json:"hosts"`
 	Inject *pluginplatform.Inject `json:"inject"`
 	Node   *string                `json:"node"`
+	// ConsoleURL is the provider's page where the user manages the key.
+	ConsoleURL string `json:"console_url"`
 }
 
 func (s *Server) platformRequestSecret(w http.ResponseWriter, r *http.Request) {
@@ -617,7 +621,11 @@ func (s *Server) requestPluginSecretWith(ctx context.Context, plugin string, man
 		}
 		return nil
 	})
-	request := &platformRequest{Kind: platformRequestSecret, Plugin: plugin, CredentialID: input.ID, Label: input.Label, Hint: input.Hint}
+	consoleURL, err := checkConsoleURL(input.ConsoleURL)
+	if err != nil {
+		return nil, err
+	}
+	request := &platformRequest{Kind: platformRequestSecret, Plugin: plugin, CredentialID: input.ID, Label: input.Label, Hint: input.Hint, GuestVisible: manifest.Kind == hostbridge.KindGuest}
 	switch {
 	case existing != nil && existing.Kind != credentialSecret:
 		return nil, pluginplatform.Fail(pluginplatform.CodeConflict, "这个 id 已经用于别的凭据")
@@ -629,6 +637,12 @@ func (s *Server) requestPluginSecretWith(ctx context.Context, plugin string, man
 			return nil, pluginplatform.Fail(pluginplatform.CodeBadRequest, "更换密钥时不能修改可发送的网站、注入方式或节点")
 		}
 		request.Rotate, request.Hosts, request.Inject = true, existing.Hosts, existing.Inject
+		// The old value was handed out: the window reminds the user that it
+		// stays valid at the provider until revoked there.
+		request.EverReleased, request.ConsoleURL = existing.EverReleased, existing.ConsoleURL
+		if consoleURL != "" {
+			request.ConsoleURL = consoleURL
+		}
 		if request.Label == "" {
 			request.Label = existing.Label
 		}
@@ -687,7 +701,7 @@ func (s *Server) requestPluginSecretWith(ctx context.Context, plugin string, man
 	if err := request.checkAccepted(answer); err != nil {
 		return nil, err
 	}
-	saved := pluginCredential{Plugin: plugin, ID: input.ID, Label: answer.Label, Kind: credentialSecret, Hosts: request.Hosts, ExtraHosts: request.ExtraHosts, Inject: request.Inject, Node: request.Node}
+	saved := pluginCredential{Plugin: plugin, ID: input.ID, Label: answer.Label, Kind: credentialSecret, Hosts: request.Hosts, ExtraHosts: request.ExtraHosts, Inject: request.Inject, Node: request.Node, ConsoleURL: consoleURL}
 	if request.NodeNeedsApproval {
 		// The user allowed the node in this window.
 		_ = s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
@@ -752,7 +766,11 @@ func (s *Server) storePluginSecret(c pluginCredential, value string) error {
 	err = s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
 		now := time.Now().UTC()
 		if existing := data.find(c.Plugin, c.ID); existing != nil {
-			existing.Masked, existing.Rotated, existing.Released = maskSecret(value), now, false
+			// A new value: neither released nor ever handed out.
+			existing.Masked, existing.Rotated, existing.Released, existing.EverReleased = maskSecret(value), now, false, false
+			if c.ConsoleURL != "" {
+				existing.ConsoleURL = c.ConsoleURL
+			}
 			if c.Label != "" {
 				existing.Label = c.Label
 			}
@@ -770,6 +788,20 @@ func (s *Server) storePluginSecret(c pluginCredential, value string) error {
 		s.publishPlatformEvent(c.Plugin, "credential", map[string]string{"handle": handle, "change": "rotated"})
 	}
 	return nil
+}
+
+// checkConsoleURL reads the provider's console address a plugin offers:
+// https to a public name, without user information. It is only ever opened
+// in the user's own browser, by the user.
+func checkConsoleURL(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	u, _, _, err := pluginplatform.CheckURL(raw)
+	if err != nil {
+		return "", pluginplatform.Fail(pluginplatform.CodeBadRequest, "console_url 必须是公开域名的 https 地址，不能带用户名或密码")
+	}
+	return u.String(), nil
 }
 
 // nextCredentialID is a free id made from the label.
@@ -855,7 +887,7 @@ func (s *Server) releasePluginSecret(ctx context.Context, client *platformClient
 			if found == nil {
 				return pluginplatform.Fail(pluginplatform.CodeNotFound, "没有这个密钥")
 			}
-			found.Released = true
+			found.Released, found.EverReleased = true, true
 			return nil
 		})
 		if err != nil {

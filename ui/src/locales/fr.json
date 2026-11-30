@@ -3805,5 +3805,12 @@
   "登录在环境内浏览器中进行，经环境出口": "La connexion se fait dans le navigateur de l’environnement, via la sortie de l’environnement",
   "插件浏览器可以打开的额外网站": "Sites supplémentaires que le navigateur du plugin peut ouvrir",
   "允许后 Cage 会在环境内的浏览器里、用这个凭据单独的资料打开登录页（绑定了节点时经该节点）；登录完成后令牌保存在这台电脑，插件只拿到名称。": "Si vous autorisez, Cage ouvrira la page de connexion dans le navigateur de l’environnement, avec un profil distinct pour cet identifiant (via son nœud s’il en a un) ; une fois la connexion terminée, les jetons sont conservés sur cet ordinateur et le plugin n’en reçoit que le nom.",
-  "允许后，这个插件的凭据可以在环境内的浏览器里打开这个网站。": "Si vous autorisez, l’identifiant de ce plugin pourra ouvrir ce site dans le navigateur de l’environnement."
+  "允许后，这个插件的凭据可以在环境内的浏览器里打开这个网站。": "Si vous autorisez, l’identifiant de ce plugin pourra ouvrir ce site dans le navigateur de l’environnement.",
+  "曾交出": "Déjà remis",
+  "打开服务商控制台（{0}）": "Ouvrir la console du fournisseur ({0})",
+  "这个值曾经交给插件「{0}」（在环境内可见），在服务商处作废之前仍然有效。": "Cette valeur a déjà été remise au plugin « {0} » (visible dans l’environnement) ; elle reste valide tant que vous ne l’avez pas révoquée auprès du fournisseur.",
+  "这个值曾经交给插件「{0}」，在服务商处作废之前仍然有效。": "Cette valeur a déjà été remise au plugin « {0} » ; elle reste valide tant que vous ne l’avez pas révoquée auprès du fournisseur.",
+  "更换前请注意": "Avant de remplacer",
+  "仍然更换": "Remplacer quand même",
+  "请到服务商处作废旧值：{0}": "Révoquez l’ancienne valeur auprès du fournisseur : {0}"
 }

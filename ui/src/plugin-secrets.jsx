@@ -5,7 +5,7 @@ import { Modal } from "./modal";
 import "./password-vault.css";
 import "./plugin-secrets.css";
 import { useTranslation } from "./interface-language.mjs";
-import { describeInject, nodeLabel, splitHosts } from "./plugin-secrets-state.mjs";
+import { consoleHost, describeInject, nodeLabel, releaseReminder, splitHosts } from "./plugin-secrets-state.mjs";
 
 // The 「密钥」 page: secrets and network credentials plugins keep in Cage's
 // vault, the nodes each plugin may use, and the usage log. Values are typed
@@ -39,6 +39,7 @@ export function PluginSecretSettings({ onConfirm }) {
   if (!store) return <section className="vault-settings"><div className="section-title"><h3>{tr("密钥")}</h3></div>{error ? <p className="account-error" role="alert">{error}</p> : <p>{tr("正在读取密钥…")}</p>}</section>;
   const nodes = store.nodes || [];
   const plugins = store.plugins || [];
+  const guestPlugin = name => plugins.find(plugin => plugin.name === name)?.kind === "guest";
   const secretPlugins = plugins.filter(plugin => plugin.hosts?.length);
   return <section className="vault-settings plugin-secrets">
     <div className="section-title"><h3>{tr("密钥")}</h3><p>{tr("插件使用的密钥加密保存在这台电脑，随 Cage 一起解锁和锁定。插件只拿到名称，发送请求时由 Cage 在电脑上填入密钥。")}</p></div>
@@ -77,7 +78,7 @@ export function PluginSecretSettings({ onConfirm }) {
           <div className="vault-entry-row">
             <div className="vault-entry-meta">
               <strong>{credential.label || credential.id}</strong>
-              <span>{credential.plugin} · {credential.kind === "secret" ? tr("密钥") + " " + credential.masked : credential.kind === "oauth" ? tr("登录") + " " + credential.masked : tr("仅网络")}{credential.relogin ? " · " : ""}{credential.relogin && <em className="plugin-secrets-visible">{tr("需要重新登录")}</em>}{credential.released ? " · " : ""}{credential.released && <em className="plugin-secrets-visible">{tr("环境内可见")}</em>}</span>
+              <span>{credential.plugin} · {credential.kind === "secret" ? tr("密钥") + " " + credential.masked : credential.kind === "oauth" ? tr("登录") + " " + credential.masked : tr("仅网络")}{credential.ever_released ? " · " : ""}{credential.ever_released && <em className="plugin-secrets-visible">{tr("曾交出")}</em>}{credential.relogin ? " · " : ""}{credential.relogin && <em className="plugin-secrets-visible">{tr("需要重新登录")}</em>}{credential.released ? " · " : ""}{credential.released && <em className="plugin-secrets-visible">{tr("环境内可见")}</em>}</span>
               {credential.kind !== "network" && <span>{tr("可发送到")}：{(credential.hosts || []).filter(host => !(credential.extra_hosts || []).includes(host)).join(", ")} · {describeInject(credential.inject, tr)}</span>}
               {(credential.extra_hosts || []).map(host => <span key={host} className="plugin-secrets-extra">
                 <em className="plugin-secrets-visible">{tr("不在插件声明范围内")}</em> {host}
@@ -87,9 +88,13 @@ export function PluginSecretSettings({ onConfirm }) {
               {credential.kind !== "secret" && <span>{credential.node ? tr("登录在环境内浏览器中进行，经节点「{0}」", credential.node_name || credential.node) : tr("登录在环境内浏览器中进行，经环境出口")}</span>}
             </div>
             <div className="vault-entry-actions">
-              {credential.kind === "secret" && <button type="button" className="icon-button" title={tr("更换密钥")} aria-label={tr("更换密钥")} disabled={busy || !store.unlocked} onClick={() => { setRotating(credential.handle); setValue(""); }}><RefreshCw size={14} /></button>}
+              {credential.kind === "secret" && <button type="button" className="icon-button" title={tr("更换密钥")} aria-label={tr("更换密钥")} disabled={busy || !store.unlocked} onClick={async () => {
+                const reminder = releaseReminder(credential, guestPlugin(credential.plugin), tr);
+                if (reminder && !await onConfirm({ title: tr("更换前请注意"), body: reminder, confirm: tr("仍然更换") })) return;
+                setRotating(credential.handle); setValue("");
+              }}><RefreshCw size={14} /></button>}
               <button type="button" className="icon-button vault-delete-btn" title={tr("撤销")} aria-label={tr("撤销")} disabled={busy}
-                onClick={async () => { if (await onConfirm({ title: tr("撤销这个凭据？"), body: tr("{0} · {1}。插件将无法再使用它。已经交给环境的值无法收回，请到服务商处一并作废。", credential.plugin, credential.label || credential.id), confirm: tr("撤销"), danger: true })) await run({ action: "revoke", handle: credential.handle }, tr("已撤销")); }}><Trash2 size={14} /></button>
+                onClick={async () => { if (await onConfirm({ title: tr("撤销这个凭据？"), body: [tr("{0} · {1}。插件将无法再使用它。已经交给环境的值无法收回，请到服务商处一并作废。", credential.plugin, credential.label || credential.id), releaseReminder(credential, guestPlugin(credential.plugin), tr)].filter(Boolean).join(" "), confirm: tr("撤销"), danger: true })) await run({ action: "revoke", handle: credential.handle }, tr("已撤销")); }}><Trash2 size={14} /></button>
             </div>
           </div>
           <div className="plugin-secrets-controls">
@@ -100,6 +105,7 @@ export function PluginSecretSettings({ onConfirm }) {
               </select>
             </label>
             {credential.released && <button className="text-button" disabled={busy} onClick={() => void run({ action: "unrelease", handle: credential.handle }, tr("下次交出前会再次询问"))}>{tr("收回交出许可")}</button>}
+            {consoleHost(credential.console_url) && <button className="text-button" disabled={busy} onClick={() => void run({ action: "open_console", handle: credential.handle }, "")}>{tr("打开服务商控制台（{0}）", consoleHost(credential.console_url))}</button>}
           </div>
           {rotating === credential.handle && <form className="vault-inline-verify" onSubmit={event => { event.preventDefault(); void run({ action: "rotate", handle: credential.handle, value }, tr("密钥已更换")); }}>
             <label className="vault-inline-verify-field"><span>{tr("新的密钥")}</span><input type="password" autoComplete="off" autoFocus required maxLength={16384} value={value} onChange={event => setValue(event.target.value)} /></label>
@@ -197,6 +203,8 @@ export function PluginRequestWindow({ ready }) {
         </dl>
         {!current.rotate && <label>{tr("名称")}<input maxLength={80} value={label} onChange={event => setLabel(event.target.value)} /></label>}
       </>}
+      {current.ever_released && <p className="account-error" role="alert">{releaseReminder({ ever_released: true, plugin: current.plugin, console_url: current.console_url }, current.guest_visible, tr)}
+        {consoleHost(current.console_url) && <> <button type="button" className="text-button" onClick={() => void api("/plugin-vault", { action: "open_console", handle: current.plugin + "/" + current.credential_id }).catch(() => {})}>{tr("打开服务商控制台（{0}）", consoleHost(current.console_url))}</button></>}</p>}
       {current.kind === "browser" && <p>{tr("允许后，这个插件的凭据可以在环境内的浏览器里打开这个网站。")}</p>}
       {current.kind === "node" && <p>{tr("允许后，这个插件的凭据可以绑定到节点「{0}」，经它联网。以后用同一个节点不再询问，可在设置的「密钥」中收回。", current.node_name)}</p>}
       {current.kind === "release" && <p>{current.guest_visible

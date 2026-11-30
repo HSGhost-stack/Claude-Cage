@@ -49,9 +49,13 @@ type platformRequest struct {
 	// VendorOutside says the sign-in's own hosts are too (a recipe sent at
 	// run time), with ClientID shown beside them. Each must be accepted in
 	// the window.
-	ExtraHosts    []string `json:"extra_hosts,omitempty"`
-	VendorOutside bool     `json:"vendor_outside,omitempty"`
-	ClientID      string   `json:"client_id,omitempty"`
+	ExtraHosts []string `json:"extra_hosts,omitempty"`
+	// EverReleased says the value being replaced was handed out; the window
+	// reminds the user to revoke it at the provider, at ConsoleURL if known.
+	EverReleased  bool   `json:"ever_released,omitempty"`
+	ConsoleURL    string `json:"console_url,omitempty"`
+	VendorOutside bool   `json:"vendor_outside,omitempty"`
+	ClientID      string `json:"client_id,omitempty"`
 
 	answer chan platformAnswer
 }

@@ -305,6 +305,23 @@ func (s *Server) mutatePluginVault(ctx context.Context, input pluginVaultInput) 
 			s.logPluginVaultUsage(pluginVaultUsage{Plugin: input.Plugin, Action: "browser_host_withdrawn", Host: input.Host})
 		}
 		return ok, err
+	case "open_console":
+		// Opens the provider's page in the user's own browser on this
+		// computer: a link for the user, not a request of the plugin.
+		if err := needHandle(); err != nil {
+			return nil, err
+		}
+		var address string
+		_ = s.withPluginCredentials(false, func(data *pluginCredentialsData) error {
+			if c := data.find(plugin, id); c != nil {
+				address = c.ConsoleURL
+			}
+			return nil
+		})
+		if address == "" {
+			return nil, errors.New("这个凭据没有服务商控制台地址")
+		}
+		return ok, s.openHostURL(address)
 	case "unhost":
 		// Withdraws one host beyond the declaration from a credential.
 		if err := needHandle(); err != nil {
