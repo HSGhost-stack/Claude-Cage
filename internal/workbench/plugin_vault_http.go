@@ -144,6 +144,8 @@ func (s *Server) pluginVaultList(w http.ResponseWriter, r *http.Request) {
 		"nodes":       nodes,
 		"requests":    s.pendingPlatformRequests(),
 		"usage":       s.pluginVaultUsageLog(),
+		// The page offers to remove plugin-secrets.json while it exists.
+		"legacy_file": s.legacyPluginSecretsExist(),
 	})
 }
 
@@ -161,6 +163,10 @@ type pluginVaultInput struct {
 	// secret for the plugin themselves.
 	Plugin string               `json:"plugin,omitempty"`
 	Secret *platformSecretInput `json:"secret,omitempty"`
+	// Accepted are the hosts beyond the declaration the user ticked; Host
+	// is one to withdraw.
+	Accepted []string `json:"accepted,omitempty"`
+	Host     string   `json:"host,omitempty"`
 }
 
 func (s *Server) pluginVaultMutation(w http.ResponseWriter, r *http.Request) {
@@ -205,7 +211,12 @@ func (s *Server) mutatePluginVault(ctx context.Context, input pluginVaultInput) 
 		if len([]rune(input.Label)) > platformLabelLimit || !printableText(input.Label) {
 			return nil, errors.New("名称过长或含有控制字符")
 		}
-		answer := platformAnswer{Allow: input.Allow, Label: input.Label}
+		answer := platformAnswer{Allow: input.Allow, Label: input.Label, Accepted: input.Accepted}
+		// Hosts beyond the plugin's declaration are ticked one by one; the
+		// window stays open until they are.
+		if err := request.checkAccepted(answer); err != nil {
+			return nil, err
+		}
 		if request.Kind == platformRequestSecret && input.Allow {
 			// The value is checked before the plugin is told anything, so a
 			// mistyped value can be corrected in the same window.
@@ -254,10 +265,37 @@ func (s *Server) mutatePluginVault(ctx context.Context, input pluginVaultInput) 
 		}
 		// The user fills in the same form a plugin's request opens, with the
 		// value typed already: it is checked the same way.
-		answer := platformAnswer{Allow: true, Value: input.Value, Label: input.Secret.Label}
-		return s.requestPluginSecretWith(ctx, input.Plugin, manifest, *input.Secret, func(context.Context, *platformRequest, time.Duration) (platformAnswer, error) {
-			return answer, nil
+		// The hosts beyond the declaration are the ones the user typed.
+		return s.requestPluginSecretWith(ctx, input.Plugin, manifest, *input.Secret, func(_ context.Context, request *platformRequest, _ time.Duration) (platformAnswer, error) {
+			return platformAnswer{Allow: true, Value: input.Value, Label: input.Secret.Label, Accepted: request.mustAccept()}, nil
 		})
+	case "remove_legacy":
+		return ok, s.removeLegacyPluginSecrets()
+	case "unhost":
+		// Withdraws one host beyond the declaration from a credential.
+		if err := needHandle(); err != nil {
+			return nil, err
+		}
+		var withdrawn pluginCredential
+		err := s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
+			c := data.find(plugin, id)
+			if c == nil || !slices.Contains(c.ExtraHosts, input.Host) {
+				return errors.New("这个凭据没有这个额外允许的网站")
+			}
+			if len(c.Hosts) == 1 {
+				return errors.New("这是这个凭据唯一可发送的网站，请改为撤销整个凭据")
+			}
+			c.ExtraHosts = slices.DeleteFunc(c.ExtraHosts, func(h string) bool { return h == input.Host })
+			c.Hosts = slices.DeleteFunc(c.Hosts, func(h string) bool { return h == input.Host })
+			withdrawn = *c
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		s.logExtraHosts(withdrawn, "extra_host_withdrawn", []string{input.Host})
+		s.publishPlatformEvent(plugin, "credential", map[string]string{"handle": input.Handle, "change": "host_withdrawn"})
+		return ok, nil
 	case "revoke":
 		if err := needHandle(); err != nil {
 			return nil, err

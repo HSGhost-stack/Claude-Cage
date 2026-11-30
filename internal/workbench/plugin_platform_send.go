@@ -242,8 +242,7 @@ func (s *Server) platformSendRequest(w http.ResponseWriter, r *http.Request, cli
 	usage.Node = c.Node
 	// The secret's own hosts, and still within what the manifest declares
 	// now: a newer version that declares fewer hosts narrows old secrets.
-	patterns, _ := pluginplatform.ParsePatterns(c.Hosts, pluginplatform.MaxSecretHosts)
-	if !pluginplatform.AnyMatches(patterns, host, port) || !pluginplatform.AnyMatches(client.manifest.PlatformOf().SecretHosts(), host, port) {
+	if !c.allowsHost(client.manifest.PlatformOf().SecretHosts(), host, port) {
 		return 0, pluginplatform.Fail(pluginplatform.CodeHostNotAllowed, fmt.Sprintf("这个密钥不能发送到 %s", host))
 	}
 	if !approved {

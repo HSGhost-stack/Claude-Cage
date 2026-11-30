@@ -3785,5 +3785,19 @@
   "需要重新登录": "Waxaa loo baahan yahay in mar kale la galo",
   "登录服务": "Adeegga galitaanka",
   "首次登录这个服务": "Galitaanka ugu horreeya ee adeeggan",
-  "允许后 Cage 会在这台电脑的浏览器里打开登录页；登录完成后令牌保存在这台电脑，插件只拿到名称。": "Marka aad oggolaato, Cage wuxuu bogga galitaanka ka furayaa browser-ka kombiyuutarkan; marka galitaanku dhammaado, token-nada waxaa lagu kaydiyaa kombiyuutarkan, plugin-kuna wuxuu helaa magaca oo keliya."
+  "允许后 Cage 会在这台电脑的浏览器里打开登录页；登录完成后令牌保存在这台电脑，插件只拿到名称。": "Marka aad oggolaato, Cage wuxuu bogga galitaanka ka furayaa browser-ka kombiyuutarkan; marka galitaanku dhammaado, token-nada waxaa lagu kaydiyaa kombiyuutarkan, plugin-kuna wuxuu helaa magaca oo keliya.",
+  "不在插件声明范围内": "Ka baxsan xadka uu plugin-ku sheegay",
+  "已撤销这个网站": "Mareegtan waa la buriyay",
+  "撤销这个网站": "Buri mareegtan",
+  "确认允许这个网站": "Xaqiiji oggolaanshaha mareegtan",
+  "客户端编号": "Aqoonsiga macmiilka",
+  "插件声明范围以外的网站": "Mareegaha ka baxsan xadka uu plugin-ku sheegay",
+  "用户额外允许的网站：{0}": "Mareegaha uu isticmaaluhu si dheeri ah u oggolaaday: {0}",
+  "这些网站不在插件声明范围内，是你在添加密钥或登录时逐个允许的。可在设置的「密钥」中查看和撤销。": "Mareegahan kuma jiraan xadka uu plugin-ku sheegay; adiga ayaa mid mid u oggolaaday markaad sir ku dartay ama aad gashay. Waxaad ku arki kartaa kana buri kartaa qaybta “Siraha” ee dejinta.",
+  "旧版密钥文件": "Faylka siraha ee nooca hore",
+  "0.2.5 之前的设置项密钥仍保留在旧文件中，供退回旧版本时使用；新版本不再读取它。": "Siraha dejinta ee ka horreeyay 0.2.5 weli waxay ku jiraan faylka hore, si loogu isticmaalo haddii dib loogu laabto nooc hore; nooca cusub mar dambe ma akhriyo.",
+  "清理旧版密钥文件？": "Ma la tirtiraa faylka siraha ee nooca hore?",
+  "删除后无法恢复。之后如果退回 0.2.4 或更早的版本，需要重新填写插件的密钥类设置。": "Tirtiridda dib looma celin karo. Haddii aad hadhow dib ugu laabato nooca 0.2.4 ama ka hor, waa inaad mar kale gelisaa dejinta sirta ah ee plugin-ada.",
+  "清理旧版密钥文件": "Tirtir faylka siraha ee nooca hore",
+  "已清理旧版密钥文件": "Faylka siraha ee nooca hore waa la tirtiray"
 }

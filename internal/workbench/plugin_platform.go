@@ -299,6 +299,9 @@ const (
 	featureEgress  = "egress"
 	featureNetns   = "netns"
 	featureEvents  = "events"
+	// featureExtraHosts: hosts outside platform.secrets.hosts may be asked
+	// for, and the user approves each in Cage's window.
+	featureExtraHosts = "extra_hosts"
 )
 
 // platformFeatures are what this Cage offers the plugin: what it supports
@@ -314,9 +317,9 @@ func (s *Server) platformFeatures(manifest hostbridge.Manifest) []string {
 		if p.Secrets.Release {
 			features = append(features, featureRelease)
 		}
-		if len(p.OAuth) > 0 {
-			features = append(features, featureOAuth)
-		}
+		// Sign-in recipes may come with the request, so sign-in needs only
+		// secrets; so do hosts beyond the declaration, approved by the user.
+		features = append(features, featureOAuth, featureExtraHosts)
 	}
 	if p.Egress {
 		features = append(features, featureNodes, featureEgress)
@@ -351,25 +354,26 @@ func (s *Server) platformCapabilities(w http.ResponseWriter, r *http.Request) {
 
 // platformCredentialView is a credential as its plugin sees it.
 type platformCredentialView struct {
-	Handle    string                 `json:"handle"`
-	ID        string                 `json:"id"`
-	Label     string                 `json:"label,omitempty"`
-	Kind      string                 `json:"kind"`
-	Masked    string                 `json:"masked,omitempty"`
-	Hosts     []string               `json:"hosts,omitempty"`
-	Inject    *pluginplatform.Inject `json:"inject,omitempty"`
-	Node      string                 `json:"node"`
-	NodeState string                 `json:"node_state"`
-	Released  bool                   `json:"released"`
-	Recipe    string                 `json:"recipe,omitempty"`
-	Expires   *time.Time             `json:"expires,omitempty"`
-	Relogin   bool                   `json:"relogin,omitempty"`
-	Created   time.Time              `json:"created"`
-	Rotated   time.Time              `json:"rotated"`
+	Handle     string                 `json:"handle"`
+	ID         string                 `json:"id"`
+	Label      string                 `json:"label,omitempty"`
+	Kind       string                 `json:"kind"`
+	Masked     string                 `json:"masked,omitempty"`
+	Hosts      []string               `json:"hosts,omitempty"`
+	ExtraHosts []string               `json:"extra_hosts,omitempty"`
+	Inject     *pluginplatform.Inject `json:"inject,omitempty"`
+	Node       string                 `json:"node"`
+	NodeState  string                 `json:"node_state"`
+	Released   bool                   `json:"released"`
+	Recipe     string                 `json:"recipe,omitempty"`
+	Expires    *time.Time             `json:"expires,omitempty"`
+	Relogin    bool                   `json:"relogin,omitempty"`
+	Created    time.Time              `json:"created"`
+	Rotated    time.Time              `json:"rotated"`
 }
 
 func credentialView(c pluginCredential, data *pluginCredentialsData) platformCredentialView {
-	view := platformCredentialView{Handle: c.handle(), ID: c.ID, Label: c.Label, Kind: c.Kind, Masked: c.Masked, Hosts: c.Hosts,
+	view := platformCredentialView{Handle: c.handle(), ID: c.ID, Label: c.Label, Kind: c.Kind, Masked: c.Masked, Hosts: c.Hosts, ExtraHosts: c.ExtraHosts,
 		Inject: c.Inject, Node: c.Node, Released: c.Released, Recipe: c.Recipe, Relogin: c.Relogin, Created: c.Created, Rotated: c.Rotated}
 	if !c.Expires.IsZero() {
 		expires := c.Expires
@@ -622,12 +626,9 @@ func (s *Server) requestPluginSecretWith(ctx context.Context, plugin string, man
 			request.Label = existing.Label
 		}
 	default:
-		patterns, ok := pluginplatform.ParsePatterns(input.Hosts, pluginplatform.MaxSecretHosts)
-		if !ok {
-			return nil, pluginplatform.Fail(pluginplatform.CodeBadRequest, fmt.Sprintf("hosts 必须是 1 到 %d 个不重复的域名规则", pluginplatform.MaxSecretHosts))
-		}
-		if !pluginplatform.AllCovered(p.SecretHosts(), patterns) {
-			return nil, pluginplatform.Fail(pluginplatform.CodeHostNotAllowed, "hosts 超出了插件清单声明的范围")
+		hosts, extra, err := platformRequestedHosts(p, input.Hosts)
+		if err != nil {
+			return nil, err
 		}
 		if input.Inject == nil {
 			return nil, pluginplatform.Fail(pluginplatform.CodeBadRequest, "缺少 inject")
@@ -635,7 +636,7 @@ func (s *Server) requestPluginSecretWith(ctx context.Context, plugin string, man
 		if err := input.Inject.Check(); err != nil {
 			return nil, err
 		}
-		request.Hosts, request.Inject = input.Hosts, input.Inject
+		request.Hosts, request.ExtraHosts, request.Inject = hosts, extra, input.Inject
 		if input.Node != nil && *input.Node != "" {
 			if !p.Egress {
 				return nil, pluginplatform.Fail(pluginplatform.CodeNotSupported, "插件清单没有声明节点出口能力")
@@ -676,11 +677,40 @@ func (s *Server) requestPluginSecretWith(ctx context.Context, plugin string, man
 	if !answer.Allow {
 		return nil, pluginplatform.Fail(pluginplatform.CodeUserCancelled, "用户取消了添加密钥")
 	}
-	saved := pluginCredential{Plugin: plugin, ID: input.ID, Label: answer.Label, Kind: credentialSecret, Hosts: request.Hosts, Inject: request.Inject, Node: request.Node}
+	if err := request.checkAccepted(answer); err != nil {
+		return nil, err
+	}
+	saved := pluginCredential{Plugin: plugin, ID: input.ID, Label: answer.Label, Kind: credentialSecret, Hosts: request.Hosts, ExtraHosts: request.ExtraHosts, Inject: request.Inject, Node: request.Node}
 	if err := s.storePluginSecret(saved, answer.Value, request.NodeNeedsApproval); err != nil {
 		return nil, err
 	}
+	if existing == nil {
+		s.logExtraHosts(saved, "extra_host_approved", saved.ExtraHosts)
+	}
 	return map[string]any{"handle": saved.handle(), "created": existing == nil}, nil
+}
+
+// platformRequestedHosts reads the hosts a plugin asks a credential may be
+// sent to: the same rules for all, and those outside the declaration
+// listed apart for the user to approve one by one.
+func platformRequestedHosts(p *hostbridge.Platform, requested []string) (hosts, extra []string, err error) {
+	patterns, ok := pluginplatform.ParsePatterns(requested, pluginplatform.MaxSecretHosts)
+	if !ok {
+		return nil, nil, pluginplatform.Fail(pluginplatform.CodeBadRequest, fmt.Sprintf("hosts 必须是 1 到 %d 个不重复的域名规则；不能是 IP 地址、本地名称或公共后缀", pluginplatform.MaxSecretHosts))
+	}
+	outside, err := pluginplatform.ExtraHosts(p.SecretHosts(), patterns)
+	if err != nil {
+		return nil, nil, err
+	}
+	return pluginplatform.PatternStrings(patterns), pluginplatform.PatternStrings(outside), nil
+}
+
+// logExtraHosts records hosts beyond the declaration the user approved or
+// withdrew.
+func (s *Server) logExtraHosts(c pluginCredential, action string, hosts []string) {
+	for _, host := range hosts {
+		s.logPluginVaultUsage(pluginVaultUsage{Plugin: c.Plugin, Handle: c.handle(), Action: action, Host: host})
+	}
 }
 
 // storePluginSecret keeps a secret the user entered: a new one with its

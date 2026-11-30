@@ -3785,5 +3785,19 @@
   "需要重新登录": "Reconnexion requise",
   "登录服务": "Service de connexion",
   "首次登录这个服务": "Première connexion à ce service",
-  "允许后 Cage 会在这台电脑的浏览器里打开登录页；登录完成后令牌保存在这台电脑，插件只拿到名称。": "Si vous autorisez, Cage ouvrira la page de connexion dans le navigateur de cet ordinateur ; une fois la connexion terminée, les jetons sont conservés sur cet ordinateur et le plugin n’en reçoit que le nom."
+  "允许后 Cage 会在这台电脑的浏览器里打开登录页；登录完成后令牌保存在这台电脑，插件只拿到名称。": "Si vous autorisez, Cage ouvrira la page de connexion dans le navigateur de cet ordinateur ; une fois la connexion terminée, les jetons sont conservés sur cet ordinateur et le plugin n’en reçoit que le nom.",
+  "不在插件声明范围内": "Hors du périmètre déclaré par le plugin",
+  "已撤销这个网站": "Ce site a été révoqué",
+  "撤销这个网站": "Révoquer ce site",
+  "确认允许这个网站": "Confirmer l’autorisation de ce site",
+  "客户端编号": "Identifiant client",
+  "插件声明范围以外的网站": "Sites hors du périmètre déclaré par le plugin",
+  "用户额外允许的网站：{0}": "Sites autorisés en plus par l’utilisateur : {0}",
+  "这些网站不在插件声明范围内，是你在添加密钥或登录时逐个允许的。可在设置的「密钥」中查看和撤销。": "Ces sites ne font pas partie du périmètre déclaré par le plugin ; vous les avez autorisés un par un lors de l’ajout d’un secret ou de la connexion. Vous pouvez les consulter et les révoquer dans « Secrets » des paramètres.",
+  "旧版密钥文件": "Ancien fichier de secrets",
+  "0.2.5 之前的设置项密钥仍保留在旧文件中，供退回旧版本时使用；新版本不再读取它。": "Les secrets des paramètres antérieurs à la version 0.2.5 restent dans l’ancien fichier, pour un éventuel retour à une version précédente ; la nouvelle version ne le lit plus.",
+  "清理旧版密钥文件？": "Supprimer l’ancien fichier de secrets ?",
+  "删除后无法恢复。之后如果退回 0.2.4 或更早的版本，需要重新填写插件的密钥类设置。": "Cette suppression est irréversible. Si vous revenez ensuite à la version 0.2.4 ou antérieure, vous devrez saisir à nouveau les paramètres de type secret des plugins.",
+  "清理旧版密钥文件": "Supprimer l’ancien fichier de secrets",
+  "已清理旧版密钥文件": "Ancien fichier de secrets supprimé"
 }

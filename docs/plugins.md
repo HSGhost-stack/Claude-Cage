@@ -70,7 +70,7 @@ Cage 的核心路线是把 Claude 的运行外壳关在轻量化的本地隔离�
 
 - 必填设置没有值时，插件照常列出，状态为「需要配置」，但不启动；填好并保存后自动启动。
 - 保存后插件会重新启动，新值在下次启动时生效。值以环境变量交给插件的程序，不写在命令行里。
-- 密钥类型的设置用你的 Cage 账户加密保存在配置目录的插件密钥库 `plugin-vault.json`（Windows 上再用系统的 DPAPI 绑定到当前用户），保存后不再显示，只能替换或清除。其他设置保存在 `plugin-settings.json`。0.2.5 之前保存在 `plugin-secrets.json` 里的密钥，第一次解锁后自动搬进密钥库，插件照常收到原来的值；之后旧文件被删除，所以退回旧版本需要重新填写密钥类型的设置。
+- 密钥类型的设置用你的 Cage 账户加密保存在配置目录的插件密钥库 `plugin-vault.json`（Windows 上再用系统的 DPAPI 绑定到当前用户），保存后不再显示，只能替换或清除。其他设置保存在 `plugin-settings.json`。0.2.5 之前保存在 `plugin-secrets.json` 里的密钥，第一次解锁后自动复制进密钥库，插件照常收到原来的值。旧文件原样保留、不做任何修改，0.2.5 及以后的版本也不再读写它，因此退回 0.2.4 或更早的版本时仍能读到这些密钥；只是升级后更换过的值，在旧版本里会是升级前的值。确认不再退回旧版本后，可以在设置的「密钥」页点击「清理旧版密钥文件」删除它（删除后无法恢复，再退回旧版本就需要重新填写密钥类设置）。外部 Agent 入口不能执行这个操作。
 - Cage 锁定时读不到密钥：用到密钥的插件会停止，解锁后自动重新启动；锁定期间也不能保存密钥。
 - 环境内插件同样可以收到密钥，但密钥会离开这台电脑，环境内以同一用户运行的其他程序（包括 Claude）也可能读到它。每次为环境内插件保存密钥前，都需要你在确认窗口中确认这一风险。
 - 升级插件时，如果新版本的运行位置不变、设置项的 `id`、`env` 和 `type` 都相同，你填写的设置（含密钥）保留；否则清空，需要重新填写。环境内插件的设置本来就会交给环境；主机插件没有开发模式，每个版本都由你审查，所以保留设置不会让未经审查的代码在电脑上拿到密钥。
@@ -408,7 +408,7 @@ Cage 界面会按当前软件界面语言自动展示插件的名称与说明（
 curl --unix-socket "$PLUGIN_PLATFORM_SOCKET" -H "Authorization: Bearer $PLUGIN_PLATFORM_TOKEN" http://platform.invalid/v1/capabilities
 ```
 
-`GET /v1/capabilities` 返回 `{"api":1,"plugin","kind","features":[...],"limits":{...}}`。`features` 只列出这台 Cage 支持且清单声明了的：`secrets`、`inject`、`release`、`nodes`、`egress`、`netns`、`events`。`netns` 只在能建立网络命名空间的本地环境里出现。
+`GET /v1/capabilities` 返回 `{"api":1,"plugin","kind","features":[...],"limits":{...}}`。`features` 只列出这台 Cage 支持且清单声明了的：`secrets`、`inject`、`release`、`oauth`、`extra_hosts`、`nodes`、`egress`、`netns`、`events`。声明了 `secrets` 就有 `oauth` 和 `extra_hosts`。`netns` 只在能建立网络命名空间的本地环境里出现。
 
 **安全边界**：环境里 Claude 和插件以同一用户运行，插件能调用的接口 Claude 也可能调用。所以接口本身的设计保证：密钥只能经 Cage 发往你同意过的网站，回来的内容里出现的密钥值被替换；添加或更换密钥必须由你在 Cage 的窗口里输入；交出密钥和首次使用某个节点都要你确认。电脑上的外部 Agent 入口可以查看「密钥」页，但不能做任何修改（回答请求、密钥、节点、许可都不行）。环境里以同一用户运行的任何程序都能用 `run` 在某个凭据的专属网络里运行程序：路由 id 是公开的哈希，环境用户本来就有免密码 sudo，这不带来新的权限；专属网络管的是流量走哪条路，不是环境内的访问控制。
 
@@ -442,7 +442,7 @@ curl --unix-socket "$PLUGIN_PLATFORM_SOCKET" -H "Authorization: Bearer $PLUGIN_P
 
 - 调用会阻塞，直到你在工作台里保存或取消，最多 10 分钟；工作台不在前台时会发系统通知。插件只拿到 `{"handle","created"}`。
 - `id` 省略时由名称生成；`id` 已是密钥时是「更换」窗口：只换值，`hosts`、`inject`、`node` 不能改（省略或与原来相同）。更换会收回已有的交出许可。
-- `hosts` 必须在清单 `secrets.hosts` 的范围内，最多 16 个。
+- `hosts` 最多 16 个，规则同上。不在清单 `secrets.hosts` 范围内的是「额外网站」：窗口里逐个列出、标明「不在插件声明范围内」，你必须逐个勾选，否则无法保存；额外网站不能用 `**.` 通配。见下文「额外网站」。
 - `inject` 决定密钥填在哪里，添加后固定，插件每次请求不能另选：`header`（`name`，可选 `prefix`，最多 32 个可见字符；不能是 `Host`、`Content-Length`、`Transfer-Encoding`、`Connection`、`Upgrade`、`TE`、`Trailer`、`Keep-Alive`、`Expect` 和 `Proxy-*`）、`query`（`name`，同名参数被替换，其他参数顺序不变）、`json`（`field`，请求体必须是 JSON 对象，最多 16 MiB）。
 - `node` 可选；插件还没用过这个节点时，在同一个窗口里一并确认。
 - 窗口里你可以改名称，可发往的网站和填入方式只能接受或取消。同一个插件同一时间只开一个窗口（否则返回 `busy`）。
@@ -480,7 +480,11 @@ curl --unix-socket "$PLUGIN_PLATFORM_SOCKET" -H "Authorization: Bearer $PLUGIN_P
 | `authorizeParams` | 登录页的额外参数，最多 8 个，不能覆盖 `response_type`、`client_id`、`redirect_uri`、`state`、`code_challenge`、`code_challenge_method`、`scope` |
 | `tokenFormat` | 令牌请求的格式：`form`（默认）或 `json` |
 
-`POST /v1/oauth/login`，请求体 `{"recipe","id"?,"label"?,"hosts":[...],"inject"?,"node"?}`：Cage 先在自己的窗口里列出登录服务的网站（首次登录这个方式时特别标出）、令牌可发往的网站和出口节点，你允许后在这台电脑的浏览器里打开登录页，在电脑的回环端口接收回调（校验 `state`），再经凭据绑定的节点换取令牌。访问令牌和刷新令牌都存进密钥库，插件只拿到 `{"handle","created"}`。`inject` 默认是 `Authorization: Bearer`。之后用 `POST /v1/http` 和普通密钥一样发请求，可发往的网站和节点规则完全相同。访问令牌快到期，或服务商回答 401 时，Cage 在电脑上用刷新令牌换新令牌并重发一次（请求体不超过 16 MiB 时）；刷新失败返回 `relogin_required`，凭据标为「需要重新登录」，并发出 `credential` 事件 `relogin_required`，插件用同一个 `id` 再调用一次登录即可。刷新令牌永远不离开电脑；`release` 只交出访问令牌。登录页在你自己的浏览器里打开，走电脑本身的网络，不经过凭据绑定的节点；换取和刷新令牌、以及之后的请求都经过节点。
+登录方式也可以不写进清单，而是随请求带上：`"inline_recipe": {…}`，字段和检查规则与 `platform.oauth` 完全相同，`id` 不能与清单里的重名。这时窗口把登录页和令牌地址的网站标为「不在插件声明范围内」、逐个勾选，并显示客户端编号；按插件和配方的哈希记住，配方变了会重新当作首次登录。刷新令牌时用凭据里保存的这份配方；重新登录时只给 `{"id","recipe"}` 即沿用它。
+
+`POST /v1/oauth/login`，请求体 `{"recipe","inline_recipe"?,"id"?,"label"?,"hosts":[...],"inject"?,"node"?}`：Cage 先在自己的窗口里列出登录服务的网站（首次登录这个方式时特别标出）、令牌可发往的网站和出口节点，你允许后在这台电脑的浏览器里打开登录页，在电脑的回环端口接收回调（校验 `state`），再经凭据绑定的节点换取令牌。访问令牌和刷新令牌都存进密钥库，插件只拿到 `{"handle","created"}`。`inject` 默认是 `Authorization: Bearer`。之后用 `POST /v1/http` 和普通密钥一样发请求，可发往的网站和节点规则完全相同。访问令牌快到期，或服务商回答 401 时，Cage 在电脑上用刷新令牌换新令牌并重发一次（请求体不超过 16 MiB 时）；刷新失败返回 `relogin_required`，凭据标为「需要重新登录」，并发出 `credential` 事件 `relogin_required`，插件用同一个 `id` 再调用一次登录即可。刷新令牌永远不离开电脑；`release` 只交出访问令牌。登录页在你自己的浏览器里打开，走电脑本身的网络，不经过凭据绑定的节点；换取和刷新令牌、以及之后的请求都经过节点。
+
+**额外网站**：插件不必为了新的服务商发新版本。添加密钥或订阅登录时可以请求清单范围以外的网站，由你在 Cage 的窗口里逐个勾选同意；同意的网站按凭据保存（凭据里的 `extra_hosts`）。使用时目标必须符合凭据的网站，并且在清单范围内或是你同意过的额外网站。「密钥」页同样标出这些网站，可以单独撤销某一个（凭据只剩这一个网站时请撤销整个凭据）；撤销后插件收到 `credential` 事件 `host_withdrawn`。同意和撤销都记入使用记录（`extra_host_approved`、`extra_host_withdrawn`），插件详情页显示「用户额外允许的网站」的数量。外部 Agent 入口不能同意或撤销。更换密钥和重新登录沿用已保存的网站，不会新增额外网站。
 
 **专属网络**：`POST /v1/credentials/{id}/netns`（请求体 `{}`）返回
 
@@ -503,7 +507,7 @@ event: lock
 data: {"locked":true}
 ```
 
-`change` 取值：`revoked`、`rotated`、`rebound`、`released`、`unreleased`、`approval_revoked`、`relogin_required`。有事件流打开时，Cage 每 30 秒检查一次插件凭据绑定的节点；收到 `online: false` 时插件应改用下一个账号，Cage 自己不会改道。
+`change` 取值：`revoked`、`rotated`、`rebound`、`released`、`unreleased`、`approval_revoked`、`relogin_required`、`host_withdrawn`。有事件流打开时，Cage 每 30 秒检查一次插件凭据绑定的节点；收到 `online: false` 时插件应改用下一个账号，Cage 自己不会改道。
 
 #### 错误码
 
@@ -516,7 +520,7 @@ data: {"locked":true}
 | `bad_request` | 400 | 请求格式不对 |
 | `not_found` | 404 | 没有这个凭据（可能已被你撤销） |
 | `conflict` | 409 | id 已被另一种凭据占用 |
-| `host_not_allowed` | 403 | 目标不在这个密钥或清单允许的网站里 |
+| `host_not_allowed` | 403 | 目标不在这个凭据允许的网站里（不在它的网站中，或既不在清单范围内也不是你同意过的额外网站）；或额外网站没有勾选、用了 `**.` |
 | `url_not_allowed` | 403 | 不是 https、带用户名、IP 地址或本地名称 |
 | `node_not_found` | 404 | 没有这个节点 |
 | `node_not_approved` | 403 | 你拒绝或收回了这个插件使用这个节点 |

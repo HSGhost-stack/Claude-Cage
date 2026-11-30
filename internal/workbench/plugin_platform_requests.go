@@ -45,6 +45,13 @@ type platformRequest struct {
 	Recipe      string   `json:"recipe,omitempty"`
 	VendorHosts []string `json:"vendor_hosts,omitempty"`
 	FirstLogin  bool     `json:"first_login,omitempty"`
+	// ExtraHosts are the requested hosts outside the plugin's declaration;
+	// VendorOutside says the sign-in's own hosts are too (a recipe sent at
+	// run time), with ClientID shown beside them. Each must be accepted in
+	// the window.
+	ExtraHosts    []string `json:"extra_hosts,omitempty"`
+	VendorOutside bool     `json:"vendor_outside,omitempty"`
+	ClientID      string   `json:"client_id,omitempty"`
 
 	answer chan platformAnswer
 }
@@ -55,6 +62,31 @@ type platformAnswer struct {
 	Allow bool
 	Value string
 	Label string
+	// Accepted are the hosts outside the declaration the user ticked.
+	Accepted []string
+}
+
+// mustAccept are the hosts the user has to tick to allow the request.
+func (r *platformRequest) mustAccept() []string {
+	hosts := append([]string(nil), r.ExtraHosts...)
+	if r.VendorOutside {
+		hosts = append(hosts, r.VendorHosts...)
+	}
+	return hosts
+}
+
+// checkAccepted refuses an answer that allows without every host beyond
+// the declaration ticked.
+func (r *platformRequest) checkAccepted(answer platformAnswer) error {
+	if !answer.Allow {
+		return nil
+	}
+	for _, host := range r.mustAccept() {
+		if !slices.Contains(answer.Accepted, host) {
+			return pluginplatform.Fail(pluginplatform.CodeHostNotAllowed, "请先逐个确认插件声明范围以外的网站："+host)
+		}
+	}
+	return nil
 }
 
 // askPlatform puts the question to the user and waits for the answer, the

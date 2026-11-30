@@ -217,7 +217,7 @@ func TestPlatformAPIAuthenticatesEachPlugin(t *testing.T) {
 		Features []string
 	}
 	if status != 200 || json.Unmarshal([]byte(body), &caps) != nil || caps.Plugin != "mesh" || caps.API != 1 ||
-		!slices.Equal(caps.Features, []string{"secrets", "inject", "nodes", "egress", "netns", "events"}) {
+		!slices.Equal(caps.Features, []string{"secrets", "inject", "oauth", "extra_hosts", "nodes", "egress", "netns", "events"}) {
 		t.Fatalf("capabilities %d %s", status, body)
 	}
 	if status, _, body := f.call(t, "GET", "/v1/capabilities", "", map[string]string{"Origin": "https://evil.example.com"}); status != 401 {
@@ -270,9 +270,9 @@ func TestGuestPluginGetsAForwardedSocket(t *testing.T) {
 
 func TestSecretRequestStoresOnlyInTheVault(t *testing.T) {
 	f := newPlatformFixture(t, hostbridge.KindGuest, `{"secrets":{"hosts":["example.com","*.fal.run"],"release":true},"egress":true}`)
-	// Outside the manifest's hosts.
-	if status, _, body := f.call(t, "POST", "/v1/secrets/request", `{"hosts":["evil.com"],"inject":{"type":"header","name":"Authorization"}}`, nil); errorCode(body) != pluginplatform.CodeHostNotAllowed {
-		t.Fatalf("outside the ceiling: %d %s", status, body)
+	// Outside the manifest's hosts, at any depth: refused before any window.
+	if status, _, body := f.call(t, "POST", "/v1/secrets/request", `{"hosts":["**.evil.com"],"inject":{"type":"header","name":"Authorization"}}`, nil); errorCode(body) != pluginplatform.CodeHostNotAllowed {
+		t.Fatalf("an any-depth host outside the ceiling: %d %s", status, body)
 	}
 	if _, _, body := f.call(t, "POST", "/v1/secrets/request", `{"hosts":["example.com"],"inject":{"type":"header","name":"Host"}}`, nil); errorCode(body) != pluginplatform.CodeBadRequest {
 		t.Fatalf("a forbidden header was accepted: %s", body)
@@ -525,8 +525,8 @@ func TestPluginVaultTakesOverSecretSettings(t *testing.T) {
 	if got != "legacy-token-value" {
 		t.Fatalf("migrated %q", got)
 	}
-	if _, err := os.Stat(filepath.Join(s.profile, pluginSecretsFile)); !os.IsNotExist(err) {
-		t.Fatal("the old file is still there after the vault took it over")
+	if _, err := os.Stat(filepath.Join(s.profile, pluginSecretsFile)); err != nil {
+		t.Fatal("the migration removed the old file, which a downgrade still reads")
 	}
 	data, err := os.ReadFile(filepath.Join(s.profile, pluginVaultFile))
 	if err != nil || strings.Contains(string(data), "legacy-token-value") {

@@ -78,7 +78,11 @@ export function PluginSecretSettings({ onConfirm }) {
             <div className="vault-entry-meta">
               <strong>{credential.label || credential.id}</strong>
               <span>{credential.plugin} · {credential.kind === "secret" ? tr("密钥") + " " + credential.masked : credential.kind === "oauth" ? tr("登录") + " " + credential.masked : tr("仅网络")}{credential.relogin ? " · " : ""}{credential.relogin && <em className="plugin-secrets-visible">{tr("需要重新登录")}</em>}{credential.released ? " · " : ""}{credential.released && <em className="plugin-secrets-visible">{tr("环境内可见")}</em>}</span>
-              {credential.kind !== "network" && <span>{tr("可发送到")}：{(credential.hosts || []).join(", ")} · {describeInject(credential.inject, tr)}</span>}
+              {credential.kind !== "network" && <span>{tr("可发送到")}：{(credential.hosts || []).filter(host => !(credential.extra_hosts || []).includes(host)).join(", ")} · {describeInject(credential.inject, tr)}</span>}
+              {(credential.extra_hosts || []).map(host => <span key={host} className="plugin-secrets-extra">
+                <em className="plugin-secrets-visible">{tr("不在插件声明范围内")}</em> {host}
+                <button className="text-button" disabled={busy} onClick={() => void run({ action: "unhost", handle: credential.handle, host }, tr("已撤销这个网站"))}>{tr("撤销这个网站")}</button>
+              </span>)}
               <span>{tr("出口")}：{nodeLabel(credential, tr)}</span>
             </div>
             <div className="vault-entry-actions">
@@ -114,6 +118,10 @@ export function PluginSecretSettings({ onConfirm }) {
         <td>{new Date(entry.time).toLocaleString()}</td><td>{entry.handle}</td><td>{entry.action}</td><td>{entry.method} {entry.host}</td><td>{entry.code || entry.status || ""}</td>
       </tr>)}</tbody></table>
     </section>}
+    {store.legacy_file && <section className="vault-blocked"><h4>{tr("旧版密钥文件")}</h4><div>
+      <span>{tr("0.2.5 之前的设置项密钥仍保留在旧文件中，供退回旧版本时使用；新版本不再读取它。")}</span>
+      <button disabled={busy} onClick={async () => { if (await onConfirm({ title: tr("清理旧版密钥文件？"), body: tr("删除后无法恢复。之后如果退回 0.2.4 或更早的版本，需要重新填写插件的密钥类设置。"), confirm: tr("清理旧版密钥文件"), danger: true })) await run({ action: "remove_legacy" }, tr("已清理旧版密钥文件")); }}>{tr("清理旧版密钥文件")}</button>
+    </div></section>}
     <p className="footnote">{tr("密钥不会同步到其他设备。记录只含时间、插件、目标网站和结果，不含密钥、路径或内容。")}</p>
   </section>;
 }
@@ -124,7 +132,7 @@ export function PluginSecretSettings({ onConfirm }) {
 export function PluginRequestWindow({ ready }) {
   const tr = useTranslation();
   const [pending, setPending] = useState([]), [value, setValue] = useState(""), [label, setLabel] = useState("");
-  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [accepted, setAccepted] = useState([]);
   const current = pending[0];
   useEffect(() => {
     if (!ready) return undefined;
@@ -139,12 +147,19 @@ export function PluginRequestWindow({ ready }) {
     void poll();
     return () => { cancelled = true; clearTimeout(timer); };
   }, [ready]);
-  useEffect(() => { setValue(""); setLabel(current?.label || ""); setError(""); }, [current?.id]);
+  useEffect(() => { setValue(""); setLabel(current?.label || ""); setError(""); setAccepted([]); }, [current?.id]);
   if (!current) return null;
+  const mustAccept = [...(current.extra_hosts || []), ...(current.vendor_outside ? current.vendor_hosts || [] : [])];
+  const allAccepted = mustAccept.every(host => accepted.includes(host));
+  const tick = host => <label key={host} className="plugin-request-extra">
+    <input type="checkbox" checked={accepted.includes(host)} onChange={event => setAccepted(list => event.target.checked ? [...list, host] : list.filter(item => item !== host))} />
+    <span><strong>{host}</strong> · <em className="plugin-secrets-visible">{tr("不在插件声明范围内")}</em> · {tr("确认允许这个网站")}</span>
+  </label>;
+  const declared = (current.hosts || []).filter(host => !(current.extra_hosts || []).includes(host));
   const answer = async allow => {
     setBusy(true); setError("");
     try {
-      await api("/plugin-vault", { action: "answer", request: current.id, allow, ...(current.kind === "secret" && allow ? { value, label } : current.kind === "oauth" && allow ? { label } : {}) });
+      await api("/plugin-vault", { action: "answer", request: current.id, allow, ...(allow ? { accepted } : {}), ...(current.kind === "secret" && allow ? { value, label } : current.kind === "oauth" && allow ? { label } : {}) });
       setPending(list => list.filter(item => item.id !== current.id));
     } catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
@@ -158,7 +173,7 @@ export function PluginRequestWindow({ ready }) {
       {current.kind === "secret" && <>
         {current.hint && <p>{current.hint}</p>}
         <dl>
-          <dt>{tr("可发送到")}</dt><dd>{(current.hosts || []).join(", ")}</dd>
+          <dt>{tr("可发送到")}</dt><dd>{declared.join(", ")}</dd>
           <dt>{tr("填入位置")}</dt><dd>{describeInject(current.inject, tr)}</dd>
           {current.node && <><dt>{tr("出口")}</dt><dd>{current.node_name}{current.node_needs_approval ? " · " + tr("首次使用这个节点") : ""}</dd></>}
         </dl>
@@ -169,8 +184,9 @@ export function PluginRequestWindow({ ready }) {
       {current.kind === "oauth" && <>
         <p>{tr("允许后 Cage 会在这台电脑的浏览器里打开登录页；登录完成后令牌保存在这台电脑，插件只拿到名称。")}</p>
         <dl>
-          <dt>{tr("登录服务")}</dt><dd>{(current.vendor_hosts || []).join(", ")}{current.first_login ? " · " + tr("首次登录这个服务") : ""}</dd>
-          <dt>{tr("可发送到")}</dt><dd>{(current.hosts || []).join(", ")}</dd>
+          <dt>{tr("登录服务")}</dt><dd>{current.vendor_outside ? "" : (current.vendor_hosts || []).join(", ")}{current.first_login ? " · " + tr("首次登录这个服务") : ""}</dd>
+          {current.client_id && <><dt>{tr("客户端编号")}</dt><dd>{current.client_id}</dd></>}
+          <dt>{tr("可发送到")}</dt><dd>{declared.join(", ")}</dd>
           <dt>{tr("填入位置")}</dt><dd>{describeInject(current.inject, tr)}</dd>
           {current.node && <><dt>{tr("出口")}</dt><dd>{current.node_name}{current.node_needs_approval ? " · " + tr("首次使用这个节点") : ""}</dd></>}
         </dl>
@@ -180,8 +196,9 @@ export function PluginRequestWindow({ ready }) {
       {current.kind === "release" && <p>{current.guest_visible
         ? tr("插件要拿到密钥「{0}」本身。交出后它在环境里可见，环境里的其他程序（包括 Claude）也可能读到。", current.label || current.credential_id)
         : tr("插件要拿到密钥「{0}」本身，在这台电脑上使用。", current.label || current.credential_id)}</p>}
+      {mustAccept.length > 0 && <fieldset className="plugin-request-extras"><legend>{tr("插件声明范围以外的网站")}</legend>{mustAccept.map(tick)}</fieldset>}
       <div className="vault-actions">
-        <button className="primary" type="submit" disabled={busy}>{current.kind === "secret" ? tr("保存密钥") : current.kind === "oauth" ? tr("允许并打开登录页") : tr("允许")}</button>
+        <button className="primary" type="submit" disabled={busy || !allAccepted}>{current.kind === "secret" ? tr("保存密钥") : current.kind === "oauth" ? tr("允许并打开登录页") : tr("允许")}</button>
         <button type="button" disabled={busy} onClick={() => void answer(false)}>{current.kind === "secret" ? tr("取消") : tr("拒绝")}</button>
       </div>
     </form>

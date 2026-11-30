@@ -52,12 +52,16 @@ type pluginOAuthTokens struct {
 }
 
 type oauthLoginInput struct {
-	Recipe string                 `json:"recipe"`
-	ID     string                 `json:"id"`
-	Label  string                 `json:"label"`
-	Hosts  []string               `json:"hosts"`
-	Inject *pluginplatform.Inject `json:"inject"`
-	Node   *string                `json:"node"`
+	Recipe string `json:"recipe"`
+	// InlineRecipe is a recipe sent with the request instead of declared:
+	// the same fields and rules as platform.oauth, with its hosts shown to
+	// the user as outside the declaration.
+	InlineRecipe *hostbridge.OAuthRecipe `json:"inline_recipe"`
+	ID           string                  `json:"id"`
+	Label        string                  `json:"label"`
+	Hosts        []string                `json:"hosts"`
+	Inject       *pluginplatform.Inject  `json:"inject"`
+	Node         *string                 `json:"node"`
 }
 
 // oauthState is a sign-in started for a plugin, its PKCE verifier and the
@@ -145,9 +149,9 @@ func (s *Server) platformOAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input oauthLoginInput) (map[string]any, error) {
 	p := client.manifest.PlatformOf()
-	recipe, ok := p.OAuthRecipe(input.Recipe)
-	if !ok {
-		return nil, pluginplatform.Fail(pluginplatform.CodeNotFound, "插件清单里没有这个登录方式")
+	recipe, inline, err := s.loginRecipe(client, input)
+	if err != nil {
+		return nil, err
 	}
 	if input.ID != "" && !pluginplatform.ValidID(input.ID) {
 		return nil, pluginplatform.Fail(pluginplatform.CodeBadRequest, "凭据 id 无效")
@@ -182,10 +186,17 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 		return nil
 	})
 	request := &platformRequest{Kind: platformRequestOAuth, Plugin: plugin, CredentialID: input.ID, Label: input.Label,
-		Recipe: recipe.Title, VendorHosts: oauthVendorHosts(recipe), FirstLogin: !recipeKnown}
+		Recipe: recipe.Title, VendorHosts: oauthVendorHosts(recipe), FirstLogin: !recipeKnown, VendorOutside: inline}
+	if inline {
+		request.ClientID = recipe.ClientID
+	}
 	saved := pluginCredential{Plugin: plugin, ID: input.ID, Label: input.Label, Kind: credentialOAuth, Recipe: recipe.ID}
+	if inline {
+		copied := recipe
+		saved.InlineRecipe = &copied
+	}
 	switch {
-	case existing != nil && (existing.Kind != credentialOAuth || existing.Recipe != recipe.ID):
+	case existing != nil && (existing.Kind != credentialOAuth || existing.Recipe != recipe.ID || (existing.InlineRecipe != nil) != inline):
 		return nil, pluginplatform.Fail(pluginplatform.CodeConflict, "这个 id 已经用于别的凭据")
 	case existing != nil:
 		// Signing in again: what the tokens may reach stays as agreed.
@@ -193,17 +204,14 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 			input.Node != nil && *input.Node != existing.Node {
 			return nil, pluginplatform.Fail(pluginplatform.CodeBadRequest, "重新登录时不能修改可发送的网站、注入方式或节点")
 		}
-		saved.Hosts, saved.Inject, saved.Node, request.Rotate = existing.Hosts, existing.Inject, existing.Node, true
+		saved.Hosts, saved.ExtraHosts, saved.Inject, saved.Node, request.Rotate = existing.Hosts, existing.ExtraHosts, existing.Inject, existing.Node, true
 		if saved.Label == "" {
 			saved.Label = existing.Label
 		}
 	default:
-		patterns, ok := pluginplatform.ParsePatterns(input.Hosts, pluginplatform.MaxSecretHosts)
-		if !ok {
-			return nil, pluginplatform.Fail(pluginplatform.CodeBadRequest, fmt.Sprintf("hosts 必须是 1 到 %d 个不重复的域名规则", pluginplatform.MaxSecretHosts))
-		}
-		if !pluginplatform.AllCovered(p.SecretHosts(), patterns) {
-			return nil, pluginplatform.Fail(pluginplatform.CodeHostNotAllowed, "hosts 超出了插件清单声明的范围")
+		hosts, extra, err := platformRequestedHosts(p, input.Hosts)
+		if err != nil {
+			return nil, err
 		}
 		inject := input.Inject
 		if inject == nil {
@@ -212,7 +220,8 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 		if err := inject.Check(); err != nil {
 			return nil, err
 		}
-		saved.Hosts, saved.Inject = input.Hosts, inject
+		saved.Hosts, saved.ExtraHosts, saved.Inject = hosts, extra, inject
+		request.ExtraHosts = extra
 		if input.Node != nil {
 			saved.Node = *input.Node
 		}
@@ -252,6 +261,9 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 	if !answer.Allow {
 		return nil, pluginplatform.Fail(pluginplatform.CodeUserCancelled, "用户取消了登录")
 	}
+	if err := request.checkAccepted(answer); err != nil {
+		return nil, err
+	}
 	if answer.Label != "" {
 		saved.Label = answer.Label
 	}
@@ -271,7 +283,49 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 		return nil, err
 	}
 	s.logPluginVaultUsage(usage)
+	if existing == nil {
+		s.logExtraHosts(saved, "extra_host_approved", saved.ExtraHosts)
+	}
 	return map[string]any{"handle": saved.handle(), "created": existing == nil}, nil
+}
+
+// loginRecipe is the recipe a sign-in uses: one the manifest declares, or
+// one sent with the request, which must pass the same checks and may not
+// take a declared recipe's id. inline says it was sent.
+func (s *Server) loginRecipe(client *platformClient, input oauthLoginInput) (hostbridge.OAuthRecipe, bool, error) {
+	p := client.manifest.PlatformOf()
+	if input.InlineRecipe == nil {
+		recipe, ok := p.OAuthRecipe(input.Recipe)
+		if !ok {
+			// Signing in again with a recipe sent the first time.
+			var stored *hostbridge.OAuthRecipe
+			if input.ID != "" {
+				_ = s.withPluginCredentials(false, func(data *pluginCredentialsData) error {
+					if c := data.find(client.plugin, input.ID); c != nil && c.InlineRecipe != nil && c.Recipe == input.Recipe {
+						copied := *c.InlineRecipe
+						stored = &copied
+					}
+					return nil
+				})
+			}
+			if stored == nil {
+				return hostbridge.OAuthRecipe{}, false, pluginplatform.Fail(pluginplatform.CodeNotFound, "插件清单里没有这个登录方式，请求里也没有带上")
+			}
+			return *stored, true, nil
+		}
+		return recipe, false, nil
+	}
+	recipe := *input.InlineRecipe
+	if input.Recipe != "" && input.Recipe != recipe.ID {
+		return hostbridge.OAuthRecipe{}, false, pluginplatform.Fail(pluginplatform.CodeBadRequest, "recipe 与 inline_recipe.id 不一致")
+	}
+	if _, declared := p.OAuthRecipe(recipe.ID); declared {
+		return hostbridge.OAuthRecipe{}, false, pluginplatform.Fail(pluginplatform.CodeConflict, "插件清单里已有同名的登录方式")
+	}
+	if err := hostbridge.CheckOAuthRecipe(recipe); err != nil {
+		return hostbridge.OAuthRecipe{}, false, pluginplatform.Fail(pluginplatform.CodeBadRequest, err.Error())
+	}
+	return recipe, true, nil
 }
 
 func equalStrings(a, b []string) bool {
@@ -476,6 +530,9 @@ func (s *Server) storeOAuthTokens(c pluginCredential, tokens oauthTokenReply, ap
 	err = s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
 		if existing := data.find(c.Plugin, c.ID); existing != nil {
 			existing.Masked, existing.Rotated, existing.Expires, existing.Released, existing.Relogin = maskSecret(tokens.AccessToken), now, tokens.expiry(now), false, false
+			if c.InlineRecipe != nil {
+				existing.InlineRecipe = c.InlineRecipe
+			}
 			if c.Label != "" {
 				existing.Label = c.Label
 			}
@@ -550,6 +607,9 @@ func (s *Server) oauthAccessToken(ctx context.Context, manifest hostbridge.Manif
 		return value, nil
 	}
 	recipe, ok := manifest.PlatformOf().OAuthRecipe(current.Recipe)
+	if current.InlineRecipe != nil {
+		recipe, ok = *current.InlineRecipe, true
+	}
 	if !ok {
 		return "", s.oauthReloginNeeded(current, "插件不再提供这个登录方式")
 	}

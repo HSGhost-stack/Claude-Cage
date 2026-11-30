@@ -105,6 +105,10 @@ func (r OAuthRecipe) check(ids []string) error {
 	return nil
 }
 
+// CheckOAuthRecipe checks a recipe a plugin sends at run time with the
+// rules of a manifest's.
+func CheckOAuthRecipe(r OAuthRecipe) error { return r.check(nil) }
+
 // OAuthRecipe returns the plugin's recipe of that id.
 func (p *Platform) OAuthRecipe(id string) (OAuthRecipe, bool) {
 	if p == nil {

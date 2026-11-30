@@ -194,6 +194,32 @@ func AllCovered(outer, inner []Pattern) bool {
 	return true
 }
 
+// ExtraHosts are the requested patterns outside the ceiling: hosts the user
+// must approve one by one. An extra host may name one host or one label of
+// wildcard, never any depth.
+func ExtraHosts(ceiling, requested []Pattern) ([]Pattern, error) {
+	var extra []Pattern
+	for _, p := range requested {
+		if AllCovered(ceiling, []Pattern{p}) {
+			continue
+		}
+		if p.Deep {
+			return nil, Fail(CodeHostNotAllowed, "插件声明范围以外的网站不能用 **. 通配："+p.String())
+		}
+		extra = append(extra, p)
+	}
+	return extra, nil
+}
+
+// PatternStrings writes patterns back.
+func PatternStrings(patterns []Pattern) []string {
+	out := make([]string, 0, len(patterns))
+	for _, p := range patterns {
+		out = append(out, p.String())
+	}
+	return out
+}
+
 // CheckURL reads the target of inject-send: https only, to a DNS name, with
 // no user information. It returns the URL without fragment, its host and its
 // port.

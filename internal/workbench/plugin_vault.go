@@ -95,8 +95,9 @@ func openLegacyPluginSecrets(path string, aead cipher.AEAD) (map[string]map[stri
 
 // withPluginVault reads, and with mutate writes back, the vault. The first
 // time it runs after an upgrade it takes over the secret settings kept in
-// plugin-secrets.json and removes that file once the vault is written, so
-// plugins keep receiving the same values.
+// plugin-secrets.json, so plugins keep receiving the same values. The old
+// file is left untouched for a downgrade, and never read again while the
+// vault exists.
 func (a *localAccount) withPluginVault(mutate bool, fn func(*pluginVaultValues) error) error {
 	if a == nil {
 		return errPluginSecretsLocked
@@ -190,8 +191,26 @@ func (a *localAccount) withPluginVault(mutate bool, fn func(*pluginVaultValues) 
 	if err = writePrivate(path, envelope); err != nil {
 		return errors.New("插件密钥未能保存，请检查磁盘空间与权限")
 	}
-	if migrated {
-		_ = os.Remove(filepath.Join(dir, pluginSecretsFile))
-	}
 	return nil
+}
+
+// removeLegacyPluginSecrets deletes plugin-secrets.json once the vault holds
+// its values. The file is left as it was by the migration, so that Cage
+// 0.2.4 and earlier still read it after a downgrade; once the vault exists
+// nothing here reads or writes it again. Removing it is the user's choice.
+func (s *Server) removeLegacyPluginSecrets() error {
+	if _, err := os.Stat(filepath.Join(s.profile, pluginVaultFile)); err != nil {
+		return errors.New("密钥还没有迁移到新的密钥库，旧文件仍在使用，不能清理；请先解锁 Cage")
+	}
+	err := os.Remove(filepath.Join(s.profile, pluginSecretsFile))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
+// legacyPluginSecretsExist reports whether plugin-secrets.json is still there.
+func (s *Server) legacyPluginSecretsExist() bool {
+	_, err := os.Stat(filepath.Join(s.profile, pluginSecretsFile))
+	return err == nil
 }

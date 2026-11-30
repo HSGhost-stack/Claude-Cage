@@ -61,6 +61,9 @@ type hostPluginView struct {
 	// Proxy is set for a plugin that forwards a service already running on
 	// this computer.
 	Proxy *hostProxyView `json:"proxy,omitempty"`
+	// ExtraHosts counts the hosts beyond its declaration the user approved
+	// for the plugin's credentials.
+	ExtraHosts int `json:"extra_hosts,omitempty"`
 	// Failed says the plugin failed to load for a reason of its own; a new
 	// version replaces it without asking twice.
 	Failed bool `json:"failed,omitempty"`
@@ -330,6 +333,9 @@ func (s *Server) hostToolsView() hostToolsView {
 			installedNames = append(installedNames, manifest.Name)
 			plugin.Settings = pluginSettingsView(manifest, settings[manifest.Name])
 			plugin.NeedsSettings = len(pluginMissingSettings(manifest, settings[manifest.Name])) > 0
+			if manifest.PlatformOf() != nil {
+				plugin.ExtraHosts = s.extraHostCount(manifest.Name)
+			}
 		}
 		// A page of a plugin on this computer has nothing to call while the
 		// tools are turned off; one inside the environment still does.

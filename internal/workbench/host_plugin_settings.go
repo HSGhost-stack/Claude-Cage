@@ -20,7 +20,7 @@ import (
 // vault, plugin-vault.json, sealed with a key derived from the account key
 // as the password vault is, so they are readable only while Cage is
 // unlocked. Before the vault they were in plugin-secrets.json, which the
-// vault takes over the first time it is opened.
+// vault takes over the first time it is opened and then leaves alone.
 const (
 	pluginSettingsFile  = "plugin-settings.json"
 	pluginSecretsFile   = "plugin-secrets.json"

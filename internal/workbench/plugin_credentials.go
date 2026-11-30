@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/host"
+	"github.com/sylvinus/agent-vm/internal/hostbridge"
 	"github.com/sylvinus/agent-vm/internal/pluginplatform"
 )
 
@@ -36,9 +37,12 @@ type pluginCredential struct {
 	ID     string `json:"id"`
 	Label  string `json:"label,omitempty"`
 	Kind   string `json:"kind"`
-	// Hosts and Inject are a secret's, fixed when it is added.
-	Hosts  []string               `json:"hosts,omitempty"`
-	Inject *pluginplatform.Inject `json:"inject,omitempty"`
+	// Hosts and Inject are a secret's, fixed when it is added. ExtraHosts
+	// are those of Hosts outside the plugin's declaration, each approved by
+	// the user; the user may withdraw them one at a time.
+	Hosts      []string               `json:"hosts,omitempty"`
+	ExtraHosts []string               `json:"extra_hosts,omitempty"`
+	Inject     *pluginplatform.Inject `json:"inject,omitempty"`
 	// Node is the proxy node the credential's traffic goes through; empty
 	// follows the environment egress.
 	Node string `json:"node,omitempty"`
@@ -49,11 +53,14 @@ type pluginCredential struct {
 	// Recipe is the sign-in of an oauth credential; Expires, when known, is
 	// when its access token runs out; Relogin says refreshing failed and the
 	// user must sign in again.
-	Recipe  string    `json:"recipe,omitempty"`
-	Expires time.Time `json:"expires,omitempty"`
-	Relogin bool      `json:"relogin,omitempty"`
-	Created time.Time `json:"created"`
-	Rotated time.Time `json:"rotated"`
+	Recipe string `json:"recipe,omitempty"`
+	// InlineRecipe is a recipe the plugin sent with the sign-in rather than
+	// declared, kept to refresh with.
+	InlineRecipe *hostbridge.OAuthRecipe `json:"inline_recipe,omitempty"`
+	Expires      time.Time               `json:"expires,omitempty"`
+	Relogin      bool                    `json:"relogin,omitempty"`
+	Created      time.Time               `json:"created"`
+	Rotated      time.Time               `json:"rotated"`
 }
 
 func (c pluginCredential) handle() string { return pluginplatform.Handle(c.Plugin, c.ID) }
@@ -187,6 +194,34 @@ func (s *Server) forgetPluginCredentials(name string) {
 	for _, route := range routes {
 		s.stopAccountNetworkLink(route)
 	}
+}
+
+// allowsHost reports whether a request to host:port may carry this
+// credential's value: the host matches its hosts, and is within the
+// plugin's declaration or one the user approved beyond it.
+func (c pluginCredential) allowsHost(ceiling []pluginplatform.Pattern, host string, port int) bool {
+	hosts, _ := pluginplatform.ParsePatterns(c.Hosts, pluginplatform.MaxSecretHosts)
+	if !pluginplatform.AnyMatches(hosts, host, port) {
+		return false
+	}
+	if pluginplatform.AnyMatches(ceiling, host, port) {
+		return true
+	}
+	extra, _ := pluginplatform.ParsePatterns(c.ExtraHosts, pluginplatform.MaxSecretHosts)
+	return pluginplatform.AnyMatches(extra, host, port)
+}
+
+// extraHostCount is how many hosts beyond its declaration the user
+// approved for the plugin, over all its credentials.
+func (s *Server) extraHostCount(plugin string) int {
+	count := 0
+	_ = s.withPluginCredentials(false, func(data *pluginCredentialsData) error {
+		for _, c := range data.of(plugin) {
+			count += len(c.ExtraHosts)
+		}
+		return nil
+	})
+	return count
 }
 
 // pluginVaultUsage is one line of the usage log. It never holds a value, a
