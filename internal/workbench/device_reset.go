@@ -621,6 +621,9 @@ func (s *Server) deviceResetExecuteHandler(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) error {
+	if s.hostnameChangePending() {
+		return errors.New("请先恢复上次中断的主机名修改，再执行换机")
+	}
 	ctx := s.operationContext()
 	s.setMessage("正在读取当前环境身份并生成新硬件与系统指纹…")
 
@@ -820,6 +823,9 @@ func moveIfExists(src, dst string) (bool, error) {
 }
 
 func (s *Server) executeRebuildDeviceReset(customOpts guestprofile.Options, irreversible bool) error {
+	if s.hostnameChangePending() {
+		return errors.New("请先恢复上次中断的主机名修改，再执行换机")
+	}
 	ctx := s.operationContext()
 	s.setMessage("正在准备新机配置与安全归档…")
 
@@ -1170,6 +1176,9 @@ func (s *Server) deviceResetRestoreHandler(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) restoreDeviceArchive(archiveID string) error {
+	if s.hostnameChangePending() {
+		return errors.New("请先恢复上次中断的主机名修改，再恢复设备归档")
+	}
 	ctx := s.operationContext()
 	archiveDir := filepath.Join(s.deviceResetArchivesRoot(), archiveID)
 	data, err := os.ReadFile(filepath.Join(archiveDir, "manifest.json"))

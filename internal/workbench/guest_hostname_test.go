@@ -1,11 +1,73 @@
 package workbench
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
+	"github.com/Lee-xeo/Claude-Cage/internal/vm"
+	"github.com/lima-vm/lima/v2/pkg/guestidentity"
 )
+
+func TestGuestHostnameRecoveryRequiresOriginalIdentity(t *testing.T) {
+	s := testServer(t)
+	current, err := guestidentity.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.deviceReset.currentLima = func(context.Context, string) (vm.IdentityInfo, error) {
+		return vm.IdentityInfo{Identity: current}, nil
+	}
+	s.deviceReset.startEnv = func(bool) error { t.Fatal("started the wrong environment"); return nil }
+	s.deviceReset.stopEnv = func() error { t.Fatal("stopped the wrong environment"); return nil }
+	change := hostnameChange{
+		Instance: cage.InstanceName(s.profile, s.environmentDir()), ProfileHostname: "old",
+		IdentityHostname: "old", GuestHostname: "old", Target: "new", GuestWriteStarted: true,
+	}
+	for _, uuid := range []string{"", "e0fe0f8b-d3e2-478f-b00b-ae27ef8bcbad"} {
+		change.IdentityUUID = uuid
+		for _, verified := range []bool{false, true} {
+			change.Verified = verified
+			if err := writePrivate(s.hostnameChangePath(), change); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.recoverHostnameChange(); err == nil || !strings.Contains(err.Error(), "UUID") {
+				t.Fatalf("uuid=%q verified=%t: recovery returned %v", uuid, verified, err)
+			}
+			if _, err := os.Stat(s.hostnameChangePath()); err != nil {
+				t.Fatalf("lost original recovery record: %v", err)
+			}
+		}
+	}
+	for _, replace := range []func() error{
+		func() error { return s.executeQuickDeviceReset(nil, false) },
+		func() error { return s.executeRebuildDeviceReset(guestprofile.Options{}, false) },
+		func() error { return s.restoreDeviceArchive("12345678") },
+	} {
+		if err := replace(); err == nil || !strings.Contains(err.Error(), "主机名修改") {
+			t.Fatalf("identity replacement with pending journal returned %v", err)
+		}
+	}
+}
+
+func TestGuestHostnameStartAcceptsOfflineGuest(t *testing.T) {
+	s := testServer(t)
+	startErr := errors.New("VM failed to start")
+	s.deviceReset.startEnv = func(bool) error { return startErr }
+	if err := s.startHostnameEnvironment(); !errors.Is(err, startErr) {
+		t.Fatalf("VM startup error lost: %v", err)
+	}
+	s.deviceReset.startEnv = func(bool) error { return networkCheckError{errors.New("network gate closed")} }
+	if err := s.startHostnameEnvironment(); err != nil {
+		t.Fatalf("running guest waiting for egress verification: %v", err)
+	}
+}
 
 func TestGuestHostnameScriptIsNeutral(t *testing.T) {
 	lower := strings.ToLower(guestHostnameScript)

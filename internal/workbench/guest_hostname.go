@@ -25,6 +25,7 @@ const guestHostnameJob = "guest-hostname"
 
 type hostnameChange struct {
 	Instance          string
+	IdentityUUID      string
 	ProfileHostname   string
 	IdentityHostname  string
 	GuestHostname     string
@@ -112,7 +113,7 @@ func (s *Server) changeGuestHostname(expected, target string) error {
 		return errors.New("新主机名与当前主机名相同")
 	}
 	change := hostnameChange{
-		Instance: instance, ProfileHostname: profile.Hostname, IdentityHostname: info.Identity.Hostname,
+		Instance: instance, IdentityUUID: info.Identity.UUID, ProfileHostname: profile.Hostname, IdentityHostname: info.Identity.Hostname,
 		GuestHostname: old, Target: target,
 	}
 	if err := writePrivate(s.hostnameChangePath(), change); err != nil {
@@ -150,7 +151,7 @@ func (s *Server) applyHostnameChange(ctx context.Context, profile *guestprofile.
 	if err := s.writeHostnameMetadata(ctx, change.Instance, profile, change.Target, change.Target); err != nil {
 		return err
 	}
-	if err := s.hookStartEnv(false); err != nil {
+	if err := s.startHostnameEnvironment(); err != nil {
 		return fmt.Errorf("启动 Cage 环境失败: %w", err)
 	}
 	if err := s.verifyGuestHostname(ctx, change.Target, true); err != nil {
@@ -177,10 +178,20 @@ func (s *Server) recoverHostnameChange() error {
 		change.ProfileHostname == "" || change.IdentityHostname == "" {
 		return errors.New("上次主机名修改记录与当前 Cage 环境不匹配")
 	}
+	if change.IdentityUUID == "" {
+		return errors.New("旧版主机名修改记录缺少设备 UUID，无法核对原设备。已保留修改记录与备份，请手动核对原环境后恢复")
+	}
+	ctx := s.operationContext()
+	info, err := s.hookCurrentLima(ctx, change.Instance)
+	if err != nil {
+		return fmt.Errorf("无法核对待恢复环境的设备 UUID: %w", err)
+	}
+	if info.Identity == nil || info.Identity.UUID != change.IdentityUUID {
+		return errors.New("当前设备 UUID 与主机名修改记录不符。已保留备份，请切回原设备后重试")
+	}
 	if change.Verified {
-		ctx := s.operationContext()
 		if !s.vmRunning() {
-			if err := s.hookStartEnv(false); err != nil {
+			if err := s.startHostnameEnvironment(); err != nil {
 				return fmt.Errorf("启动 Cage 环境失败: %w", err)
 			}
 		}
@@ -202,7 +213,7 @@ func (s *Server) rollbackHostnameChange(change hostnameChange) error {
 	}
 	if !change.GuestWriteStarted {
 		if !s.vmRunning() {
-			if err := s.hookStartEnv(false); err != nil {
+			if err := s.startHostnameEnvironment(); err != nil {
 				return fmt.Errorf("恢复 Cage 环境失败: %w", err)
 			}
 		}
@@ -228,7 +239,7 @@ func (s *Server) rollbackHostnameChange(change hostnameChange) error {
 	if err := s.writeHostnameMetadata(ctx, change.Instance, profile, change.IdentityHostname, change.ProfileHostname); err != nil {
 		return err
 	}
-	startErr := s.hookStartEnv(false)
+	startErr := s.startHostnameEnvironment()
 	running := s.vmRunning()
 	var restoredHostname string
 	if running && guestRestored {
@@ -246,7 +257,7 @@ func (s *Server) rollbackHostnameChange(change hostnameChange) error {
 		if err := s.startChromiumAfterHostname(ctx); err != nil {
 			return errors.Join(err, startErr)
 		}
-		startErr = s.hookStartEnv(false)
+		startErr = s.startHostnameEnvironment()
 	}
 	if startErr != nil {
 		return fmt.Errorf("恢复后启动 Cage 环境失败: %w", startErr)
@@ -255,6 +266,17 @@ func (s *Server) rollbackHostnameChange(change hostnameChange) error {
 		return err
 	}
 	return s.finishHostnameChange(ctx, change)
+}
+
+func (s *Server) startHostnameEnvironment() error {
+	err := s.hookStartEnv(false)
+	// A failed egress check leaves the guest running with its network gate
+	// closed. The hostname transaction checks the guest and browser itself.
+	var networkErr networkCheckError
+	if errors.As(err, &networkErr) {
+		return nil
+	}
+	return err
 }
 
 func (s *Server) writeHostnameMetadata(ctx context.Context, instance string, profile *guestprofile.Profile, identityHostname, profileHostname string) error {
