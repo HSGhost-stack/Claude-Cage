@@ -234,6 +234,8 @@ Function ShortcutOptionsLeave
   ${NSD_GetState} $StartMenuShortcutsControl $StartMenuShortcuts
 FunctionEnd
 
+!include "CageInstallerDirectory.nsh"
+
 Function SetDefaultInstallDirectory
   ${If} $CageInstallDirectory != ""
     StrCpy $INSTDIR $CageInstallDirectory
@@ -247,7 +249,7 @@ Function SetDefaultInstallDirectory
   ${EndIf}
   System::Call 'kernel32::GetDriveTypeW(w "D:\") i .r0'
   ${If} $0 == 3
-    StrCpy $INSTDIR "D:\Cage"
+    !insertmacro PreferWritableInstallParent "D:\" "D:\Cage"
   ${EndIf}
 FunctionEnd
 
@@ -423,13 +425,23 @@ Section "Cage" Main
   !insertmacro InstallPhase "checking_destination"
   Call CheckDestination
   ${GetParent} "$INSTDIR" $0
-  CreateDirectory "$0"
-  GetTempFileName $StageDir "$0"
-  Delete "$StageDir"
-  CreateDirectory "$StageDir"
-  !insertmacro InstallPhase "unpacking_application"
-  SetOutPath "$StageDir"
+  !insertmacro InstallPhase "creating_staging_directory"
+  CreateDirectory "$0\"
+  !insertmacro CreateCageStage "$0\" $StageDir
+  ${If} $StageDir == ""
+    StrCpy $HelperExit "cannot_create_staging_directory"
+    SetErrorLevel 2
+    Abort "$(CageSetupStage)"
+  ${EndIf}
   ClearErrors
+  SetOutPath "$StageDir"
+  ${If} ${Errors}
+    RMDir "$StageDir"
+    StrCpy $HelperExit "cannot_enter_staging_directory"
+    SetErrorLevel 2
+    Abort "$(CageSetupStage)"
+  ${EndIf}
+  !insertmacro InstallPhase "unpacking_application"
 !ifdef NSIS_WIN32_MAKENSIS
   File /r "${APP_DIR}\*"
 !else
