@@ -9,8 +9,11 @@ internal static class UpdateInstaller
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     private static extern int MessageBoxW(IntPtr owner, string text, string title, uint flags);
     private const string InstallationMutex = @"Global\Cage.Installation";
+    // NSIS may spell a folder with "..", "." or a trailing separator; each
+    // spelling of one folder must name the same lock.
     private static string FolderKey(string target) =>
-        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(target.ToUpperInvariant())));
+        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(target)).ToUpperInvariant())));
     private static string TransactionMutex(string target) => @"Global\Cage.Update-" + FolderKey(target);
     // NSIS derives the same name through installation-files.ps1 -Operation lock-key.
     internal static string FolderInstallationMutex(string target) => InstallationMutex + "-" + FolderKey(target);

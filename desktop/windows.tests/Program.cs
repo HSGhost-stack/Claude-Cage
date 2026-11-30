@@ -101,22 +101,37 @@ if (OperatingSystem.IsWindows())
         Check(UpdateInstaller.InstallationInProgress(updateTarget, true), "updated App started before NSIS released its folder");
         Check(!UpdateInstaller.InstallationInProgress(updateTarget + "-other", false), "NSIS for another folder blocked startup");
     }
+    using (new Mutex(false, UpdateInstaller.FolderInstallationMutex(Path.Combine(updateTarget, "resources", ".."))))
+        Check(UpdateInstaller.InstallationInProgress(updateTarget, false), "a lock named through '..' did not block its folder");
     // NSIS is x86 and runs the helper with SysWOW64 Windows PowerShell 5.1.
     var lockScript = Path.Combine(Path.GetTempPath(), "cage-lock-key-" + Guid.NewGuid().ToString("N") + ".ps1");
     using (var resource = typeof(UpdateInstaller).Assembly.GetManifestResourceStream("Cage.InstallationFiles.ps1")!)
     using (var output = File.Create(lockScript)) resource.CopyTo(output);
     try
     {
+        Func<string, string> nsisLockName = target =>
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), "WindowsPowerShell", "v1.0", "powershell.exe"))
+                { UseShellExecute = false, RedirectStandardOutput = true };
+            foreach (var argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", lockScript, "-Operation", "lock-key", "-Target", target })
+                start.ArgumentList.Add(argument);
+            using var helper = System.Diagnostics.Process.Start(start)!;
+            var folderKey = helper.StandardOutput.ReadToEnd();
+            helper.WaitForExit();
+            return helper.ExitCode == 0 ? @"Global\Cage.Installation-" + folderKey : "helper exit " + helper.ExitCode;
+        };
         var nsisTarget = Path.Combine(Path.GetTempPath(), "Cage 安装 " + Guid.NewGuid().ToString("N"));
-        var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), "WindowsPowerShell", "v1.0", "powershell.exe"))
-            { UseShellExecute = false, RedirectStandardOutput = true };
-        foreach (var argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", lockScript, "-Operation", "lock-key", "-Target", nsisTarget })
-            start.ArgumentList.Add(argument);
-        using var helper = System.Diagnostics.Process.Start(start)!;
-        var folderKey = helper.StandardOutput.ReadToEnd();
-        helper.WaitForExit();
-        Check(helper.ExitCode == 0 && @"Global\Cage.Installation-" + folderKey == UpdateInstaller.FolderInstallationMutex(nsisTarget),
-            "NSIS and the launch guard derived different folder locks: " + folderKey);
+        var lockName = UpdateInstaller.FolderInstallationMutex(nsisTarget);
+        var dotted = Path.Combine(nsisTarget, "resources", "..");
+        var trailing = nsisTarget + Path.DirectorySeparatorChar;
+        var detour = Path.Combine(Path.GetDirectoryName(nsisTarget)!, ".", "other", "..", Path.GetFileName(nsisTarget));
+        foreach (var spelling in new[] { dotted, trailing, detour, nsisTarget.Replace('\\', '/') })
+            Check(UpdateInstaller.FolderInstallationMutex(spelling) == lockName, "launch guard named a different lock for " + spelling);
+        foreach (var spelling in new[] { nsisTarget, dotted, trailing })
+        {
+            var name = nsisLockName(spelling);
+            Check(name == lockName, $"NSIS and the launch guard named different locks for {spelling}: {name}");
+        }
     }
     finally { File.Delete(lockScript); }
 }
