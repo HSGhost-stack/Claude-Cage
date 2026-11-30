@@ -415,6 +415,9 @@ func dialFailureError(failure managedproxy.DialFailure, reported []string, close
 			action, cause = "代理节点 REALITY 认证", errors.Join(ErrProxyHandshakeFailed, ErrRealityAuthFailed)
 			reason = "代理核心与" + node + "握手时 REALITY 认证未通过（核心日志：REALITY authentication failed），隧道未建立，检测请求没有到达目标网站"
 			next = "常见原因是" + node + "的 public-key、short-id 或 servername 与服务端不一致，或代理核心版本与服务端不兼容；" + notTheTarget + "请核对该节点的 REALITY 参数后重新导入并应用，或切换代理节点；" + closed
+		case "ech":
+			reason = node + "的 ECH（加密 Client Hello）配置不可用或被服务端拒绝，TLS 握手未完成，隧道未建立"
+			next = "常见于节点 ech-opts.config 中没有有效配置（例如 public_name 为空）或配置已过期；" + notTheTarget + "请向服务商获取有效的 ECH 配置后重新导入并应用，或在节点 YAML 中关闭 ech-opts，也可切换节点；" + closed
 		case "certificate":
 			reason = node + "的证书没有通过验证，隧道未建立"
 			next = "常见于该节点的 servername 与证书不符、使用自签证书但未设置 skip-cert-verify，或 REALITY 节点的 public-key 与服务端不一致；" + notTheTarget + "请核对节点配置后重新导入并应用，或切换节点；" + closed

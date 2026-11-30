@@ -145,6 +145,8 @@ func TestExitProbeReportsTheStepTheCoreStoppedAt(t *testing.T) {
 			[]string{"没有到所选代理节点的路由"}, []string{"TLS", "client-fingerprint"}},
 		{managedproxy.DialStageHandshake, "certificate", ErrProxyHandshakeFailed, "proxy_handshake",
 			[]string{"与代理节点握手失败", "证书没有通过验证", "skip-cert-verify", "不是目标网站的 TLS 问题"}, []string{"client-fingerprint"}},
+		{managedproxy.DialStageHandshake, "ech", ErrProxyHandshakeFailed, "proxy_handshake",
+			[]string{"与代理节点握手失败", "ECH", "ech-opts", "不是目标网站的 TLS 问题"}, []string{"client-fingerprint"}},
 		{managedproxy.DialStageHandshake, "rejected", ErrProxyHandshakeFailed, "proxy_handshake",
 			[]string{"拒绝了认证", "密码、UUID"}, []string{"client-fingerprint", "TLS"}},
 		{managedproxy.DialStageHandshake, "timeout", ErrProxyHandshakeFailed, "proxy_handshake",

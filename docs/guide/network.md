@@ -227,6 +227,7 @@ Windows 主机只选择带可用 IPv4 和默认路由的硬件网卡；VPN、TUN
 | `node.connect.unreachable` | 本机没有到节点的路由 | 本机网络；内网或 Tailscale 节点对应的网络是否接通。 |
 | `node.connect.reset` | 连接被对方或途中的设备中断 | 稍后重试或切换节点。 |
 | `node.handshake.reality` | REALITY 认证未通过 | 见下文“VLESS REALITY 握手失败”。 |
+| `node.handshake.ech` | 节点的 ECH 配置不可用或被服务端拒绝 | 向服务商获取有效的 `ech-opts.config`，或关闭该节点的 `ech-opts`。导入时已跳过显式配置中没有任何可用条目（如 `public_name` 为空）的节点。 |
 | `node.handshake.certificate` | 节点证书没有通过验证 | `servername`、自签证书的 `skip-cert-verify`、REALITY 的 `public-key`。 |
 | `node.handshake.not-tls` | 节点端口没有按 TLS 应答 | 端口、协议和 `tls` 设置是否与服务端一致。 |
 | `node.handshake.rejected` | 节点拒绝了认证 | 密码、UUID 或用户名；订阅是否到期。 |
