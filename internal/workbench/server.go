@@ -263,6 +263,13 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 	if err := host.ProtectFile(lock.Name()); err != nil {
 		return err
 	}
+	// Holding the lock proves any connection record belongs to a controller
+	// that exited uncleanly. Remove it before listening: a caller that sees
+	// the lock held would otherwise send that controller's token to this
+	// listener and treat the 401 as an unauthenticated live owner.
+	if err := os.Remove(filepath.Join(profile, "control.json")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	if err := store.ImportLegacy(filepath.Dir(configPath)); err != nil {
 		diagnostics.Log("warn", "diagnostics", "legacy log import failed: "+err.Error())
 	}
