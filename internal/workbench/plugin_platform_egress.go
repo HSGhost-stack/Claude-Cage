@@ -283,6 +283,11 @@ func (s *Server) bindPluginCredential(ctx context.Context, plugin, id, node stri
 	if err != nil {
 		return view, err
 	}
+	if previous != node {
+		// A sign-in or page under way used the old way out: it ends, and
+		// its tokens would not be stored anyway.
+		s.cancelPlatformOps(plugin, id)
+	}
 	if staleProfile != "" {
 		s.forgetCredentialBrowser(staleProfile)
 	}

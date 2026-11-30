@@ -483,7 +483,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/token-usage", s.mutateTokenUsage)
 	mux.HandleFunc("GET /api/vault", s.vaultList)
 	mux.HandleFunc("POST /api/vault", s.vaultMutation)
-	mux.HandleFunc("POST /api/vault/browser", s.vaultBrowser)
+	mux.HandleFunc("POST /api/vault/browser", s.agentBrowserGate(s.vaultBrowser))
 	mux.HandleFunc("GET /api/plugin-vault", s.pluginVaultList)
 	mux.HandleFunc("POST /api/plugin-vault", s.pluginVaultMutation)
 	mux.HandleFunc("GET /api/plugin-vault/requests", s.pluginVaultRequests)
@@ -562,7 +562,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/browser/clipboard", s.agentBrowserGate(s.browserClipboard))
 	mux.HandleFunc("GET /api/browser/preferences", s.browserPreferences)
 	mux.HandleFunc("POST /api/browser/preferences", s.browserPreferences)
-	mux.HandleFunc("POST /api/browser/extensions/upload", s.browserExtensionUpload)
+	mux.HandleFunc("POST /api/browser/extensions/upload", s.agentBrowserGate(s.browserExtensionUpload))
 	mux.HandleFunc("GET /api/client/browser-extensions", s.localBrowserExtensions)
 	mux.HandleFunc("POST /api/client/browser-extensions", s.localBrowserExtensions)
 	mux.HandleFunc("POST /api/browser/{action}", s.agentBrowserGate(s.browser))
@@ -570,15 +570,15 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/input/text", s.agentBrowserGate(s.textInput))
 	mux.HandleFunc("POST /api/input/paste/start", s.agentBrowserGate(s.pasteInputStart))
 	mux.HandleFunc("POST /api/input/paste/cancel", s.agentBrowserGate(s.pasteInputCancel))
-	mux.HandleFunc("POST /api/input/files/{action}", s.fileInputAction)
-	mux.HandleFunc("POST /api/input/files/{target}/{id}", s.fileInputUpload)
+	mux.HandleFunc("POST /api/input/files/{action}", s.agentBrowserGate(s.fileInputAction))
+	mux.HandleFunc("POST /api/input/files/{target}/{id}", s.agentBrowserGate(s.fileInputUpload))
 	mux.HandleFunc("GET /api/input/files/desktop/requests", s.desktopFileRequests)
 	mux.HandleFunc("POST /api/input/files/desktop/open", s.desktopFileOpenAction)
 	mux.HandleFunc("POST /api/browser/files/uploads/{id}", s.agentBrowserGate(s.browserUpload))
 	mux.HandleFunc("GET /api/browser/files/downloads/{id}", s.agentBrowserGate(s.browserDownload))
 	mux.HandleFunc("GET /api/browser/files/downloads/{id}/{action}", s.agentBrowserGate(s.browserDownload))
 	mux.HandleFunc("GET /api/browser/files/saved", s.savedBrowserDownloads)
-	mux.HandleFunc("GET /api/vnc-credentials", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/vnc-credentials", s.agentBrowserGate(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if !s.ready {
@@ -588,8 +588,8 @@ func (s *Server) handler() http.Handler {
 		// The guest scrolls its page by the viewer's distance, outside the
 		// display stream.
 		jsonReply(w, map[string]any{"password": s.credentials.VNCPassword, "display_scale": s.credentials.DisplayScale, "dynamic_scale": s.credentials.DynamicScale, "pixel_wheel": true})
-	})
-	mux.HandleFunc("GET /api/vnc", s.vnc)
+	}))
+	mux.HandleFunc("GET /api/vnc", s.agentBrowserGate(s.vnc))
 	mux.HandleFunc("GET /api/desktop-instances", s.desktopCatalog)
 	mux.HandleFunc("POST /api/desktop-instances", s.newAccountDesktop)
 	mux.HandleFunc("DELETE /api/desktop-instances/{id}", s.deleteAccountDesktop)

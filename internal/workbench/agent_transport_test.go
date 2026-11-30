@@ -38,6 +38,10 @@ func TestAgentRawInputAndBinaryOutputUseProductionHandler(t *testing.T) {
 	s.ready = true
 	var received string
 	s.browserControl = browserClientForTest(t, s, browserTransport(func(r *http.Request) (*http.Response, error) {
+		// The agent gate first reads the tab list, which has no body.
+		if r.Body == nil {
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"tabs":[]}`))}, nil
+		}
 		body := make([]byte, 4)
 		_, _ = r.Body.Read(body)
 		received = string(body)

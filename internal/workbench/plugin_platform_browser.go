@@ -380,7 +380,9 @@ func (s *Server) openPluginPage(ctx context.Context, client *platformClient, id,
 		return pluginplatform.Fail(pluginplatform.CodeNotFound, "没有这个凭据")
 	}
 	if c.ProfileSalt == "" {
-		// A credential from before profiles were salted gets its salt now.
+		// A credential from before profiles were salted gets its salt now,
+		// and the profile kept under its old name (the route's id) goes.
+		s.forgetCredentialBrowser(pluginRouteID(client.plugin, id))
 		c.ProfileSalt = newProfileSalt()
 		_ = s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
 			if found := data.find(client.plugin, id); found != nil && found.ProfileSalt == "" {

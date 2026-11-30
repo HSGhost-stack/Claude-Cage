@@ -1,15 +1,12 @@
 package pluginplatform
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"sort"
-	"strings"
+	"strconv"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // MinRedacted is the shortest value redacted from output: shorter ones
@@ -23,93 +20,198 @@ type Secret struct {
 }
 
 // Redactions keeps the secrets long enough to redact, longest first, so a
-// value that contains another is replaced whole. Each value is also matched
-// as it reads percent-encoded (in a query or a form, both ways of writing a
-// space) and escaped inside a JSON string, the forms a provider echoes it in.
+// value that contains another is replaced whole.
 func Redactions(secrets []Secret) []Secret {
 	var kept []Secret
 	seen := map[string]bool{}
 	for _, secret := range secrets {
-		if len(secret.Value) < MinRedacted {
+		if len(secret.Value) < MinRedacted || seen[secret.Value] {
 			continue
 		}
-		// JSON escapes a string with or without its HTML characters escaped.
-		htmlEscaped, _ := json.Marshal(secret.Value)
-		var plain bytes.Buffer
-		encoder := json.NewEncoder(&plain)
-		encoder.SetEscapeHTML(false)
-		_ = encoder.Encode(secret.Value)
-		plainEscaped := strings.TrimSuffix(plain.String(), "\n")
-		query, path := url.QueryEscape(secret.Value), url.PathEscape(secret.Value)
-		forms := []string{secret.Value, query, path, lowerPercent(query), lowerPercent(path),
-			// A form body may write a space as + or as %20.
-			strings.ReplaceAll(query, "+", "%20"),
-			string(htmlEscaped[1 : len(htmlEscaped)-1]), plainEscaped[1 : len(plainEscaped)-1],
-			// JSON writers that escape the slash, and those that escape
-			// everything beyond ASCII (as Python's json does).
-			strings.ReplaceAll(plainEscaped[1:len(plainEscaped)-1], "/", `\/`), asciiJSON(secret.Value)}
-		for _, form := range forms {
-			if !seen[form] {
-				seen[form] = true
-				kept = append(kept, Secret{Value: form, Placeholder: secret.Placeholder})
-			}
-		}
+		seen[secret.Value] = true
+		kept = append(kept, secret)
 	}
 	sort.SliceStable(kept, func(i, j int) bool { return len(kept[i].Value) > len(kept[j].Value) })
 	return kept
 }
 
-// lowerPercent writes the hex digits of %XX escapes in lower case.
-func lowerPercent(text string) string {
-	var b strings.Builder
-	for i := 0; i < len(text); i++ {
-		if text[i] == '%' && i+2 < len(text) {
-			b.WriteByte('%')
-			b.WriteString(strings.ToLower(text[i+1 : i+3]))
-			i += 2
-			continue
+// A value is found however a provider wrote it. The matcher reads the text
+// one written unit at a time and compares what the unit stands for with
+// the value's bytes, so every way of writing it, and any mix of them, is
+// caught:
+//   - percent escapes %XX in either case, and + or %20 for a space (URLs,
+//     query strings, forms);
+//   - JSON string escapes: \uXXXX in either case (surrogate pairs too, as
+//     writers that escape everything beyond ASCII do), \/ (as PHP writes),
+//     and the other one-letter escapes.
+// Plain bytes stand for themselves.
+
+const (
+	matchNone = iota
+	matchFull
+	matchPartial // the text ended while it still matched
+)
+
+// unitAt reads the written unit at text[i]: the bytes it stands for and its
+// length. A unit cut off by the end of the text reports incomplete.
+func unitAt(text []byte, i int) (decoded []byte, size int, incomplete bool) {
+	switch text[i] {
+	case '%':
+		if i+3 > len(text) {
+			if hexPrefix(text[i+1:]) {
+				return nil, 0, true
+			}
+			return text[i : i+1], 1, false
 		}
-		b.WriteByte(text[i])
+		if b, err := strconv.ParseUint(string(text[i+1:i+3]), 16, 8); err == nil {
+			return []byte{byte(b)}, 3, false
+		}
+		return text[i : i+1], 1, false
+	case '+':
+		return []byte{' '}, 1, false
+	case '\\':
+		if i+2 > len(text) {
+			return nil, 0, true
+		}
+		switch text[i+1] {
+		case 'u':
+			r, size, incomplete := jsonRune(text[i:])
+			if incomplete {
+				return nil, 0, true
+			}
+			if size > 0 {
+				return utf8.AppendRune(nil, r), size, false
+			}
+		case '/', '\\', '"':
+			return text[i+1 : i+2], 2, false
+		case 'b':
+			return []byte{'\b'}, 2, false
+		case 'f':
+			return []byte{'\f'}, 2, false
+		case 'n':
+			return []byte{'\n'}, 2, false
+		case 'r':
+			return []byte{'\r'}, 2, false
+		case 't':
+			return []byte{'\t'}, 2, false
+		}
+		return text[i : i+1], 1, false
 	}
-	return b.String()
+	return text[i : i+1], 1, false
 }
 
-// asciiJSON is the value escaped as in a JSON string written with every
-// character beyond ASCII as \uXXXX.
-func asciiJSON(value string) string {
-	var plain bytes.Buffer
-	encoder := json.NewEncoder(&plain)
-	encoder.SetEscapeHTML(false)
-	_ = encoder.Encode(value)
-	escaped := strings.TrimSuffix(plain.String(), "\n")
-	escaped = escaped[1 : len(escaped)-1]
-	var b strings.Builder
-	for _, r := range escaped {
-		if r < 0x80 {
-			b.WriteRune(r)
-			continue
-		}
-		for _, unit := range utf16.Encode([]rune{r}) {
-			fmt.Fprintf(&b, "\\u%04x", unit)
+func hexPrefix(text []byte) bool {
+	for _, c := range text {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
 		}
 	}
-	return b.String()
+	return true
 }
 
-// RedactString replaces every value in text, in each of the forms of
-// Redactions.
+// jsonRune reads \uXXXX, with a following low surrogate when it is a high
+// one. size is 0 when it is not an escape.
+func jsonRune(text []byte) (rune, int, bool) {
+	if len(text) < 6 {
+		return 0, 0, hexPrefix(text[2:])
+	}
+	first, err := strconv.ParseUint(string(text[2:6]), 16, 16)
+	if err != nil {
+		return 0, 0, false
+	}
+	r := rune(first)
+	if utf16.IsSurrogate(r) && r < 0xdc00 {
+		if len(text) < 12 {
+			rest := text[6:]
+			if len(rest) == 0 || rest[0] == '\\' && (len(rest) == 1 || rest[1] == 'u' && hexPrefix(rest[2:])) {
+				return 0, 0, true
+			}
+			return r, 6, false
+		}
+		if text[6] == '\\' && text[7] == 'u' {
+			if second, err := strconv.ParseUint(string(text[8:12]), 16, 16); err == nil {
+				if pair := utf16.DecodeRune(r, rune(second)); pair != utf8.RuneError {
+					return pair, 12, false
+				}
+			}
+		}
+	}
+	return r, 6, false
+}
+
+// matchAt reports whether the value is written at text[i]: fully (with
+// where it ends), partly up to the end of the text, or not at all.
+func matchAt(text []byte, i int, value []byte) (int, int) {
+	j := 0
+	for j < len(value) {
+		if i >= len(text) {
+			return matchPartial, 0
+		}
+		decoded, size, incomplete := unitAt(text, i)
+		if incomplete {
+			return matchPartial, 0
+		}
+		// A + stands for a space, or for itself.
+		if text[i] == '+' && value[j] == '+' {
+			decoded = []byte{'+'}
+		}
+		if len(decoded) > len(value)-j || string(decoded) != string(value[j:j+len(decoded)]) {
+			return matchNone, 0
+		}
+		j += len(decoded)
+		i += size
+	}
+	return matchFull, i
+}
+
+// redact replaces every value written in data. Unless final, it keeps back
+// the tail from the first place a value may still be completing.
+func redact(data []byte, secrets []Secret, final bool) (out, rest []byte) {
+	if len(secrets) == 0 {
+		return data, nil
+	}
+	values := make([][]byte, len(secrets))
+	for k, secret := range secrets {
+		values[k] = []byte(secret.Value)
+	}
+	var buf []byte
+	written := 0
+	for i := 0; i < len(data); {
+		matched, partial := false, false
+		for k, value := range values {
+			state, end := matchAt(data, i, value)
+			if state == matchFull {
+				buf = append(append(buf, data[written:i]...), secrets[k].Placeholder...)
+				i, written, matched = end, end, true
+				break
+			}
+			if state == matchPartial {
+				partial = true
+			}
+		}
+		if matched {
+			continue
+		}
+		if partial && !final {
+			return append(buf, data[written:i]...), data[i:]
+		}
+		i++
+	}
+	return append(buf, data[written:]...), nil
+}
+
+// RedactString replaces every value in text, however it is written.
 func RedactString(text string, secrets []Secret) string {
 	return RedactPrepared(text, Redactions(secrets))
 }
 
 // RedactPrepared is RedactString for secrets Redactions already prepared.
 func RedactPrepared(text string, secrets []Secret) string {
-	for _, secret := range secrets {
-		if len(secret.Value) >= MinRedacted && strings.Contains(text, secret.Value) {
-			text = strings.ReplaceAll(text, secret.Value, secret.Placeholder)
-		}
+	if len(text) < MinRedacted || len(secrets) == 0 {
+		return text
 	}
-	return text
+	out, _ := redact([]byte(text), secrets, true)
+	return string(out)
 }
 
 // RedactHeaders replaces every value in the header values.
@@ -143,8 +245,9 @@ func (r *Redactor) Write(p []byte) (int, error) {
 		return r.w.Write(p)
 	}
 	r.pending = append(r.pending, p...)
-	out, rest := r.process(r.pending, false)
-	r.pending = append(r.pending[:0], rest...)
+	out, rest := redact(r.pending, r.secrets, false)
+	out = append([]byte(nil), out...)
+	r.pending = append(r.pending[:0:0], rest...)
 	if len(out) > 0 {
 		if _, err := r.w.Write(out); err != nil {
 			return 0, err
@@ -155,55 +258,11 @@ func (r *Redactor) Write(p []byte) (int, error) {
 
 // Flush writes what was held back; call it when the stream ends.
 func (r *Redactor) Flush() error {
-	out, _ := r.process(r.pending, true)
-	r.pending = r.pending[:0]
+	out, _ := redact(r.pending, r.secrets, true)
+	r.pending = nil
 	if len(out) == 0 {
 		return nil
 	}
 	_, err := r.w.Write(out)
 	return err
-}
-
-// process replaces every whole value in data and returns what can be
-// written, and the tail kept for later unless final.
-func (r *Redactor) process(data []byte, final bool) (out, rest []byte) {
-	var buf bytes.Buffer
-	for len(data) > 0 {
-		at, which := -1, -1
-		for i, secret := range r.secrets {
-			if index := bytes.Index(data, []byte(secret.Value)); index >= 0 && (at < 0 || index < at) {
-				at, which = index, i
-			}
-		}
-		if at < 0 {
-			break
-		}
-		buf.Write(data[:at])
-		buf.WriteString(r.secrets[which].Placeholder)
-		data = data[at+len(r.secrets[which].Value):]
-	}
-	if final {
-		buf.Write(data)
-		return buf.Bytes(), nil
-	}
-	hold := 0
-	for _, secret := range r.secrets {
-		if n := partialSuffix(data, []byte(secret.Value)); n > hold {
-			hold = n
-		}
-	}
-	buf.Write(data[:len(data)-hold])
-	return buf.Bytes(), data[len(data)-hold:]
-}
-
-// partialSuffix is the length of the longest end of data that is the start
-// of value, shorter than value itself.
-func partialSuffix(data, value []byte) int {
-	longest := min(len(data), len(value)-1)
-	for n := longest; n > 0; n-- {
-		if bytes.Equal(data[len(data)-n:], value[:n]) {
-			return n
-		}
-	}
-	return 0
 }

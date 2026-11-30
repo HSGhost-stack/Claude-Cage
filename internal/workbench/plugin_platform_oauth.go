@@ -138,8 +138,6 @@ func (s *Server) platformOAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input oauthLoginInput) (map[string]any, error) {
 	p := client.manifest.PlatformOf()
-	ctx, done := s.trackPlatformOp(ctx, client.plugin, input.ID)
-	defer done()
 	recipe, inline, err := s.loginRecipe(client, input)
 	if err != nil {
 		return nil, err
@@ -176,6 +174,10 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 		recipeKnown = containsString(data.OAuth[plugin], key)
 		return nil
 	})
+	// Ends when the plugin is uninstalled, the credential revoked, or bound
+	// to another way out.
+	ctx, done := s.trackPlatformOp(ctx, plugin, input.ID)
+	defer done()
 	request := &platformRequest{Kind: platformRequestOAuth, Plugin: plugin, CredentialID: input.ID, Label: input.Label,
 		Recipe: recipe.Title, VendorHosts: oauthVendorHosts(recipe), FirstLogin: !recipeKnown, VendorOutside: inline}
 	if inline {
@@ -197,7 +199,10 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 		}
 		saved.Hosts, saved.ExtraHosts, saved.Inject, saved.Node, saved.ProfileSalt, request.Rotate = existing.Hosts, existing.ExtraHosts, existing.Inject, existing.Node, existing.ProfileSalt, true
 		if saved.ProfileSalt == "" {
+			// A credential from before profiles were salted: the profile kept
+			// under its old name goes.
 			saved.ProfileSalt = newProfileSalt()
+			s.forgetCredentialBrowser(pluginRouteID(plugin, saved.ID))
 		}
 		if saved.Label == "" {
 			saved.Label = existing.Label
@@ -277,7 +282,7 @@ func (s *Server) oauthLogin(ctx context.Context, client *platformClient, input o
 		s.logPluginVaultUsage(usage)
 		return nil, err
 	}
-	if err := s.storeOAuthTokens(saved, tokens, key); err != nil {
+	if err := s.storeOAuthTokens(saved, tokens, key, existing != nil); err != nil {
 		return nil, err
 	}
 	s.logPluginVaultUsage(usage)
@@ -491,33 +496,41 @@ func (s *Server) oauthTokenRequest(ctx context.Context, recipe hostbridge.OAuthR
 // value, the refresh token beside it, the expiry in the metadata.
 // Storing never records a node approval: that is the user's answer in a
 // window, recorded when given.
-func (s *Server) storeOAuthTokens(c pluginCredential, tokens oauthTokenReply, recipeKey string) error {
+func (s *Server) storeOAuthTokens(c pluginCredential, tokens oauthTokenReply, recipeKey string, expectExisting bool) error {
 	handle := c.handle()
 	if _, installed := s.platformManifestOf(c.Plugin); !installed {
 		return pluginplatform.Fail(pluginplatform.CodeNotFound, "插件已卸载，登录没有保存")
 	}
-	err := s.account.withPluginVault(true, func(values *pluginVaultValues) error {
-		values.Secrets[handle] = tokens.AccessToken
-		if values.OAuth == nil {
-			values.OAuth = map[string]pluginOAuthTokens{}
-		}
-		previous := values.OAuth[handle]
-		if tokens.RefreshToken != "" {
-			previous.Refresh = tokens.RefreshToken
-		}
-		values.OAuth[handle] = previous
-		return nil
-	})
-	if errors.Is(err, errPluginSecretsLocked) {
-		return pluginplatform.Fail(pluginplatform.CodeVaultLocked, "Cage 已锁定，解锁后才能保存登录")
-	}
-	if err != nil {
-		return err
-	}
 	now := time.Now().UTC()
 	rotated := false
-	err = s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
-		if existing := data.find(c.Plugin, c.ID); existing != nil {
+	// Checked and stored under the credentials' lock, so a revoke, a
+	// withdrawn node or a rebind meanwhile discards the tokens instead.
+	err := s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
+		existing := data.find(c.Plugin, c.ID)
+		switch {
+		case expectExisting && existing == nil:
+			return pluginplatform.Fail(pluginplatform.CodeNotFound, "凭据已被撤销，登录没有保存")
+		case existing != nil && existing.Node != c.Node:
+			return pluginplatform.Fail(pluginplatform.CodeNodeNotApproved, "凭据改绑了出口，经原出口得到的登录没有保存")
+		case c.Node != "" && !data.nodeApproved(c.Plugin, c.Node):
+			return pluginplatform.Fail(pluginplatform.CodeNodeNotApproved, "用户收回了这个节点，登录没有保存")
+		}
+		err := s.account.withPluginVault(true, func(values *pluginVaultValues) error {
+			values.Secrets[handle] = tokens.AccessToken
+			previous := values.OAuth[handle]
+			if tokens.RefreshToken != "" {
+				previous.Refresh = tokens.RefreshToken
+			}
+			values.OAuth[handle] = previous
+			return nil
+		})
+		if errors.Is(err, errPluginSecretsLocked) {
+			return pluginplatform.Fail(pluginplatform.CodeVaultLocked, "Cage 已锁定，解锁后才能保存登录")
+		}
+		if err != nil {
+			return err
+		}
+		if existing != nil {
 			existing.Masked, existing.Rotated, existing.Expires, existing.Released, existing.Relogin = maskSecret(tokens.AccessToken), now, tokens.expiry(now), false, false
 			if c.InlineRecipe != nil {
 				existing.InlineRecipe = c.InlineRecipe
@@ -628,7 +641,7 @@ func (s *Server) oauthAccessToken(ctx context.Context, manifest hostbridge.Manif
 		return "", s.oauthReloginNeeded(current, "登录已失效，请重新登录")
 	}
 	s.logPluginVaultUsage(usage)
-	if err := s.storeOAuthTokens(current, reply, ""); err != nil {
+	if err := s.storeOAuthTokens(current, reply, "", true); err != nil {
 		return "", err
 	}
 	return reply.AccessToken, nil

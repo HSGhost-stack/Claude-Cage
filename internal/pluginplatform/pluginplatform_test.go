@@ -226,3 +226,53 @@ func TestErrorsCarryCodeAndStatus(t *testing.T) {
 		t.Fatal("SplitHandle")
 	}
 }
+
+// Review round 3: every way of writing a value, and mixes of them, as the
+// reviewer's probes wrote them.
+func TestRedactionCatchesMixedEncodings(t *testing.T) {
+	bs := "\x5c"
+	secrets := []Secret{{Value: "ab/cd+ef==xyz", Placeholder: "[X]"}, {Value: "héllo-secret-1234", Placeholder: "[X]"}, {Value: "a b&c=d/e?f", Placeholder: "[X]"},
+		{Value: "emoji-😀-secret", Placeholder: "[X]"}}
+	for _, text := range []string{
+		`{"t":"ab` + bs + `/cd+ef==xyz"}`,
+		`{"t":"ab` + bs + `/cd` + bs + `u002Bef==xyz"}`,
+		`{"t":"ab/cd` + bs + `u002bef` + bs + `u003d` + bs + `u003dxyz"}`,
+		`{"t":"h` + bs + `u00e9llo-secret-1234"}`,
+		`{"t":"h` + bs + `u00E9llo-secret-1234"}`,
+		// \u escapes and \/ together, as PHP writes by default.
+		`{"t":"ab` + bs + `/cd` + bs + `u002bef==xyz"}`,
+		`x=a+b%26c%3dd%2fe%3ff`,
+		`x=a%20b%26c%3dd%2fe%3ff`,
+		`x=a%20b%26c%3Dd%2Fe%3Ff`,
+		`x=a+b&c=d/e?f`,
+		`ab%2Fcd%2Bef%3D%3Dxyz`,
+		`{"t":"emoji-` + bs + `ud83d` + bs + `ude00-secret"}`,
+		`emoji-%F0%9F%98%80-secret`,
+	} {
+		if got := RedactString(text, secrets); strings.Contains(got, "xyz") || strings.Contains(got, "1234") || strings.Contains(got, "e?f") || strings.Contains(got, "e%3") || strings.Contains(got, "-secret\"") && !strings.Contains(got, "[X]") {
+			t.Errorf("%s redacted to %s", text, got)
+		} else if !strings.Contains(got, "[X]") {
+			t.Errorf("%s not redacted: %s", text, got)
+		}
+	}
+	// Split across writes at every position, it is still found, and ordinary
+	// text is not held back.
+	value := "héllo-secret-1234"
+	encoded := `{"t":"h` + bs + `u00E9llo-secret-1234"}`
+	for cut := 1; cut < len(encoded); cut++ {
+		var out bytes.Buffer
+		r := NewRedactor(&out, []Secret{{Value: value, Placeholder: "[X]"}})
+		r.Write([]byte(encoded[:cut]))
+		r.Write([]byte(encoded[cut:]))
+		r.Flush()
+		if out.String() != `{"t":"[X]"}` {
+			t.Fatalf("cut at %d: %s", cut, out.String())
+		}
+	}
+	var out bytes.Buffer
+	r := NewRedactor(&out, []Secret{{Value: value, Placeholder: "[X]"}})
+	r.Write([]byte("data: hello there\n\n"))
+	if out.String() != "data: hello there\n\n" {
+		t.Fatalf("ordinary text was held back: %q", out.String())
+	}
+}

@@ -254,7 +254,7 @@ func TestEncodedAnswersAndBothTokensAreKeptOut(t *testing.T) {
 	}
 	c := pluginCredential{Plugin: "mesh", ID: "sub", Kind: credentialOAuth, Recipe: "vendor", Hosts: []string{"example.com"},
 		Inject: &pluginplatform.Inject{Type: "header", Name: "Authorization", Prefix: "Bearer "}, ProfileSalt: "s"}
-	if err := f.s.storeOAuthTokens(c, oauthTokenReply{AccessToken: "old-access-token-1", RefreshToken: "old-refresh-token-1", ExpiresIn: float64(3600)}, ""); err != nil {
+	if err := f.s.storeOAuthTokens(c, oauthTokenReply{AccessToken: "old-access-token-1", RefreshToken: "old-refresh-token-1", ExpiresIn: float64(3600)}, "", false); err != nil {
 		t.Fatal(err)
 	}
 	status, _, body := f.call(t, "POST", "/v1/http", "", sendEnvelope("sub", "GET", "https://example.com/v1", nil))
