@@ -40,3 +40,10 @@ class GuestHostnameTest(unittest.TestCase):
                 self.assertEqual(hostname.read_bytes(), b"old\n")
                 self.assertEqual(hosts.read_bytes(), original_hosts)
                 set_hostname.assert_called_with(["hostname", "--", "old"], check=True)
+
+    def test_script_uses_neutral_paths_and_wording(self):
+        source = Path(guest_hostname.__file__).read_text(encoding="utf-8").lower()
+        for forbidden in ("claude-cage", "cage", "guest", "vm"):
+            self.assertNotIn(forbidden, source)
+        self.assertEqual(guest_hostname.BACKUP, Path("/var/lib/misc/hostname-change.json"))
+        self.assertEqual(guest_hostname.LOCK, Path("/run/lock/hostname-change.lock"))

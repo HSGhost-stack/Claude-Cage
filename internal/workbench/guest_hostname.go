@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -35,8 +34,7 @@ type hostnameChange struct {
 }
 
 func (s *Server) canManageGuestHostname(r *http.Request) bool {
-	return (runtime.GOOS == "darwin" || runtime.GOOS == "linux") &&
-		requestConnection(r) == "local" && s.localVMStorage() && !s.storageRecoveryStatus().Required
+	return requestConnection(r) == "local" && s.localVMStorage() && !s.storageRecoveryStatus().Required
 }
 
 func (s *Server) hostnameChangePath() string {
@@ -285,9 +283,19 @@ func (s *Server) finishHostnameChange(ctx context.Context, change hostnameChange
 func (s *Server) runGuestHostnameScript(ctx context.Context, action string, change hostnameChange) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	command := []string{"sudo", "-n", "python3", "-c", guestHostnameScript, action, change.GuestHostname, change.Target}
-	_, err := s.guest(ctx, shellescape.QuoteCommand(command))
-	return err
+	command := []string{"sudo", "-n", "python3", "-", action, change.GuestHostname, change.Target}
+	cmd := s.link().inputCommand(ctx, shellescape.QuoteCommand(command))
+	cmd.Stdin = strings.NewReader(guestHostnameScript)
+	var stderr fileControlStderr
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = 2 * time.Second
+	if err := cmd.Run(); err != nil {
+		if detail := strings.TrimSpace(string(stderr.data)); detail != "" {
+			return fmt.Errorf("%w: %s", err, detail)
+		}
+		return err
+	}
+	return nil
 }
 
 func (s *Server) readGuestHostname(ctx context.Context) (string, error) {

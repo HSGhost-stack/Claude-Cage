@@ -1,4 +1,4 @@
-"""Update the guest hostname and keep the original files until the host commits."""
+"""Update the system hostname and keep backups until committed."""
 
 import base64
 import fcntl
@@ -14,7 +14,8 @@ from pathlib import Path
 
 HOSTNAME = Path("/etc/hostname")
 HOSTS = Path("/etc/hosts")
-BACKUP = Path("/var/lib/claude-cage/hostname-change.json")
+BACKUP = Path("/var/lib/misc/hostname-change.json")
+LOCK = Path("/run/lock/hostname-change.lock")
 
 
 def replace_file(path, content):
@@ -68,7 +69,7 @@ def saved_files(old, new):
 
 def change(old, new):
     if socket.gethostname() != old:
-        raise ValueError("the guest hostname changed")
+        raise ValueError("the system hostname changed")
     if saved_files(old, new) is not None:
         raise ValueError("a hostname backup already exists")
     hostname, hosts = HOSTNAME.read_bytes(), HOSTS.read_bytes()
@@ -87,7 +88,7 @@ def restore(old, new):
     files = saved_files(old, new)
     if files is None:
         if socket.gethostname() != old:
-            raise ValueError("the previous guest hostname is unavailable")
+            raise ValueError("the previous system hostname is unavailable")
         return
     hostname, hosts = files
     replace_file(HOSTS, hosts)
@@ -97,7 +98,7 @@ def restore(old, new):
 
 if __name__ == "__main__":
     action, old, new = sys.argv[1:]
-    with Path("/run/lock/claude-cage-hostname.lock").open("a") as lock:
+    with LOCK.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if action == "change":
             change(old, new)
