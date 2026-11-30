@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -899,4 +900,33 @@ func TestScanAbsoluteProviderPaths(t *testing.T) {
 			t.Fatalf("provider cache read through escaping link: %s", mustJSON(t, c))
 		}
 	})
+}
+
+func TestPlainScanKeepsCurrentConfigsWithinLimit(t *testing.T) {
+	root := t.TempDir()
+	for i := 0; i < 40; i++ {
+		writeConfig(t, root, fmt.Sprintf("A%02d.yaml", i), testNode)
+	}
+	current := []string{"config.json", "config.yaml", "gui-config.json"}
+	if runtime.GOOS == "windows" {
+		current = []string{"Config.YAML", "Gui-Config.JSON", "config.json"}
+	}
+	for _, name := range current {
+		writeConfig(t, root, name, testNode)
+	}
+	got := Scan([]Location{{Client: "Clash", Directory: root, Layout: Plain}}, []byte("test"))
+	if len(got) != 32 {
+		t.Fatalf("got %d entries; want 32", len(got))
+	}
+	for i, c := range got {
+		want := ""
+		if i < len(current) {
+			want = current[i]
+		} else {
+			want = fmt.Sprintf("A%02d.yaml", i-len(current))
+		}
+		if c.Name != want || c.Current != (i < len(current)) || c.Nodes != 1 || c.Error != "" {
+			t.Fatalf("entry %d: name=%q current=%t nodes=%d error=%q, want %q", i, c.Name, c.Current, c.Nodes, c.Error, want)
+		}
+	}
 }

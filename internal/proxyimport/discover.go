@@ -483,17 +483,25 @@ func Scan(locations []Location, key []byte) []Config {
 			if err != nil {
 				continue
 			}
-			count := 0
-			for _, file := range files {
-				ext := strings.ToLower(filepath.Ext(file.Name()))
-				if file.IsDir() || (ext != ".yaml" && ext != ".yml" && ext != ".json") {
-					continue
+			// Reserve slots for current configs before opening the first 32
+			// files. ReadDir already orders the remaining names.
+			remaining := 32
+			for _, current := range []bool{true, false} {
+				for _, file := range files {
+					if remaining == 0 {
+						break
+					}
+					name := file.Name()
+					if file.IsDir() || isCurrentPlainConfig(name) != current {
+						continue
+					}
+					ext := strings.ToLower(filepath.Ext(name))
+					if ext != ".yaml" && ext != ".yml" && ext != ".json" {
+						continue
+					}
+					add(name, "", name, "", current)
+					remaining--
 				}
-				if count >= 32 {
-					break
-				}
-				count++
-				add(file.Name(), "", file.Name(), "", file.Name() == "config.yaml" || file.Name() == "config.json" || file.Name() == "gui-config.json")
 			}
 		}
 	}
@@ -504,6 +512,13 @@ func Scan(locations []Location, key []byte) []Config {
 		return out[i].Current && !out[j].Current
 	})
 	return out
+}
+
+func isCurrentPlainConfig(name string) bool {
+	if runtime.GOOS == "windows" {
+		name = strings.ToLower(name)
+	}
+	return name == "config.yaml" || name == "config.json" || name == "gui-config.json"
 }
 
 // flutterInternal lists files Flutter plugins write into a FlClash-family data
