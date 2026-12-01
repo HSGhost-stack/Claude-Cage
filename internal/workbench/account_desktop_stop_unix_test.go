@@ -138,7 +138,14 @@ systemd-notify() { touch "$TEST_READY"; }
 claude-desktop() { ` + appBody + `; }
 `
 			script := strings.ReplaceAll(sessionScript, "/usr/bin/python3", "python3")
-			script = strings.ReplaceAll(script, "/usr/local/bin/cage-display-governor", filepath.Join(dir, "missing-governor"))
+			// Every helper the session would start from /usr/local (the file
+			// chooser service, the input wrapper, the theme, the governor) is
+			// pointed at a directory that does not exist: the test never
+			// reaches the machine's own Cage.
+			script = strings.ReplaceAll(script, "/usr/local/", filepath.Join(dir, "missing-usr-local")+"/")
+			if strings.Contains(script, "/usr/local/") {
+				t.Fatal("the session still names /usr/local")
+			}
 
 			stopUnlocker := make(chan struct{})
 			go func() {

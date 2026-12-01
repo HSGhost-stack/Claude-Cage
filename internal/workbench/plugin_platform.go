@@ -96,6 +96,10 @@ type pluginPlatformState struct {
 	redactions  []pluginplatform.Secret
 	redactStamp string
 	redactEpoch context.Context
+	// agentStreams are the agent's requests a plugin tab ends (screens,
+	// clipboard, sound, downloads), under their own lock.
+	agentStreamsMu sync.Mutex
+	agentStreams   map[*agentStream]struct{}
 	// testHooks replace what needs a running environment in tests.
 	testHooks *platformTestHooks
 }
@@ -526,19 +530,21 @@ func (s *Server) removePluginCredential(plugin, id string) error {
 		}
 		kind, profile = c.Kind, c.profileKey()
 		data.remove(plugin, id)
+		if kind == credentialSecret || kind == credentialOAuth {
+			// Under the credentials' lock, as values are stored: a credential
+			// added again under the id meanwhile keeps its new value. Locked,
+			// the value stays sealed, unused without its credential, until
+			// the vault is next written.
+			_ = s.account.withPluginVault(true, func(values *pluginVaultValues) error {
+				delete(values.Secrets, pluginplatform.Handle(plugin, id))
+				delete(values.OAuth, pluginplatform.Handle(plugin, id))
+				return nil
+			})
+		}
 		return nil
 	})
 	if err != nil {
 		return err
-	}
-	if kind == credentialSecret || kind == credentialOAuth {
-		// Locked: the value stays sealed, unused without its credential,
-		// until the vault is next written.
-		_ = s.account.withPluginVault(true, func(values *pluginVaultValues) error {
-			delete(values.Secrets, pluginplatform.Handle(plugin, id))
-			delete(values.OAuth, pluginplatform.Handle(plugin, id))
-			return nil
-		})
 	}
 	s.stopAccountNetworkLink(pluginRouteID(plugin, id))
 	s.forgetCredentialBrowser(profile)

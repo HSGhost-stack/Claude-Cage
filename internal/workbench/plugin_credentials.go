@@ -207,19 +207,20 @@ func (s *Server) forgetPluginCredentials(name string) {
 		data.Credentials = slices.DeleteFunc(data.Credentials, func(c pluginCredential) bool { return c.Plugin == name })
 		delete(data.Nodes, name)
 		delete(data.OAuth, name)
-		return nil
-	})
-	_ = s.account.withPluginVault(true, func(values *pluginVaultValues) error {
-		for handle := range values.Secrets {
-			if strings.HasPrefix(handle, name+"/") {
-				delete(values.Secrets, handle)
+		// Under the credentials' lock, as values are stored.
+		_ = s.account.withPluginVault(true, func(values *pluginVaultValues) error {
+			for handle := range values.Secrets {
+				if strings.HasPrefix(handle, name+"/") {
+					delete(values.Secrets, handle)
+				}
 			}
-		}
-		for handle := range values.OAuth {
-			if strings.HasPrefix(handle, name+"/") {
-				delete(values.OAuth, handle)
+			for handle := range values.OAuth {
+				if strings.HasPrefix(handle, name+"/") {
+					delete(values.OAuth, handle)
+				}
 			}
-		}
+			return nil
+		})
 		return nil
 	})
 	s.pluginPlatform.revoke(name)

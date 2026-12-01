@@ -114,7 +114,10 @@ const auditCreations = new Set(), deferredTargetInfo = new Map();
 let openingTargets = 0;
 const loginBrowser = new LoginBrowser(cdp, new AccountLoginCookies("/home/cage-browser/LoginProfiles"));
 const privateBrowser = new PrivateBrowser(cdp, downloadPath);
-const pluginBrowser = new PluginBrowser(cdp, new PluginCookies("/home/cage-browser/PluginProfiles"));
+// The marker tells the shared clipboard a credential's tab is open: what is
+// copied in this display then stays here. No tab survives a restart.
+const pluginBrowser = new PluginBrowser(cdp, new PluginCookies("/home/cage-browser/PluginProfiles"), { marker: "/home/cage-browser/.cage-plugin-tabs" });
+pluginBrowser.mark();
 const browserExtensions = new BrowserExtensions({ directory: "/home/cage-browser", cdp, control: splitController, protectedID: extensionId });
 const browserHistory = new BrowserHistory({ cdp, control: splitController });
 const pending = new Map(),
@@ -164,7 +167,8 @@ setInterval(() => {
   void visibility.sync().catch(() => {}).finally(() => { checkingBrowserViewers = false; });
 }, 1000).unref();
 const browserClipboard = new BrowserClipboard(cdp, ({ id, text, context }) => {
-  if (id !== activeId || !targets.has(id)) return;
+  // What is copied in a credential's tab is not sent to the workbench.
+  if (id !== activeId || !targets.has(id) || targets.get(id).plugin) return;
   const payload = "event: clipboard\ndata: " + JSON.stringify({ id, text, context }) + "\n\n";
   for (const stream of events) stream.write(payload);
 }, { source: clipboardSource });

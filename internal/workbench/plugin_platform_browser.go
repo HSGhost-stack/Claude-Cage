@@ -70,6 +70,9 @@ func (s *Server) openCredentialBrowser(ctx context.Context, plugin string, c plu
 		payload["route"] = route
 	}
 	s.forgetStaleProfiles(ctx)
+	// The agent's screens, clipboard, sound and downloads end before the tab
+	// exists, not at the next check.
+	s.endAgentStreams()
 	if hooks := s.pluginPlatform.testHooks; hooks != nil && hooks.browser != nil {
 		return hooks.browser(payload)
 	}

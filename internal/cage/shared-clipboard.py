@@ -616,9 +616,25 @@ def bridge_wait_timeout(worker_count, total_displays, cleanup_ready, cache_retry
     return timeout
 
 
+# The browser writes this file while a plugin credential's sign-in tab is
+# open or opening.
+PLUGIN_TABS_MARKER = '/home/cage-browser/.cage-plugin-tabs'
+
+
+def plugin_tabs_open(marker):
+    # Unreadable counts as open: the browser's clipboard is then kept back.
+    try:
+        os.lstat(marker)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
 def bridge(displays=((':77', 'cage-browser'), (':78', 'cage')), stdin_fd=None, stdout=None,
            registry=None, spawn_worker=None, display_exists=None, materialize=materialize_guest_files,
-           authorities=None, namespace_fds=()):
+           authorities=None, namespace_fds=(), plugin_marker=PLUGIN_TABS_MARKER):
     # GTK's providers use a default display. Keep one small worker per X11
     # session, under that application's UID, and merge only clipboard events.
     import multiprocessing
@@ -641,6 +657,13 @@ def bridge(displays=((':77', 'cage-browser'), (':78', 'cage')), stdin_fd=None, s
     next_cache_check = 0.0
     cleanup_needed = True
     cache_retry = False
+    # While a plugin credential's tab is open, what is copied in the browser's
+    # display (:77) goes nowhere else: not to Claude Desktop, not to the host.
+    # Once the last such tab closes, :77 gets the shared clipboard back, so
+    # nothing copied there is left for its screen to hand out later.
+    held = False
+    def keep_browser_clipboard():
+        return bool(plugin_marker) and plugin_tabs_open(plugin_marker)
     def emit(value):
         print(json.dumps(value), file=stdout, flush=True)
     def referenced_files():
@@ -710,6 +733,8 @@ def bridge(displays=((':77', 'cage-browser'), (':78', 'cage')), stdin_fd=None, s
             sync_workers()
             cleanup_ready = cleanup_needed and bool(workers) and all(name in current_files for name in workers)
             timeout = bridge_wait_timeout(len(workers), len(displays), cleanup_ready, cache_retry, next_cache_check, time.monotonic())
+            if held:
+                timeout = min(timeout, 0.25)
             for key, _ in selector.select(timeout=timeout):
                 if key.data[0] == 'stdin':
                     chunk = os.read(stdin_fd, 65536)
@@ -730,6 +755,10 @@ def bridge(displays=((':77', 'cage-browser'), (':78', 'cage')), stdin_fd=None, s
             if not running:
                 break
             sync_workers()
+            if held and not keep_browser_clipboard() and ':77' in workers:
+                internal_serial -= 1
+                workers[':77'][1].send({**(last or {'text': ''}), 'serial': internal_serial})
+                held = False
             while not commands.empty():
                 message = commands.get()
                 if message is None:
@@ -779,6 +808,9 @@ def bridge(displays=((':77', 'cage-browser'), (':78', 'cage')), stdin_fd=None, s
                         emit(message)
                         continue
                     payload = {key: value for key, value in message.items() if key in ('text', 'png', 'files')}
+                    if name == ':77' and payload and keep_browser_clipboard():
+                        held = True
+                        continue
                     if not initialized or payload == last:
                         continue
                     if 'files' in payload:

@@ -95,3 +95,39 @@ test("a credential moved to another way out starts with a fresh profile", async 
   const restores = calls.filter(([method]) => method === "Storage.setCookies");
   assert.equal(restores.length, 1, "cookies were restored only for the same route");
 });
+
+test("round 5: the clipboard marker exists exactly while a credential's tab is open, and its profile downloads nothing", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "plugin-profiles-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { existsSync, writeFileSync } = await import("node:fs");
+  const marker = join(directory, ".cage-plugin-tabs");
+  const { cdp, calls } = fakeBrowser();
+  let seenWhileOpening = false;
+  const browser = new PluginBrowser(cdp, new PluginCookies(directory), { navigateWait: 1, proxy: async () => ({ close() {} }), marker });
+  // A marker left by an earlier run goes at start.
+  writeFileSync(marker, "");
+  browser.mark();
+  assert.equal(existsSync(marker), false);
+  await browser.open(keyA, "https://auth.vendor.com/", async () => { seenWhileOpening = existsSync(marker); return "s"; });
+  assert.ok(seenWhileOpening, "written before the tab shows");
+  assert.ok(existsSync(marker), "kept while the tab is open");
+  const deny = calls.find(([method]) => method === "Browser.setDownloadBehavior");
+  assert.deepEqual(deny?.[1], { behavior: "deny", browserContextId: "ctx1" });
+  const order = calls.map(([method]) => method);
+  assert.ok(order.indexOf("Browser.setDownloadBehavior") < order.indexOf("Target.createTarget"), "denied before any page loads");
+  await browser.open(keyB, "https://auth.vendor.com/", async () => "s");
+  await browser.targetClosed("tab1");
+  assert.ok(existsSync(marker), "another credential's tab is still open");
+  await browser.targetClosed("tab2");
+  assert.equal(existsSync(marker), false, "gone with the last tab");
+  // A failed open leaves no marker behind.
+  const failing = new PluginBrowser(async method => { if (method === "Target.createTarget") throw new Error("x"); return method === "Target.createBrowserContext" ? { browserContextId: "c" } : {}; },
+    new PluginCookies(directory), { navigateWait: 1, marker });
+  await assert.rejects(failing.open(keyA, "https://auth.vendor.com/", async () => "s"));
+  assert.equal(existsSync(marker), false);
+  // A marker that cannot be written keeps the tab from opening at all.
+  const unwritable = new PluginBrowser(cdp, new PluginCookies(directory), { navigateWait: 1, marker: join(directory, "missing", "marker") });
+  const before = calls.length;
+  await assert.rejects(unwritable.open(keyA, "https://auth.vendor.com/", async () => "s"));
+  assert.equal(calls.slice(before).some(([method]) => method === "Target.createTarget"), false);
+});

@@ -318,3 +318,75 @@ func TestRedactionLiteralEscapesAndLongestFirst(t *testing.T) {
 		t.Fatalf("short value: %s", out.String())
 	}
 }
+
+// Round 5: an escape whose decoded form is the escape character itself
+// (%25, \\, \, %) is read both ways, so a value holding it as
+// written is found as written and encoded.
+func TestRound5RedactLiteralSelfEscapes(t *testing.T) {
+	bs := `\`
+	for _, c := range []struct{ value, text string }{
+		{"tok%25enABCDEF", "x=tok%25enABCDEF;"},
+		{"tok%25enABCDEF", "x=tok%2525enABCDEF;"},
+		{"ab" + bs + bs + "cdefghij", "v=ab" + bs + bs + "cdefghij;"},
+		{"ab" + bs + bs + "cdefghij", `{"v":"ab` + bs + bs + bs + bs + `cdefghij"}`},
+		{"ab" + bs + "u005cdefgh", "v=ab" + bs + "u005cdefgh;"},
+		{"ab" + bs + "u0025defgh", "v=ab" + bs + "u0025defgh;"},
+		{"pass%41word-123", "pw=pass%41word-123;"},
+		{"pass%41word-123", "pw=pass%2541word-123;"},
+		{"plus+value-99", "q=plus+value-99"},
+		{"plus+value-99", "q=plus%2Bvalue-99"},
+	} {
+		secrets := []Secret{{Value: c.value, Placeholder: "[X]"}}
+		if got := RedactString(c.text, secrets); !strings.Contains(got, "[X]") || strings.Contains(got, c.value) {
+			t.Errorf("%q in %q: %q", c.value, c.text, got)
+		}
+		// And streamed, cut anywhere.
+		want := RedactString(c.text, secrets)
+		for cut := 0; cut <= len(c.text); cut++ {
+			var out bytes.Buffer
+			r := NewRedactor(&out, secrets)
+			_, _ = r.Write([]byte(c.text[:cut]))
+			_, _ = r.Write([]byte(c.text[cut:]))
+			_ = r.Flush()
+			if out.String() != want {
+				t.Errorf("%q cut at %d: %q, want %q", c.text, cut, out.String(), want)
+				break
+			}
+		}
+	}
+}
+
+// Round 5: values that overlap without one being a prefix of the other are
+// replaced together, in one stream or cut anywhere.
+func TestRound5RedactOverlappingValues(t *testing.T) {
+	secrets := []Secret{{Value: "12345678", Placeholder: "[S]"}, {Value: "5678abcdefgh", Placeholder: "[L]"}}
+	text := "x 12345678abcdefgh y 5678abcdefgh z 12345678 w"
+	want := "x [S][L] y [L] z [S] w"
+	if got := RedactString(text, secrets); got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	for cut := 0; cut <= len(text); cut++ {
+		var out bytes.Buffer
+		r := NewRedactor(&out, secrets)
+		_, _ = r.Write([]byte(text[:cut]))
+		_, _ = r.Write([]byte(text[cut:]))
+		_ = r.Flush()
+		if out.String() != want {
+			t.Fatalf("cut %d: %q", cut, out.String())
+		}
+	}
+	var out bytes.Buffer
+	r := NewRedactor(&out, secrets)
+	for i := 0; i < len(text); i++ {
+		_, _ = r.Write([]byte{text[i]})
+	}
+	_ = r.Flush()
+	if out.String() != want {
+		t.Fatalf("byte by byte: %q", out.String())
+	}
+	// One inside another adds nothing; the outer one is named.
+	inner := []Secret{{Value: "abcdefgh", Placeholder: "[S]"}, {Value: "abcdefgh%41ZZ", Placeholder: "[L]"}}
+	if got := RedactString("x abcdefgh%2541ZZ y", inner); got != "x [L] y" {
+		t.Fatalf("nested: %q", got)
+	}
+}

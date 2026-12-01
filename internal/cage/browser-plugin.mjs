@@ -3,6 +3,7 @@
 // when the credential is bound to a proxy node, goes out through that
 // credential's namespace like a bound Claude account's sign-in does, using
 // the same per-route proxy. Nothing here changes how accounts sign in.
+import { rmSync, writeFileSync } from "node:fs";
 import { unlink } from "node:fs/promises";
 import { AccountLoginCookies } from "./browser-cookies.mjs";
 import { accountProxy, formatCDPDiagnostic } from "./browser-login.mjs";
@@ -42,15 +43,31 @@ export function restorableCookies(cookies) {
   });
 }
 
+// marker is a file that exists exactly while a credential's tab is open or
+// opening: the shared clipboard reads it, and keeps what is copied in the
+// browser's display to that display while it exists.
 export class PluginBrowser {
-  constructor(cdp, cookies, { commandTimeout = 12000, navigateWait = 3000, proxy = accountProxy } = {}) {
+  constructor(cdp, cookies, { commandTimeout = 12000, navigateWait = 3000, proxy = accountProxy, marker } = {}) {
     this.cdp = cdp;
     this.cookies = cookies;
     this.commandTimeout = commandTimeout;
     this.navigateWait = navigateWait;
     this.proxy = proxy;
+    this.marker = marker;
+    this.opening = 0;
     this.profiles = new Map();
     this.targets = new Map();
+  }
+
+  // mark writes the marker before a tab may exist and removes it once none
+  // does. A marker that cannot be written stops the tab from opening.
+  mark() {
+    if (!this.marker) return;
+    if (this.opening || this.targets.size) writeFileSync(this.marker, "", { mode: 0o644 });
+    else {
+      try { rmSync(this.marker, { force: true }); }
+      catch (error) { console.error(`Plugin tab marker not removed: ${error?.code || "unknown"}`); }
+    }
   }
 
   // tab marks a credential's tabs: protected as sign-in tabs are (no
@@ -84,8 +101,11 @@ export class PluginBrowser {
       await this.forget(key);
       profile = undefined;
     }
-    let stage = "create-context";
+    let stage = "mark";
+    this.opening++;
     try {
+      this.mark();
+      stage = "create-context";
       if (!profile) {
         const proxy = route ? await this.proxy(route) : undefined;
         try {
@@ -93,6 +113,10 @@ export class PluginBrowser {
           profile = { browserContextId, proxy, route, targets: new Set() };
         } catch (error) { proxy?.close(); throw error; }
         this.profiles.set(key, profile);
+        // Nothing a sign-in page sends down lands in the environment's
+        // downloads, where the host and the agent adapter could read it.
+        stage = "deny-downloads";
+        await this.cdp("Browser.setDownloadBehavior", { behavior: "deny", browserContextId: profile.browserContextId }, undefined, this.commandTimeout);
         stage = "load-cookies";
         const cookies = await this.cookies.load(key);
         if (cookies.length) await this.cdp("Storage.setCookies", { browserContextId: profile.browserContextId, cookies }, undefined, this.commandTimeout);
@@ -114,6 +138,9 @@ export class PluginBrowser {
       console.error(`Plugin browser open failed (stage=${stage}): ${formatCDPDiagnostic(error)}`);
       if (profile && !profile.targets.size) await this.close(key, true).catch(() => {});
       throw new Error("插件的登录页面未能打开");
+    } finally {
+      this.opening--;
+      try { this.mark(); } catch {}
     }
   }
 
@@ -123,7 +150,9 @@ export class PluginBrowser {
     this.targets.delete(id);
     const profile = this.profiles.get(key);
     profile?.targets.delete(id);
-    if (profile && !profile.targets.size) await this.close(key, true);
+    try {
+      if (profile && !profile.targets.size) await this.close(key, true);
+    } finally { try { this.mark(); } catch {} }
   }
 
   // close ends the credential's profile, keeping its cookies when keep.
@@ -132,6 +161,7 @@ export class PluginBrowser {
     if (!profile) return;
     this.profiles.delete(key);
     for (const id of profile.targets) this.targets.delete(id);
+    try { this.mark(); } catch {}
     try {
       if (keep) {
         const { cookies } = await this.cdp("Storage.getCookies", { browserContextId: profile.browserContextId });

@@ -46,12 +46,6 @@ func Redactions(secrets []Secret) []Secret {
 //     and the other one-letter escapes.
 // Plain bytes stand for themselves.
 
-const (
-	matchNone = iota
-	matchFull
-	matchPartial // the text ended while it still matched
-)
-
 // unitAt reads the written unit at text[i]: the bytes it stands for and its
 // length. A unit cut off by the end of the text reports incomplete.
 func unitAt(text []byte, i int) (decoded []byte, size int, incomplete bool) {
@@ -139,35 +133,61 @@ func jsonRune(text []byte) (rune, int, bool) {
 	return r, 6, false
 }
 
-// matchAt reports whether the value is written at text[i]: fully (with
-// where it ends), partly up to the end of the text, or not at all.
-func matchAt(text []byte, i int, value []byte) (int, int) {
-	j := 0
-	for j < len(value) {
-		if i >= len(text) {
-			return matchPartial, 0
+// matchAt reports whether the value is written at text[i]: fully, with the
+// furthest place such a writing ends, and whether, the text ending, it may
+// still be completing. Each +, % or \\ is read both ways, as what it
+// encodes and as itself: a value may hold "%25" or "\\\\" as written and
+// appear just so, or encoded. Unless final, a unit cut off by the end of the
+// text may still complete.
+func matchAt(text []byte, i int, value []byte, final bool) (full bool, end int, partial bool) {
+	if c := text[i]; c != value[0] && c != '%' && c != '+' && c != '\\' {
+		return false, 0, false
+	}
+	type state struct{ pos, j int }
+	stack := []state{{i, 0}}
+	// seen is made once a writing could be read two ways.
+	var seen map[state]bool
+	for len(stack) > 0 {
+		st := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if seen != nil {
+			if seen[st] {
+				continue
+			}
+			seen[st] = true
 		}
-		decoded, size, incomplete := unitAt(text, i)
+		if st.j == len(value) {
+			if !full || st.pos > end {
+				full, end = true, st.pos
+			}
+			continue
+		}
+		if st.pos >= len(text) {
+			partial = partial || !final
+			continue
+		}
+		next := len(stack)
+		if text[st.pos] == value[st.j] {
+			stack = append(stack, state{st.pos + 1, st.j + 1})
+		}
+		decoded, size, incomplete := unitAt(text, st.pos)
 		if incomplete {
-			return matchPartial, 0
-		}
-		// A +, % or \ stands for what it encodes, or for itself: a value may
-		// hold "%41" or "\n" as written, and appear just so.
-		if len(decoded) > len(value)-j || string(decoded) != string(value[j:j+len(decoded)]) {
-			if c := text[i]; (c == '+' || c == '%' || c == '\\') && value[j] == c {
-				decoded, size = text[i:i+1], 1
-			} else {
-				return matchNone, 0
+			partial = partial || !final
+		} else if size > 1 || decoded[0] != text[st.pos] {
+			if len(decoded) <= len(value)-st.j && string(decoded) == string(value[st.j:st.j+len(decoded)]) {
+				stack = append(stack, state{st.pos + size, st.j + len(decoded)})
 			}
 		}
-		j += len(decoded)
-		i += size
+		if len(stack)-next > 1 && seen == nil {
+			seen = map[state]bool{}
+		}
 	}
-	return matchFull, i
+	return full, end, partial
 }
 
-// redact replaces every value written in data. Unless final, it keeps back
-// the tail from the first place a value may still be completing.
+// redact replaces every value written in data. Where writings overlap, the
+// whole of them is replaced, so no part of one is left. Unless final, it
+// keeps back the tail from the first place a value may still be completing.
 func redact(data []byte, secrets []Secret, final bool) (out, rest []byte) {
 	if len(secrets) == 0 {
 		return data, nil
@@ -176,37 +196,57 @@ func redact(data []byte, secrets []Secret, final bool) (out, rest []byte) {
 	for k, secret := range secrets {
 		values[k] = []byte(secret.Value)
 	}
+	type span struct{ start, end, k int }
+	var spans []span
+	hold := len(data)
+	for i := 0; i < hold; i++ {
+		for k, value := range values {
+			full, end, partial := matchAt(data, i, value, final)
+			if partial && !final {
+				hold = i
+			}
+			if full {
+				spans = append(spans, span{i, end, k})
+			}
+		}
+	}
+	// Longest first at each start, so one inside another adds nothing.
+	sort.SliceStable(spans, func(a, b int) bool {
+		if spans[a].start != spans[b].start {
+			return spans[a].start < spans[b].start
+		}
+		return spans[a].end > spans[b].end
+	})
 	var buf []byte
 	written := 0
-	for i := 0; i < len(data); {
-		// The secrets are longest first: a shorter one that matches here is
-		// taken only once no longer one could still be completing, so a value
-		// that starts with another is never cut in two.
-		matched, partial := false, false
-		for k, value := range values {
-			state, end := matchAt(data, i, value)
-			if state == matchPartial {
-				partial = true
-				continue
-			}
-			if state == matchFull {
-				if partial && !final {
-					return append(buf, data[written:i]...), data[i:]
-				}
-				buf = append(append(buf, data[written:i]...), secrets[k].Placeholder...)
-				i, written, matched = end, end, true
-				break
+	for g := 0; g < len(spans); {
+		start, end := spans[g].start, spans[g].end
+		if start >= hold {
+			break
+		}
+		placeholders := []string{secrets[spans[g].k].Placeholder}
+		h := g + 1
+		for ; h < len(spans) && spans[h].start < end; h++ {
+			if spans[h].end > end {
+				end = spans[h].end
+				placeholders = append(placeholders, secrets[spans[h].k].Placeholder)
 			}
 		}
-		if matched {
-			continue
+		// A writing that runs into the part kept back waits for it.
+		if !final && end > hold {
+			hold = start
+			break
 		}
-		if partial && !final {
-			return append(buf, data[written:i]...), data[i:]
+		buf = append(buf, data[written:start]...)
+		for _, placeholder := range placeholders {
+			buf = append(buf, placeholder...)
 		}
-		i++
+		written, g = end, h
 	}
-	return append(buf, data[written:]...), nil
+	if final {
+		return append(buf, data[written:]...), nil
+	}
+	return append(buf, data[written:hold]...), data[hold:]
 }
 
 // RedactString replaces every value in text, however it is written.

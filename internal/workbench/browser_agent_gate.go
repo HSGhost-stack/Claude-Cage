@@ -22,8 +22,12 @@ import (
 //     decode it: field names in any case) or in the path;
 //   - may not act on the browser while a plugin tab is the active one,
 //     except to open a new tab;
-//   - may not change extensions, nor get the screen's password, while any
-//     plugin tab is open.
+//   - may not, while any plugin tab is open, reach the screens (the
+//     browser's, and Claude Desktop's, whose clipboard is shared), the
+//     clipboard, sound or downloads, open or act on the browser's own pages
+//     (settings, extensions), or change extensions; whatever of these is
+//     under way ends when one opens;
+//   - may not send a file to a plugin tab's file request.
 // Input aimed at the desktop or a terminal, not the browser, is not held
 // back. A body with a field named twice, in any case, is refused: the
 // decoder would take one of them and this check might read the other.
@@ -38,6 +42,7 @@ type agentGateFields struct {
 	Left   string `json:"left"`
 	Right  string `json:"right"`
 	Tab    string `json:"tab"`
+	URL    string `json:"url"`
 }
 
 // agentGateTargets are the input targets that are not the browser.
@@ -93,19 +98,34 @@ func agentGateUploadRoute(path string) bool {
 }
 
 // agentGateWhileAnyPluginTab are reached by the agent only while no plugin
-// tab is open at all: the screen shows every tab, an extension may read
-// every tab, and the clipboard, sound and downloads carry what the user
-// does in one. Streams among them end when a plugin tab opens.
-func agentGateWhileAnyPluginTab(path string) (refused, stream bool) {
-	switch {
-	case path == "/api/vnc", path == "/api/clipboard", path == "/api/audio":
-		return true, true
-	case path == "/api/vnc-credentials", path == "/api/browser/extensions", path == "/api/browser/extensions/upload",
-		path == "/api/browser/files/saved", strings.HasPrefix(path, "/api/clipboard/files/"):
-		return true, false
+// tab is open at all: the screens show every tab (and Claude Desktop's
+// screen carries the clipboard), an extension or the browser's own pages
+// may read or change every tab, and the clipboard, sound and downloads
+// carry what the user does in one. Whatever of them is under way ends when
+// a plugin tab opens.
+func agentGateWhileAnyPluginTab(path string) bool {
+	switch path {
+	case "/api/vnc", "/api/vnc-credentials", "/api/claude-desktop/vnc", "/api/claude-desktop/vnc-credentials",
+		"/api/clipboard", "/api/audio",
+		"/api/browser/extensions", "/api/browser/extensions/upload", "/api/browser/internal-page", "/api/browser/settings",
+		"/api/browser/files/saved", "/api/browser/download-retry", "/api/browser/download-discard":
+		return true
 	}
-	return false, false
+	return strings.HasPrefix(path, "/api/clipboard/files/") || strings.HasPrefix(path, "/api/browser/files/downloads/")
 }
+
+// browserOwnPage reports whether a tab address is one of the browser's own
+// pages (its settings, extensions, Cage's settings page), not a website.
+func browserOwnPage(address string) bool {
+	if address == "" || address == "about:blank" {
+		return false
+	}
+	scheme, _, found := strings.Cut(address, ":")
+	scheme = strings.ToLower(scheme)
+	return !found || scheme != "http" && scheme != "https"
+}
+
+const errAgentPluginTab = "这是插件凭据的登录标签，外部 Agent 不能操作"
 
 // agentBrowserGate wraps a browser, input, clipboard, sound or screen
 // handler.
@@ -152,62 +172,118 @@ func (s *Server) agentBrowserGate(next http.HandlerFunc) http.HandlerFunc {
 			// Their displays (:78 and the terminals) never show the browser,
 			// and the id is read as theirs. An id that is a plugin tab's is
 			// refused all the same; with no browser running there is none.
-			if plugins, _, err := s.pluginBrowserTabs(r.Context()); err == nil && plugins[fields.ID] {
-				refuse("这是插件凭据的登录标签，外部 Agent 不能操作")
+			if view, err := s.agentTabView(r.Context()); err == nil && view.plugin(fields.ID) {
+				refuse(errAgentPluginTab)
 				return
 			}
 			next(w, r)
 			return
 		}
-		plugins, active, err := s.pluginBrowserTabs(r.Context())
+		view, err := s.agentTabView(r.Context())
 		if err != nil {
 			http.Error(w, "无法确认浏览器标签，请稍后再试", http.StatusConflict)
 			return
 		}
+		pluginOpen := len(view.plugins) > 0
 		if r.Method == http.MethodGet && path == "/api/browser/tabs" {
 			recorder := httptest.NewRecorder()
 			next(recorder, r)
 			for name, values := range recorder.Header() {
 				w.Header()[name] = values
 			}
+			w.Header().Del("Content-Length")
 			w.WriteHeader(recorder.Code)
 			_, _ = w.Write(placeholderPluginTabs(recorder.Body.Bytes()))
 			return
 		}
-		if refused, stream := agentGateWhileAnyPluginTab(path); refused {
-			if len(plugins) > 0 {
-				refuse("有插件凭据的登录标签打开时，外部 Agent 不能取得屏幕、剪贴板、声音、下载或更改浏览器扩展")
+		if agentGateWhileAnyPluginTab(path) {
+			if pluginOpen {
+				refuse("有插件凭据的登录标签打开时，外部 Agent 不能取得屏幕、剪贴板、声音、下载，也不能打开浏览器设置或更改扩展")
 				return
 			}
-			if stream {
-				ctx, cancel := context.WithCancel(r.Context())
-				defer cancel()
-				go s.endWhenPluginTabOpens(ctx, cancel)
-				r = r.WithContext(ctx)
-			}
-			next(w, r)
+			ctx, release := s.watchAgentRequest(r.Context())
+			defer release()
+			next(w, r.WithContext(ctx))
 			return
 		}
 		for _, id := range []string{fields.ID, fields.Target, fields.Left, fields.Right, fields.Tab} {
-			if id != "" && plugins[id] {
-				refuse("这是插件凭据的登录标签，外部 Agent 不能操作")
+			if id == "" {
+				continue
+			}
+			if view.plugin(id) {
+				refuse(errAgentPluginTab)
+				return
+			}
+			if pluginOpen && view.internal[id] {
+				refuse("有插件凭据的登录标签打开时，外部 Agent 不能操作浏览器自己的页面")
 				return
 			}
 		}
-		if plugins[active] && path != "/api/browser/new" {
+		if pluginOpen && browserOwnPage(fields.URL) {
+			refuse("有插件凭据的登录标签打开时，外部 Agent 不能打开浏览器自己的页面")
+			return
+		}
+		if view.plugins[view.active] && path != "/api/browser/new" {
 			refuse("当前是插件凭据的登录标签，外部 Agent 不能操作；请先切换到其他标签")
+			return
+		}
+		if pluginOpen && view.internal[view.active] && path != "/api/browser/new" {
+			refuse("有插件凭据的登录标签打开时，外部 Agent 不能操作浏览器自己的页面；请先切换到网页标签")
 			return
 		}
 		next(w, r)
 	}
 }
 
-// agentGateWatchInterval is how often an agent's screen, clipboard or
-// sound stream checks that no plugin tab has opened since.
-var agentGateWatchInterval = 2 * time.Second
+// agentGateWatchInterval is how often an agent's screen, clipboard, sound
+// or download checks that no plugin tab has opened since;
+// agentGateReadAttempts how many reads of the tabs in a row may fail before
+// it is ended all the same, and agentGateRetryDelay the pause between them.
+var (
+	agentGateWatchInterval = 2 * time.Second
+	agentGateReadAttempts  = 3
+	agentGateRetryDelay    = 150 * time.Millisecond
+)
 
-// endWhenPluginTabOpens cancels an agent's stream once a plugin tab opens,
-// or the tabs can no longer be read.
+// agentStream is one agent request that a plugin tab ends.
+type agentStream struct{ cancel context.CancelFunc }
+
+// watchAgentRequest ends the request once a plugin tab opens: at once when
+// the workbench opens one, and when a check finds one otherwise (the user
+// may open one in the browser). release must be called when it is done.
+func (s *Server) watchAgentRequest(parent context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
+	stream := &agentStream{cancel: cancel}
+	p := &s.pluginPlatform
+	p.agentStreamsMu.Lock()
+	if p.agentStreams == nil {
+		p.agentStreams = map[*agentStream]struct{}{}
+	}
+	p.agentStreams[stream] = struct{}{}
+	p.agentStreamsMu.Unlock()
+	go s.endWhenPluginTabOpens(ctx, cancel)
+	return ctx, func() {
+		p.agentStreamsMu.Lock()
+		delete(p.agentStreams, stream)
+		p.agentStreamsMu.Unlock()
+		cancel()
+	}
+}
+
+// endAgentStreams ends every agent request that a plugin tab ends; called
+// before the workbench opens one.
+func (s *Server) endAgentStreams() {
+	p := &s.pluginPlatform
+	p.agentStreamsMu.Lock()
+	defer p.agentStreamsMu.Unlock()
+	for stream := range p.agentStreams {
+		stream.cancel()
+		delete(p.agentStreams, stream)
+	}
+}
+
+// endWhenPluginTabOpens cancels an agent's request once a plugin tab opens,
+// or the tabs can no longer be read, a few times in a row.
 func (s *Server) endWhenPluginTabOpens(ctx context.Context, cancel context.CancelFunc) {
 	ticker := time.NewTicker(agentGateWatchInterval)
 	defer ticker.Stop()
@@ -216,8 +292,8 @@ func (s *Server) endWhenPluginTabOpens(ctx context.Context, cancel context.Cance
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			plugins, _, err := s.pluginBrowserTabs(ctx)
-			if err != nil || len(plugins) > 0 {
+			view, err := s.agentTabView(ctx)
+			if err != nil || len(view.plugins) > 0 {
 				cancel()
 				return
 			}
@@ -230,11 +306,56 @@ type browserTabsState struct {
 	Tabs   []struct {
 		ID     string `json:"id"`
 		Plugin bool   `json:"plugin"`
+		URL    string `json:"url"`
 	} `json:"tabs"`
+	Uploads []struct {
+		ID    string `json:"id"`
+		TabID string `json:"tabId"`
+		Tab   string `json:"tab"`
+	} `json:"uploads"`
 }
 
-// pluginBrowserTabs are the ids of plugin tabs and the active tab.
-func (s *Server) pluginBrowserTabs(ctx context.Context) (map[string]bool, string, error) {
+// agentTabs is what the gate knows of the browser's tabs.
+type agentTabs struct {
+	plugins  map[string]bool
+	internal map[string]bool
+	// uploads are the file requests of the pages, by request id: a file
+	// sent for one goes to its tab.
+	uploads map[string]string
+	active  string
+}
+
+// plugin reports whether the id is a plugin tab's, or a file request of one.
+func (v agentTabs) plugin(id string) bool {
+	return v.plugins[id] || v.plugins[v.uploads[id]]
+}
+
+// agentTabView reads the tabs, trying again a few times when the browser
+// does not answer.
+func (s *Server) agentTabView(ctx context.Context) (agentTabs, error) {
+	var view agentTabs
+	var err error
+	for attempt := 0; attempt < agentGateReadAttempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return view, ctx.Err()
+			case <-time.After(agentGateRetryDelay):
+			}
+		}
+		if view, err = s.readAgentTabs(ctx); err == nil {
+			return view, nil
+		}
+		// Not running: nothing those routes serve works either, and an
+		// unknown state is never taken for no plugin tab.
+		if errors.Is(err, errBrowserNotReady) {
+			return view, err
+		}
+	}
+	return view, err
+}
+
+func (s *Server) readAgentTabs(ctx context.Context) (agentTabs, error) {
 	var data []byte
 	var err error
 	if hooks := s.pluginPlatform.testHooks; hooks != nil && hooks.browserTabs != nil {
@@ -243,31 +364,59 @@ func (s *Server) pluginBrowserTabs(ctx context.Context) (map[string]bool, string
 		data, err = s.browserAction(ctx, "tabs", nil)
 	}
 	if err != nil {
-		return nil, "", err
+		return agentTabs{}, err
 	}
 	var state browserTabsState
 	if err := json.Unmarshal(data, &state); err != nil {
-		return nil, "", err
+		return agentTabs{}, err
 	}
-	plugins := map[string]bool{}
+	view := agentTabs{plugins: map[string]bool{}, internal: map[string]bool{}, uploads: map[string]string{}, active: state.Active}
 	for _, tab := range state.Tabs {
 		if tab.Plugin {
-			plugins[tab.ID] = true
+			view.plugins[tab.ID] = true
+		} else if browserOwnPage(tab.URL) {
+			view.internal[tab.ID] = true
 		}
 	}
-	return plugins, state.Active, nil
+	for _, upload := range state.Uploads {
+		tab := upload.TabID
+		if tab == "" {
+			tab = upload.Tab
+		}
+		view.uploads[upload.ID] = tab
+	}
+	return view, nil
 }
 
 // placeholderPluginTabs keeps of each plugin tab its id and a fixed title.
+// While one is open the downloads are left out, and so are the file
+// requests of plugin tabs.
 func placeholderPluginTabs(data []byte) []byte {
 	var state map[string]any
 	if json.Unmarshal(data, &state) != nil {
 		return []byte(`{"tabs":[]}`)
 	}
 	tabs, _ := state["tabs"].([]any)
+	plugins := map[any]bool{}
 	for i, raw := range tabs {
 		if tab, ok := raw.(map[string]any); ok && tab["plugin"] == true {
+			plugins[tab["id"]] = true
 			tabs[i] = map[string]any{"id": tab["id"], "plugin": true, "login": true, "title": "插件授权", "url": "", "kind": "web"}
+		}
+	}
+	if len(plugins) > 0 {
+		if _, ok := state["downloads"]; ok {
+			state["downloads"] = []any{}
+		}
+		if uploads, ok := state["uploads"].([]any); ok {
+			kept := []any{}
+			for _, raw := range uploads {
+				if upload, ok := raw.(map[string]any); ok && (plugins[upload["tabId"]] || plugins[upload["tab"]]) {
+					continue
+				}
+				kept = append(kept, raw)
+			}
+			state["uploads"] = kept
 		}
 	}
 	out, err := json.Marshal(state)

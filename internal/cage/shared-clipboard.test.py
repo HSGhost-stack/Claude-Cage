@@ -397,5 +397,107 @@ class BridgeEventLoopTests(unittest.TestCase):
                 stdout_reader.close()
 
 
+class PluginTabClipboardTests(unittest.TestCase):
+    # Round 5: what is copied in the browser's display while a plugin
+    # credential's tab is open reaches neither Claude Desktop nor the host,
+    # and the browser's display gets the shared clipboard back afterwards.
+    def test_browser_clipboard_is_kept_back_while_a_plugin_tab_is_open(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            marker = root / 'plugin-tabs'
+            stdin_r, stdin_w = os.pipe()
+            stdout_r, stdout_w = os.pipe()
+            stdout_file = os.fdopen(stdout_w, 'w', buffering=1)
+            stdout_reader = os.fdopen(stdout_r, 'r', buffering=1)
+            ends = {}
+            class FakeProcess:
+                def is_alive(self):
+                    return True
+                def join(self, timeout=None):
+                    pass
+                def terminate(self):
+                    pass
+                def kill(self):
+                    pass
+            def spawn(name, _user):
+                parent, child = multiprocessing.Pipe()
+                ends[name] = child
+                return FakeProcess(), parent
+            lines = []
+            def reader():
+                for line in stdout_reader:
+                    lines.append(json.loads(line))
+            reading = threading.Thread(target=reader, daemon=True)
+            reading.start()
+            def wait_output(predicate, timeout=1.0):
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline:
+                    for line in lines:
+                        if predicate(line):
+                            return line
+                    time.sleep(0.01)
+                return None
+            thread = threading.Thread(target=clipboard.bridge, kwargs={
+                'displays': ((':77', 'cage-browser'), (':78', 'cage')), 'stdin_fd': stdin_r, 'stdout': stdout_file,
+                'registry': clipboard.CacheRegistry(root / 'receipts'), 'spawn_worker': spawn,
+                'display_exists': lambda _name: True, 'materialize': lambda paths, _user, _session: paths,
+                'plugin_marker': str(marker)}, daemon=True)
+            thread.start()
+            try:
+                self.assertTrue(wait_output(lambda line: 'hello' in line))
+                browser, desktop = ends[':77'], ends[':78']
+                os.write(stdin_w, (json.dumps({'text': 'shared', 'serial': 1}) + '\n').encode())
+                for end in (browser, desktop):
+                    self.assertTrue(end.poll(1.0))
+                    self.assertEqual(end.recv(), {'text': 'shared', 'serial': 1})
+                    end.send({'ack': 1})
+                self.assertTrue(wait_output(lambda line: line.get('ack') == 1))
+
+                marker.write_text('')
+                browser.send({'text': 'secret-token-value'})
+                browser.send({'files': ['/home/cage-browser/secret.txt']})
+                self.assertFalse(desktop.poll(0.4), 'Claude Desktop got the plugin tab clipboard')
+                self.assertIsNone(wait_output(lambda line: 'secret' in json.dumps(line), 0.2), 'the host got it')
+
+                # Claude Desktop to the browser still works.
+                desktop.send({'text': 'from-desktop'})
+                self.assertTrue(browser.poll(1.0))
+                forwarded = browser.recv()
+                self.assertEqual(forwarded['text'], 'from-desktop')
+                browser.send({'ack': forwarded['serial']})
+                self.assertTrue(wait_output(lambda line: line.get('text') == 'from-desktop'))
+
+                # A copy made after that is kept back as well, and once the last
+                # plugin tab is gone the browser gets the shared clipboard back.
+                browser.send({'text': 'second-secret-value'})
+                time.sleep(0.2)
+                marker.unlink()
+                self.assertTrue(browser.poll(1.0), 'the browser display was not given the clipboard back')
+                restored = browser.recv()
+                self.assertEqual(restored['text'], 'from-desktop')
+                self.assertFalse(desktop.poll(0.2))
+                self.assertIsNone(wait_output(lambda line: 'secret' in json.dumps(line), 0.1))
+
+                # Without a plugin tab the browser's clipboard is shared again.
+                browser.send({'text': 'ordinary'})
+                self.assertTrue(desktop.poll(1.0))
+                self.assertEqual(desktop.recv()['text'], 'ordinary')
+            finally:
+                os.close(stdin_w)
+                thread.join(timeout=2)
+                os.close(stdin_r)
+                stdout_file.close()
+                reading.join(timeout=1)
+                stdout_reader.close()
+
+    def test_an_unreadable_marker_counts_as_open(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertFalse(clipboard.plugin_tabs_open(os.path.join(td, 'none')))
+            Path(td, 'm').write_text('')
+            self.assertTrue(clipboard.plugin_tabs_open(os.path.join(td, 'm')))
+            with patch('os.lstat', side_effect=PermissionError()):
+                self.assertTrue(clipboard.plugin_tabs_open(os.path.join(td, 'm')))
+
+
 if __name__ == '__main__':
     unittest.main()
