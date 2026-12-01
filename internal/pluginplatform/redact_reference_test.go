@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math/rand"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -232,27 +233,59 @@ func TestRound6RepeatsAreLinearAndHoldLittle(t *testing.T) {
 			t.Fatalf("%q: output grew to %d bytes", c.chunk, out.Len())
 		}
 	}
-	for name, c := range map[string][2]string{
-		"pct25":     {strings.Repeat("%25", 4000), strings.Repeat("%25", 300)},
-		"pct-mixed": {strings.Repeat("%2525%", 3000), strings.Repeat("%25%", 200)},
-		"backslash": {strings.Repeat(`\\`, 6000), strings.Repeat(`\`, 600)},
-		"periodic":  {strings.Repeat("a", 200000), strings.Repeat("a", 4000) + "b"},
-		"match":     {strings.Repeat("ab", 100000), strings.Repeat("ab", 2000)},
-		"plus":      {strings.Repeat("+", 50000), strings.Repeat("+ ", 500)},
-		"percent":   {strings.Repeat("%", 5000), strings.Repeat("%", 400)},
+	// Linear: a text eight times as long takes about eight times as long
+	// (sixty-four if the matcher were quadratic). The time a machine takes is
+	// not asserted, only how it grows: CI runners differ several times over
+	// in speed, and the race detector slows this down about eight times.
+	for name, c := range map[string]struct {
+		unit, secret string
+		n            int
+	}{
+		"pct25":     {"%25", strings.Repeat("%25", 300), 4000},
+		"pct-mixed": {"%2525%", strings.Repeat("%25%", 200), 3000},
+		"backslash": {`\\`, strings.Repeat(`\`, 600), 6000},
+		"periodic":  {"a", strings.Repeat("a", 4000) + "b", 200000},
+		"match":     {"ab", strings.Repeat("ab", 2000), 100000},
+		"plus":      {"+", strings.Repeat("+ ", 500), 50000},
+		"percent":   {"%", strings.Repeat("%", 400), 5000},
 	} {
-		start := time.Now()
+		secrets := Redactions([]Secret{{Value: c.secret, Placeholder: "[X]"}})
+		// Streamed in chunks, as a response is, it comes out as the whole
+		// text does.
 		var out bytes.Buffer
-		w := NewRedactor(&out, []Secret{{Value: c[1], Placeholder: "[X]"}})
-		data := []byte(c[0])
+		w := NewRedactor(&out, secrets)
+		data := []byte(strings.Repeat(c.unit, c.n))
 		for i := 0; i < len(data); i += 1024 {
 			_, _ = w.Write(data[i:min(i+1024, len(data))])
 		}
 		_ = w.Flush()
-		took := time.Since(start)
-		t.Logf("%s: %d bytes, value %d, out %d, %v", name, len(data), len(c[1]), out.Len(), took)
-		if took > 3*time.Second {
-			t.Errorf("%s took %v", name, took)
+		if whole := RedactPrepared(string(data), secrets); out.String() != whole {
+			t.Errorf("%s: streamed %d bytes, whole %d bytes", name, out.Len(), len(whole))
+		}
+		took := func(k int) time.Duration {
+			text := strings.Repeat(c.unit, k)
+			best := time.Duration(1<<63 - 1)
+			for i := 0; i < 3; i++ {
+				runtime.GC()
+				start := time.Now()
+				RedactPrepared(text, secrets)
+				best = min(best, time.Since(start))
+			}
+			return best
+		}
+		ratio := 0.0
+		// Measured again once before failing: a busy runner can stall one
+		// measurement.
+		for attempt := 0; attempt < 2; attempt++ {
+			small, large := took(c.n/8), took(c.n)
+			ratio = float64(large) / float64(max(small, time.Microsecond))
+			t.Logf("%s: %d bytes %v, %d bytes %v, ratio %.1f", name, len(c.unit)*c.n/8, small, len(c.unit)*c.n, large, ratio)
+			if ratio < 24 {
+				break
+			}
+		}
+		if ratio >= 24 {
+			t.Errorf("%s: eight times the text took %.1f times as long", name, ratio)
 		}
 	}
 }

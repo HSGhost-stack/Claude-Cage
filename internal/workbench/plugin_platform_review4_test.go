@@ -107,7 +107,10 @@ func TestAgentClipboardSoundAndDownloadsWaitForPluginTabs(t *testing.T) {
 	})
 	r := httptest.NewRequest("GET", "/api/clipboard", nil)
 	r.Header.Set(jobInitiatorHeader, jobInitiatorAgent)
-	go gate(httptest.NewRecorder(), r)
+	returned := make(chan struct{})
+	go func() { defer close(returned); gate(httptest.NewRecorder(), r) }()
+	// The request returns before the setting is put back.
+	defer func() { <-returned }()
 	time.Sleep(30 * time.Millisecond)
 	open.Store(true)
 	select {

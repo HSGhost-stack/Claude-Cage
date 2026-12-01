@@ -229,7 +229,8 @@ type agentStream struct{ cancel context.CancelFunc }
 
 // watchAgentRequest ends the request once a plugin tab opens: at once when
 // the workbench opens one, and when a check finds one otherwise (the user
-// may open one in the browser). release must be called when it is done.
+// may open one in the browser). release must be called when it is done; it
+// returns once the watcher has stopped.
 func (s *Server) watchAgentRequest(parent context.Context) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(parent)
 	stream := &agentStream{cancel: cancel}
@@ -240,12 +241,21 @@ func (s *Server) watchAgentRequest(parent context.Context) (context.Context, fun
 	}
 	p.agentStreams[stream] = struct{}{}
 	p.agentStreamsMu.Unlock()
-	go s.endWhenPluginTabOpens(ctx, cancel)
+	// The interval is read before the watcher starts, and release waits for
+	// the watcher to stop: once a request has returned, nothing of it reads
+	// the gate's settings or the browser any more.
+	interval := agentGateWatchInterval
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.endWhenPluginTabOpens(ctx, cancel, interval)
+	}()
 	return ctx, func() {
 		p.agentStreamsMu.Lock()
 		delete(p.agentStreams, stream)
 		p.agentStreamsMu.Unlock()
 		cancel()
+		<-done
 	}
 }
 
@@ -263,8 +273,8 @@ func (s *Server) endAgentStreams() {
 
 // endWhenPluginTabOpens cancels an agent's request once a plugin tab opens,
 // or the tabs can no longer be read, a few times in a row.
-func (s *Server) endWhenPluginTabOpens(ctx context.Context, cancel context.CancelFunc) {
-	ticker := time.NewTicker(agentGateWatchInterval)
+func (s *Server) endWhenPluginTabOpens(ctx context.Context, cancel context.CancelFunc, interval time.Duration) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {

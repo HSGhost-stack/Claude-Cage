@@ -103,9 +103,12 @@ func TestRound5OpeningAPluginTabEndsAgentStreamsAtOnce(t *testing.T) {
 	agentGateWatchInterval = time.Hour
 	defer func() { agentGateWatchInterval = previous }()
 	var ended atomic.Int32
-	var started sync.WaitGroup
+	var started, returned sync.WaitGroup
+	// The requests return before the settings are put back.
+	defer returned.Wait()
 	for _, path := range []string{"/api/claude-desktop/vnc", "/api/clipboard", "/api/vnc", "/api/clipboard/files/c1"} {
 		started.Add(1)
+		returned.Add(1)
 		gate := s.agentBrowserGate(func(w http.ResponseWriter, r *http.Request) {
 			started.Done()
 			<-r.Context().Done()
@@ -113,7 +116,7 @@ func TestRound5OpeningAPluginTabEndsAgentStreamsAtOnce(t *testing.T) {
 		})
 		r := httptest.NewRequest("GET", path, nil)
 		r.Header.Set(jobInitiatorHeader, jobInitiatorAgent)
-		go gate(httptest.NewRecorder(), r)
+		go func() { defer returned.Done(); gate(httptest.NewRecorder(), r) }()
 	}
 	started.Wait()
 	var endedBeforeOpen int32 = -1
@@ -266,9 +269,14 @@ func TestRound5BrowserOwnPagesWaitForPluginTabs(t *testing.T) {
 // not running is refused at once; a file archive under way ends too.
 func TestRound5TabReadsAreRetried(t *testing.T) {
 	var failures, reads atomic.Int32
-	var notReady, alternate atomic.Bool
+	var notReady, alternate, pluginOpen atomic.Bool
+	withPlugin := strings.Replace(round5NoPlugin, `"tabs":[`, `"tabs":[{"id":"p1","plugin":true},`, 1)
 	s := testServer(t)
+	// The hook is set once: the watcher reads it while the test runs.
 	s.pluginPlatform.testHooks = &platformTestHooks{browserTabs: func() ([]byte, error) {
+		if pluginOpen.Load() {
+			return []byte(withPlugin), nil
+		}
 		if alternate.Load() && reads.Add(1)%2 == 1 {
 			return nil, errors.New("browser busy")
 		}
@@ -319,7 +327,10 @@ func TestRound5TabReadsAreRetried(t *testing.T) {
 	})
 	r := httptest.NewRequest("GET", "/api/clipboard/files/c1", nil)
 	r.Header.Set(jobInitiatorHeader, jobInitiatorAgent)
-	go stream(httptest.NewRecorder(), r)
+	returned := make(chan struct{})
+	go func() { defer close(returned); stream(httptest.NewRecorder(), r) }()
+	// The request returns before the settings are put back.
+	defer func() { <-returned }()
 	// Every other read fails: never enough in a row to end the archive.
 	time.Sleep(10 * time.Millisecond)
 	alternate.Store(true)
@@ -330,8 +341,7 @@ func TestRound5TabReadsAreRetried(t *testing.T) {
 	default:
 	}
 	alternate.Store(false)
-	tabs := strings.Replace(round5NoPlugin, `"tabs":[`, `"tabs":[{"id":"p1","plugin":true},`, 1)
-	s.pluginPlatform.testHooks.browserTabs = func() ([]byte, error) { return []byte(tabs), nil }
+	pluginOpen.Store(true)
 	select {
 	case <-ended:
 	case <-time.After(5 * time.Second):
