@@ -1,23 +1,42 @@
 package managedproxy
 
 import (
+	"context"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
 
 func mockHostNetwork(t *testing.T, ifaces []hostInterface, route func(netip.Addr) (netip.Addr, bool)) {
 	t.Helper()
-	oldIfaces, oldProbe := listHostInterfaces, probeRouteSourceIP
+	mockHostNetworkWithDNS(t, ifaces, route, func(string) ([]netip.Addr, error) { return nil, nil })
+}
+
+func mockHostNetworkWithDNS(
+	t *testing.T,
+	ifaces []hostInterface,
+	route func(netip.Addr) (netip.Addr, bool),
+	lookup func(string) ([]netip.Addr, error),
+) {
+	t.Helper()
+	oldIfaces, oldProbe, oldLookup, oldNow := listHostInterfaces, probeRouteSourceIP, lookupServerIPs, nowFunc
+	serverDNS.reset()
 	t.Cleanup(func() {
 		listHostInterfaces = oldIfaces
 		probeRouteSourceIP = oldProbe
+		lookupServerIPs = oldLookup
+		nowFunc = oldNow
+		serverDNS.reset()
 	})
 	listHostInterfaces = func() ([]hostInterface, error) { return ifaces, nil }
 	probeRouteSourceIP = route
+	lookupServerIPs = lookup
 }
 
 func proxyMapByName(t *testing.T, data []byte) (map[string]any, map[string]map[string]any) {
@@ -308,5 +327,344 @@ func TestBindingMatchesDetectsTailscaleRouteChanges(t *testing.T) {
 	mockHostNetwork(t, tsUp, tsRoute)
 	if BindingMatches(path, "WLAN 5") {
 		t.Fatal("Tailscale reconnect was not detected")
+	}
+}
+
+func TestBindInterfaceRoutesDomainAndReusesCrossCallDNSCache(t *testing.T) {
+	macIfaces := []hostInterface{
+		{name: "en0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")}},
+		{name: "utun4", prefixes: []netip.Prefix{netip.MustParsePrefix("100.64.9.10/32")}},
+		{name: "wg0", prefixes: []netip.Prefix{netip.MustParsePrefix("10.8.0.2/24")}},
+		{name: "docker0", prefixes: []netip.Prefix{netip.MustParsePrefix("172.17.0.1/16")}},
+		{name: "utun9", prefixes: []netip.Prefix{
+			netip.MustParsePrefix("198.18.0.1/30"),
+			netip.MustParsePrefix("fdfe:dcba:9876::1/126"),
+		}},
+	}
+	route := func(dst netip.Addr) (netip.Addr, bool) {
+		switch {
+		case tailscaleIPv4Prefix.Contains(dst):
+			return netip.MustParseAddr("100.64.9.10"), true
+		case tailscaleIPv6Prefix.Contains(dst):
+			// Simulate IPv4-only Tailscale host receiving an AAAA record too.
+			return netip.Addr{}, false
+		case netip.MustParsePrefix("10.8.0.0/24").Contains(dst):
+			return netip.MustParseAddr("10.8.0.2"), true
+		case netip.MustParsePrefix("172.17.0.0/16").Contains(dst):
+			return netip.MustParseAddr("172.17.0.1"), true
+		case dst.IsPrivate() && netip.MustParsePrefix("192.168.1.0/24").Contains(dst):
+			return netip.MustParseAddr("192.168.1.20"), true
+		default:
+			return netip.MustParseAddr("198.18.0.1"), true
+		}
+	}
+	dnsRecords := map[string][]netip.Addr{
+		"usproxy.internal.example.cn": {netip.MustParseAddr("100.78.102.7")},
+		"dualstack.internal.example.cn": {
+			netip.MustParseAddr("100.78.102.8"),
+			netip.MustParseAddr("fd7a:115c:a1e0::8"),
+		},
+		"wg-node.internal":     {netip.MustParseAddr("10.8.0.5")},
+		"docker-node.internal": {netip.MustParseAddr("172.17.0.2")},
+		"public.example.com":   {netip.MustParseAddr("203.0.113.42")},
+		"fakeip.example.com":   {netip.MustParseAddr("198.18.0.42")},
+		"mixed.example.com":    {netip.MustParseAddr("100.78.102.7"), netip.MustParseAddr("203.0.113.42")},
+		"conflict.example.com": {netip.MustParseAddr("100.78.102.7"), netip.MustParseAddr("10.8.0.5")},
+		"lan-ts.example.com":   {netip.MustParseAddr("100.78.102.7"), netip.MustParseAddr("192.168.1.5")},
+	}
+	var mu sync.Mutex
+	lookups := map[string]int{}
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	mockHostNetworkWithDNS(t, macIfaces, route, func(host string) ([]netip.Addr, error) {
+		mu.Lock()
+		lookups[host]++
+		addrs := dnsRecords[host]
+		mu.Unlock()
+		return addrs, nil
+	})
+	nowFunc = func() time.Time { return now }
+
+	input := []byte(`proxies:
+  - {name: ts-domain, type: http, server: USProxy.Internal.Example.CN., port: 8080}
+  - {name: ts-domain-dup, type: socks5, server: usproxy.internal.example.cn, port: 1080}
+  - {name: ts-dualstack, type: http, server: dualstack.internal.example.cn, port: 8080}
+  - {name: wg-domain, type: socks5, server: wg-node.internal, port: 1080}
+  - {name: docker-domain, type: socks5, server: docker-node.internal, port: 1080}
+  - {name: chained-ts, type: http, server: usproxy.internal.example.cn, port: 8080, dialer-proxy: pub-domain}
+  - {name: pub-domain, type: http, server: public.example.com, port: 443}
+  - {name: fakeip-domain, type: http, server: fakeip.example.com, port: 443}
+  - {name: mixed-domain, type: http, server: mixed.example.com, port: 443}
+  - {name: conflict-domain, type: http, server: conflict.example.com, port: 443}
+  - {name: lan-ts-domain, type: http, server: lan-ts.example.com, port: 443}
+`)
+	bound, err := BindInterface(input, "en0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, nodes := proxyMapByName(t, bound)
+	if cfg["interface-name"] != "en0" {
+		t.Fatalf("top-level interface-name = %v, want en0", cfg["interface-name"])
+	}
+	for _, wantUTun := range []string{"ts-domain", "ts-domain-dup", "ts-dualstack"} {
+		if nodes[wantUTun]["interface-name"] != "utun4" {
+			t.Fatalf("%s interface-name = %v, want utun4", wantUTun, nodes[wantUTun]["interface-name"])
+		}
+	}
+	if nodes["wg-domain"]["interface-name"] != "wg0" {
+		t.Fatalf("wg-domain interface-name = %v, want wg0", nodes["wg-domain"]["interface-name"])
+	}
+	for _, stayed := range []string{"docker-domain", "chained-ts", "pub-domain", "fakeip-domain", "mixed-domain", "conflict-domain", "lan-ts-domain"} {
+		if got, has := nodes[stayed]["interface-name"]; has {
+			t.Fatalf("%s unexpectedly bound to %v instead of inheriting physical en0", stayed, got)
+		}
+	}
+
+	// Repeated BindingMatches calls within TTL must reuse cached DNS results
+	// across calls (0 extra lookups per monitor tick).
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, bound, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		now = now.Add(5 * time.Second)
+		if !BindingMatches(path, "en0") {
+			t.Fatal("freshly bound domain config did not match within cache TTL")
+		}
+	}
+	mu.Lock()
+	tsCount, pubCount := lookups["usproxy.internal.example.cn"], lookups["public.example.com"]
+	mu.Unlock()
+	if tsCount != 1 || pubCount != 1 {
+		t.Fatalf("expected 1 cached lookup each across BindInterface + 5 BindingMatches calls, got ts=%d pub=%d", tsCount, pubCount)
+	}
+
+	// Interface rename (utun4 -> utun7) is still detected immediately while DNS
+	// cache is warm, with 0 extra DNS lookups.
+	macMoved := []hostInterface{
+		{name: "en0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")}},
+		{name: "utun7", prefixes: []netip.Prefix{netip.MustParsePrefix("100.64.9.10/32")}},
+		{name: "wg0", prefixes: []netip.Prefix{netip.MustParsePrefix("10.8.0.2/24")}},
+	}
+	listHostInterfaces = func() ([]hostInterface, error) { return macMoved, nil }
+	if BindingMatches(path, "en0") {
+		t.Fatal("Tailscale interface rename for domain node was not detected with warm DNS cache")
+	}
+	mu.Lock()
+	tsCountAfterMove := lookups["usproxy.internal.example.cn"]
+	mu.Unlock()
+	if tsCountAfterMove != 1 {
+		t.Fatalf("expected 0 extra DNS lookups during interface-rename detection, got total=%d", tsCountAfterMove)
+	}
+
+	// Restore utun4, then advance past TTL and migrate usproxy to a public IP:
+	// BindingMatches refreshes and detects the real DNS route change.
+	listHostInterfaces = func() ([]hostInterface, error) { return macIfaces, nil }
+	mu.Lock()
+	dnsRecords["usproxy.internal.example.cn"] = []netip.Addr{netip.MustParseAddr("203.0.113.99")}
+	mu.Unlock()
+	now = now.Add(serverDNSCacheTTL + time.Second)
+	if BindingMatches(path, "en0") {
+		t.Fatal("domain migration from Tailscale IP to public IP was not detected after TTL")
+	}
+}
+
+func TestBindingMatchesPreservesPreviousResolutionOnTransientDNSFailure(t *testing.T) {
+	ifaces := []hostInterface{
+		{name: "en0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")}},
+		{name: "utun4", prefixes: []netip.Prefix{netip.MustParsePrefix("100.64.9.10/32")}},
+	}
+	route := func(dst netip.Addr) (netip.Addr, bool) {
+		if tailscaleIPv4Prefix.Contains(dst) {
+			return netip.MustParseAddr("100.64.9.10"), true
+		}
+		return netip.MustParseAddr("192.168.1.20"), true
+	}
+	var mu sync.Mutex
+	failDNS := false
+	lookupCalls := 0
+	resolvedIP := netip.MustParseAddr("100.78.102.7")
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+	mockHostNetworkWithDNS(t, ifaces, route, func(host string) ([]netip.Addr, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		lookupCalls++
+		if failDNS {
+			return nil, context.DeadlineExceeded
+		}
+		return []netip.Addr{resolvedIP}, nil
+	})
+	nowFunc = func() time.Time { return now }
+
+	bound, err := BindInterface([]byte("proxies:\n  - {name: ts, type: http, server: usproxy.internal.example.cn, port: 8080}\n"), "en0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, bound, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Expire cache and simulate DNS timeout: BindingMatches must preserve the
+	// previous 100.78.102.7 resolution instead of falsely restarting the core.
+	mu.Lock()
+	failDNS = true
+	mu.Unlock()
+	now = now.Add(serverDNSCacheTTL + time.Second)
+	if !BindingMatches(path, "en0") {
+		t.Fatal("transient DNS timeout caused BindingMatches to report false instead of preserving previous result")
+	}
+	// Within failure retry backoff, monitor ticks must not hammer DNS.
+	now = now.Add(2 * time.Second)
+	if !BindingMatches(path, "en0") {
+		t.Fatal("BindingMatches failed during failure backoff window")
+	}
+	mu.Lock()
+	callsDuringOutage := lookupCalls
+	mu.Unlock()
+	if callsDuringOutage != 2 {
+		t.Fatalf("expected exactly 2 DNS calls (initial + 1 expired retry), got %d", callsDuringOutage)
+	}
+
+	// Even while DNS is timing out, a real Tailscale interface rename is still
+	// detected using the preserved IP resolution.
+	moved := []hostInterface{
+		{name: "en0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")}},
+		{name: "utun7", prefixes: []netip.Prefix{netip.MustParsePrefix("100.64.9.10/32")}},
+	}
+	listHostInterfaces = func() ([]hostInterface, error) { return moved, nil }
+	if BindingMatches(path, "en0") {
+		t.Fatal("interface rename was not detected while DNS was timing out")
+	}
+	listHostInterfaces = func() ([]hostInterface, error) { return ifaces, nil }
+
+	// Cold cache + DNS timeout (e.g. fresh process after restart): preserve
+	// existing utun4 binding while utun4 is still active, but reject if utun4
+	// disappears.
+	serverDNS.reset()
+	if !BindingMatches(path, "en0") {
+		t.Fatal("cold-cache transient DNS timeout should preserve active utun4 binding")
+	}
+	listHostInterfaces = func() ([]hostInterface, error) { return moved, nil }
+	if BindingMatches(path, "en0") {
+		t.Fatal("cold-cache transient DNS timeout must still detect vanished utun4 interface")
+	}
+
+	// Explicit BindInterface retries past negative backoff once DNS recovers.
+	listHostInterfaces = func() ([]hostInterface, error) { return ifaces, nil }
+	mu.Lock()
+	failDNS = false
+	mu.Unlock()
+	rebound, err := BindInterface([]byte("proxies:\n  - {name: ts, type: http, server: usproxy.internal.example.cn, port: 8080}\n"), "en0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, nodes := proxyMapByName(t, rebound)
+	if nodes["ts"]["interface-name"] != "utun4" {
+		t.Fatalf("BindInterface after DNS recovery bound to %v, want utun4", nodes["ts"]["interface-name"])
+	}
+}
+
+func TestBindInterfaceSkipsDNSForLocalVirtualBridgesAndFakeIPTUN(t *testing.T) {
+	// Developer host running Docker, libvirt, macOS VZ/OrbStack bridge,
+	// Hyper-V/WSL virtual switches, VMware/VirtualBox host-only adapters, and
+	// a Clash/Mihomo Fake-IP TUN carrying both 198.18.0.1/30 and ULA IPv6.
+	// None of these should trigger host DNS lookups for proxy node domains.
+	localVirtualOnly := []hostInterface{
+		{name: "en0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")}},
+		{name: "docker0", prefixes: []netip.Prefix{netip.MustParsePrefix("172.17.0.1/16")}},
+		{name: "br-9f8e7d6c5b4a", prefixes: []netip.Prefix{netip.MustParsePrefix("172.18.0.1/16")}},
+		{name: "virbr0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.122.1/24")}},
+		{name: "podman0", prefixes: []netip.Prefix{netip.MustParsePrefix("10.88.0.1/16")}},
+		{name: "cni-podman0", prefixes: []netip.Prefix{netip.MustParsePrefix("10.89.0.1/24")}},
+		{name: "bridge100", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.64.1/24")}},
+		{name: "vmnet8", prefixes: []netip.Prefix{netip.MustParsePrefix("172.16.100.1/24")}},
+		{name: "vboxnet0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.56.1/24")}},
+		{name: "vEthernet (WSL (Hyper-V firewall))", prefixes: []netip.Prefix{netip.MustParsePrefix("172.24.0.1/20")}},
+		{name: "vEthernet (Default Switch)", prefixes: []netip.Prefix{netip.MustParsePrefix("172.29.16.1/20")}},
+		{name: "VMware Network Adapter VMnet1", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.153.1/24")}},
+		{name: "VirtualBox Host-Only Network", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.56.1/24")}},
+		{name: "custombr0", prefixes: []netip.Prefix{netip.MustParsePrefix("10.99.0.1/24")}, localVirtual: true},
+		{name: "utun10", prefixes: []netip.Prefix{
+			netip.MustParsePrefix("198.18.0.1/30"),
+			netip.MustParsePrefix("fdfe:dcba:9876::1/126"),
+		}},
+	}
+	var lookupCalls atomic.Int32
+	mockHostNetworkWithDNS(t, localVirtualOnly, func(dst netip.Addr) (netip.Addr, bool) {
+		return netip.MustParseAddr("192.168.1.20"), true
+	}, func(host string) ([]netip.Addr, error) {
+		lookupCalls.Add(1)
+		return []netip.Addr{netip.MustParseAddr("100.78.102.7")}, nil
+	})
+
+	input := []byte(`proxies:
+  - {name: n1, type: http, server: node1.example.com, port: 443}
+  - {name: n2, type: http, server: node2.example.com, port: 443}
+`)
+	bound, err := BindInterface(input, "en0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lookupCalls.Load(); got != 0 {
+		t.Fatalf("expected 0 DNS lookups when only local virtual bridges / fake-IP TUN exist, got %d", got)
+	}
+	_, nodes := proxyMapByName(t, bound)
+	for _, name := range []string{"n1", "n2"} {
+		if got, has := nodes[name]["interface-name"]; has {
+			t.Fatalf("%s unexpectedly bound to %v", name, got)
+		}
+	}
+}
+
+func TestPrefetchNodeHostsBoundsConcurrency(t *testing.T) {
+	ifaces := []hostInterface{
+		{name: "en0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")}},
+		{name: "utun4", prefixes: []netip.Prefix{netip.MustParsePrefix("100.64.9.10/32")}},
+	}
+	var active, maxActive atomic.Int32
+	started := make(chan struct{}, 6)
+	release := make(chan struct{})
+	mockHostNetworkWithDNS(t, ifaces, func(dst netip.Addr) (netip.Addr, bool) {
+		if tailscaleIPv4Prefix.Contains(dst) {
+			return netip.MustParseAddr("100.64.9.10"), true
+		}
+		return netip.MustParseAddr("192.168.1.20"), true
+	}, func(host string) ([]netip.Addr, error) {
+		cur := active.Add(1)
+		for {
+			prev := maxActive.Load()
+			if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		started <- struct{}{}
+		<-release
+		active.Add(-1)
+		return []netip.Addr{netip.MustParseAddr("100.78.102.7")}, nil
+	})
+
+	input := []byte(`proxies:
+  - {name: n1, type: http, server: h1.internal.example.cn, port: 8080}
+  - {name: n2, type: http, server: h2.internal.example.cn, port: 8080}
+  - {name: n3, type: http, server: h3.internal.example.cn, port: 8080}
+  - {name: n4, type: http, server: h4.internal.example.cn, port: 8080}
+  - {name: n5, type: http, server: h5.internal.example.cn, port: 8080}
+  - {name: n6, type: http, server: h6.internal.example.cn, port: 8080}
+`)
+	done := make(chan error, 1)
+	go func() {
+		_, err := BindInterface(input, "en0")
+		done <- err
+	}()
+	for range serverDNSMaxConcurrency {
+		<-started
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if peak := maxActive.Load(); peak < 2 || peak > serverDNSMaxConcurrency {
+		t.Fatalf("expected concurrent DNS lookups between 2 and %d, got peak=%d", serverDNSMaxConcurrency, peak)
 	}
 }
