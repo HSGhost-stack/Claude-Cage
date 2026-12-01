@@ -153,21 +153,7 @@ fi
 DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='*current-account*' /usr/local/bin/cage-input-session /usr/bin/python3 -I /usr/local/bin/client_runtime.py claude-desktop "${scale_args[@]}" ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json" "${history_args[@]}") &
 app_pid=$!
 printf '%s\n' "$app_pid" > "$XDG_RUNTIME_DIR/app-pid"
-# The service becomes ready only after the application has opened a window.
-for _ in $(seq 1 200); do
-  if ! kill -0 "$app_pid" 2>/dev/null; then
-    break
-  fi
-  if xprop -root _NET_CLIENT_LIST 2>/dev/null | grep -q '0x[1-9a-f]'; then
-    NOTIFY_SOCKET="$CAGE_NOTIFY_SOCKET" systemd-notify --ready
-    break
-  fi
-  sleep .1
-done
-status=0
-wait "$app_pid" || status=$?
-if [ -f "$XDG_RUNTIME_DIR/stopping" ]; then
-  rm -f "$XDG_RUNTIME_DIR/stopping"
-  exit 0
-fi
-exit "$status"
+# The service becomes ready only after the application has opened a window,
+# however long that takes within the unit's TimeoutStartSec.
+. /usr/local/lib/desktop-start.sh
+desktop_follow "$app_pid" "$CAGE_NOTIFY_SOCKET"

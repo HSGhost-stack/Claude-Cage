@@ -1,6 +1,10 @@
 package cage
 
-import _ "embed"
+import (
+	_ "embed"
+	"strconv"
+	"time"
+)
 
 //go:embed claude-desktop-install.sh
 var claudeDesktopInstall string
@@ -13,6 +17,25 @@ var claudeDesktopOpen string
 
 //go:embed claude-desktop-start.sh
 var claudeDesktopStart string
+
+//go:embed desktop-start.sh
+var desktopStart string
+
+// ClaudeDesktopStartTimeout is the unit's TimeoutStartSec: how long Claude
+// Desktop may take from the start of its unit to its first window. It is the
+// only limit on that start; the session and cage-claude-start follow the unit
+// instead of keeping limits of their own (see desktop-start.sh). Issue #1177:
+// on a 2 vCPU WHPX guest under host load, Electron takes one to three minutes.
+const ClaudeDesktopStartTimeout = 180 * time.Second
+
+// claudeDesktopStopTimeout is the unit's TimeoutStopSec. A start that ends
+// unsuccessfully stops the unit, which may take this long in addition.
+const claudeDesktopStopTimeout = 20 * time.Second
+
+// ClaudeDesktopOpenTimeout bounds the host's call to cage-claude-start. It
+// stays above everything that call may wait for in the guest: the whole start,
+// then stopping a start that failed.
+const ClaudeDesktopOpenTimeout = ClaudeDesktopStartTimeout + claudeDesktopStopTimeout + 10*time.Second
 
 //go:embed guest-open.sh
 var guestOpen string
@@ -49,9 +72,11 @@ func ClaudeDesktopInstallScript() string {
 }
 
 // DesktopFileSupportScript installs the session FileChooser portal helper and
-// syncs the shared host transfer workspace for both default and account Desktops.
+// the start helper every desktop session uses, and syncs the shared host
+// transfer workspace. Each way of opening a desktop session runs it first.
 func DesktopFileSupportScript() string {
-	return fileInputScript() + `
+	return fileInputScript() +
+		"sudo tee /usr/local/lib/desktop-start.sh >/dev/null <<'DESKTOP_START'\n" + desktopStart + "\nDESKTOP_START\n" + `
 sudo install -d -m 0755 /etc/claude-cage
 sudo python3 - <<'CAGE_DESKTOP_DOWNLOAD_CONFIG'
 import json, os
@@ -103,9 +128,13 @@ ExecStart=/usr/local/bin/cage-log-run /usr/local/bin/cage-claude-session
 ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh /run/cage-desktop cage-claude-desktop.service
 LogNamespace=cage
 KillMode=control-group
-TimeoutStartSec=45
-TimeoutStopSec=20
+TimeoutStartSec=` + unitSeconds(ClaudeDesktopStartTimeout) + `
+TimeoutStopSec=` + unitSeconds(claudeDesktopStopTimeout) + `
 CAGE_CLAUDE_UNIT
 sudo systemctl daemon-reload
 `
+}
+
+func unitSeconds(d time.Duration) string {
+	return strconv.Itoa(int(d / time.Second))
 }

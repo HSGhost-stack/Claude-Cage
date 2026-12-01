@@ -337,55 +337,20 @@ if [[ -r /usr/local/bin/client_runtime.py ]]; then client_runtime=(/usr/bin/pyth
 ${input_session[@]+"${input_session[@]}"} ${account_env[@]+"${account_env[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} "${command[@]}" ${extra_args[@]+"${extra_args[@]}"} >/dev/null 2>&1 &
 app=$!
 printf '%s\n' "$app" > "$XDG_RUNTIME_DIR/app-pid"
-for _ in {1..450}; do
-  if ! kill -0 "$app" 2>/dev/null; then
-    status=0
-    wait "$app" || status=$?
-    if [[ -f "$XDG_RUNTIME_DIR/stopping" ]]; then
-      rm -f "$XDG_RUNTIME_DIR/stopping"
-      exit 0
-    fi
-    if [[ "$status" -ne 0 ]]; then
-      exit "$status"
-    fi
-    exit 1
-  fi
-  if xprop -root _NET_CLIENT_LIST 2>/dev/null | grep -q '0x[1-9a-f]'; then
-    NOTIFY_SOCKET="$notify" systemd-notify --ready
-    status=0
-    wait "$app" || status=$?
-    if [[ -f "$XDG_RUNTIME_DIR/stopping" ]]; then
-      rm -f "$XDG_RUNTIME_DIR/stopping"
-      exit 0
-    fi
-    exit "$status"
-  fi
-  sleep .1
-done
-if [[ -f "$XDG_RUNTIME_DIR/stopping" ]]; then
-  rm -f "$XDG_RUNTIME_DIR/stopping"
-  exit 0
-fi
-exit 1
+. /usr/local/lib/desktop-start.sh
+desktop_follow "$app" "$notify"
 SESSION
 user=$(id -un)
-sudo systemd-run --quiet --no-block --collect --unit="$unit" --service-type=notify \
+ok=
+trap 'if [[ -z "$ok" ]]; then sudo systemctl stop "$unit.service" >/dev/null 2>&1 || :; fi; rm -f -- "$program"' EXIT
+# No limit of its own: waits while the unit starts or runs (see desktop_start
+# in /usr/local/lib/desktop-start.sh).
+. /usr/local/lib/desktop-start.sh
+desktop_start "$runtime" "$unit.service" sudo systemd-run --quiet --collect --unit="$unit" --service-type=notify \
   --property="User=$user" --property="RuntimeDirectory=$unit" --property=RuntimeDirectoryMode=0700 \
   --property=NotifyAccess=all --property=TimeoutStartSec=60 --property=TimeoutStopSec=8 \
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \
   --property=KillMode=control-group --property=EnvironmentFile=-/etc/claude-cage/environment \
   ${props[@]+"${props[@]}"} \
   /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$record" "${account_home:-$HOME}" "$launch"
-ok=
-trap 'if [[ -z "$ok" ]]; then sudo systemctl stop "$unit.service" >/dev/null 2>&1 || :; fi; rm -f -- "$program"' EXIT
-for _ in {1..160}; do test -p "$runtime/unlock" && break; sleep .1; done
-test -p "$runtime/unlock"
-# The child shell opens the FIFO so the timeout covers open as well as write.
-# shellcheck disable=SC2016
-timeout 5 sh -c 'cat >"$1/unlock"' sh "$runtime"
-for _ in {1..460}; do
-  if systemctl is-active --quiet "$unit.service"; then ok=1; exit 0; fi
-  if systemctl is-failed --quiet "$unit.service"; then exit 1; fi
-  sleep .1
-done
-exit 1
+ok=1

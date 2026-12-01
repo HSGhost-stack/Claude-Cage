@@ -138,6 +138,12 @@ systemd-notify() { touch "$TEST_READY"; }
 claude-desktop() { ` + appBody + `; }
 `
 			script := strings.ReplaceAll(sessionScript, "/usr/bin/python3", "python3")
+			// The shared start helper the guest installs next to the session.
+			helper, err := filepath.Abs(filepath.Join("..", "cage", "desktop-start.sh"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			script = strings.ReplaceAll(script, "/usr/local/lib/desktop-start.sh", helper)
 			// Every helper the session would start from /usr/local (the file
 			// chooser service, the input wrapper, the theme, the governor) is
 			// pointed at a directory that does not exist: the test never

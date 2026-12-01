@@ -170,6 +170,11 @@ stub_python() { cat >/dev/null; }
 			script = strings.ReplaceAll(script, "/usr/local/bin/cage-input-session", "stub_app")
 			script = strings.ReplaceAll(script, "/usr/bin/python3", "stub_python")
 			script = strings.ReplaceAll(script, "command -v xsettingsd", "false")
+			helper := filepath.Join(dir, "desktop-start.sh")
+			if err := os.WriteFile(helper, []byte(desktopStart), 0644); err != nil {
+				t.Fatal(err)
+			}
+			script = strings.ReplaceAll(script, "/usr/local/lib/desktop-start.sh", helper)
 
 			// Feed the unlock FIFO once the session script creates it.
 			stopUnlocker := make(chan struct{})
