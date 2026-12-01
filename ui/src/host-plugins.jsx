@@ -1054,6 +1054,10 @@ function Detail({ model, name, onConfirm, onPage }) {
           : plugin.built_in && name === "search" ? tr("Claude 会改用它自己的搜索方式，读共享项目会慢很多。打开上方开关即可恢复。")
           : tr("插件不会运行，Claude 也看不到它提供的工具。打开上方开关即可恢复。")}</p>
       </div></div>}
+      {plugin?.extra_hosts > 0 && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
+        <strong>{tr("用户额外允许的网站：{0}", plugin.extra_hosts)}</strong>
+        <p>{tr("这些网站不在插件声明范围内，是你在添加密钥或登录时逐个允许的。可在设置的「密钥」中查看和撤销。")}</p>
+      </div></div>}
       {plugin && on && plugin.needs_settings && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
         <strong>{tr("插件需要配置")}</strong>
         <p>{tr("请在「设置」中填写必填项，保存后插件会自动启动。")}</p>
@@ -1305,7 +1309,7 @@ function SettingsPage({ model, status, onConfirm }) {
 }
 
 const fileStatusNames = { added: "新增", removed: "已删除", changed: "已修改" };
-const surfaceNames = { settings: "设置项", openUrls: "页面可打开的网址", desktopApps: "桌面应用", proxy: "转接的服务" };
+const surfaceNames = { settings: "设置项", openUrls: "页面可打开的网址", desktopApps: "桌面应用", proxy: "转接的服务", platform: "密钥" };
 
 // DraftFileBody shows a draft's file: as a line diff against the installed
 // version when that differs, whole otherwise or when either is too long.

@@ -536,7 +536,8 @@ func TestRemotePluginViewGatewayProxyEnforcesStrictCSPAndBlocksInternalRoutes(t 
 		t.Fatal("remote Set-Cookie leaked through plugin view proxy")
 	}
 	csp := w.Header().Get("Content-Security-Policy")
-	if !strings.Contains(csp, "sandbox allow-scripts") || !strings.Contains(csp, "connect-src 'none'") || strings.Contains(csp, "default-src *") {
+	if !strings.Contains(csp, "sandbox allow-scripts") || !strings.Contains(csp, "connect-src 'none'") || strings.Contains(csp, "default-src *") ||
+		!strings.Contains(csp, "; media-src data: blob:; ") || !strings.Contains(csp, " data:; media-src") {
 		t.Fatalf("plugin view proxy CSP weakened: %q", csp)
 	}
 

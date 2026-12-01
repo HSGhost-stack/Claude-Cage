@@ -238,8 +238,18 @@ func (s *Server) noteAppReading(app, id string, identity appIdentity, reading ap
 // moves their work on when, and only when, an account is confirmed used up.
 func (s *Server) startAppAccountMonitor() {
 	s.appAccounts.monitor.Do(func() {
+		// Counted with the other monitors, so closing the workbench waits
+		// for it to stop.
+		s.mu.Lock()
+		if s.closing {
+			s.mu.Unlock()
+			return
+		}
+		ctx := s.lifetimeContextLocked()
+		s.monitors.Add(1)
+		s.mu.Unlock()
 		go func() {
-			ctx := s.lifetimeContext()
+			defer s.monitors.Done()
 			ticker := time.NewTicker(appMonitorInterval)
 			defer ticker.Stop()
 			for {

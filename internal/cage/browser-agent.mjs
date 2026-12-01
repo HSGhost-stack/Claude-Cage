@@ -9,6 +9,7 @@ import { auditBrowser } from "./browser-audit.mjs";
 import { BrowserVault } from "./browser-vault.mjs";
 import { LoginBrowser, formatCDPDiagnostic, isClaudeSignIn } from "./browser-login.mjs";
 import { PrivateBrowser } from "./browser-private.mjs";
+import { PluginBrowser, PluginCookies } from "./browser-plugin.mjs";
 import { browserCookies, AccountLoginCookies } from "./browser-cookies.mjs";
 import { BrowserExtensions, extensionUploadLimit } from "./browser-extensions.mjs";
 import { BrowserHistory } from "./browser-history.mjs";
@@ -113,6 +114,24 @@ const auditCreations = new Set(), deferredTargetInfo = new Map();
 let openingTargets = 0;
 const loginBrowser = new LoginBrowser(cdp, new AccountLoginCookies("/home/cage-browser/LoginProfiles"));
 const privateBrowser = new PrivateBrowser(cdp, downloadPath);
+// The marker tells the shared clipboard a credential's tab is open: what is
+// copied in this display then stays here. No tab survives a restart.
+const pluginBrowser = new PluginBrowser(cdp, new PluginCookies("/home/cage-browser/PluginProfiles"), { marker: "/home/cage-browser/.cage-plugin-tabs", guard: guardClipboardReads });
+// While a credential's tab is open, and a few seconds after, no other page
+// may read the clipboard: what is copied there is in it. Only the
+// controller's own clipboard page and the credentials' profiles are left
+// as they are; resetting removes only these overrides, never what the user
+// allowed a site.
+async function guardClipboardReads(on) {
+  const { browserContextIds = [] } = await cdp("Browser.getBrowserContexts");
+  const own = pluginBrowser.contextIds();
+  for (const browserContextId of [undefined, ...browserContextIds.filter(id => !auditExclusions.has(id) && !own.has(id))]) {
+    const scope = browserContextId ? { browserContextId } : {};
+    if (on) await cdp("Browser.setPermission", { permission: { name: "clipboard-read" }, setting: "denied", ...scope });
+    else await cdp("Browser.resetPermissions", scope).catch(() => {});
+  }
+}
+pluginBrowser.mark();
 const browserExtensions = new BrowserExtensions({ directory: "/home/cage-browser", cdp, control: splitController, protectedID: extensionId });
 const browserHistory = new BrowserHistory({ cdp, control: splitController });
 const pending = new Map(),
@@ -162,7 +181,8 @@ setInterval(() => {
   void visibility.sync().catch(() => {}).finally(() => { checkingBrowserViewers = false; });
 }, 1000).unref();
 const browserClipboard = new BrowserClipboard(cdp, ({ id, text, context }) => {
-  if (id !== activeId || !targets.has(id)) return;
+  // What is copied in a credential's tab is not sent to the workbench.
+  if (id !== activeId || !targets.has(id) || targets.get(id).plugin) return;
   const payload = "event: clipboard\ndata: " + JSON.stringify({ id, text, context }) + "\n\n";
   for (const stream of events) stream.write(payload);
 }, { source: clipboardSource });
@@ -230,7 +250,7 @@ function updateTargetInfo(t) {
   if (!isBrowserTab(t)) return;
   const fresh = !targets.has(t.targetId);
   const previous = targets.get(t.targetId);
-  targets.set(t.targetId, privateBrowser.tab(loginBrowser.tab(rememberOpener(t, previous), previous)));
+  targets.set(t.targetId, pluginBrowser.tab(privateBrowser.tab(loginBrowser.tab(rememberOpener(t, previous), previous))));
   if (isNativeNewTab(t.url)) void restoreHomepage(t.targetId).catch(error => console.error("Could not open homepage:", error.message));
   if (fresh && !openingTargets) void session(t.targetId).catch(() => {});
   if (t.targetId === activeId) rememberSelection();
@@ -327,6 +347,7 @@ chrome.stdio[4].on("data", (chunk) => {
       deferredTargetInfo.delete(p.targetId);
       inspectors.delete(p.targetId);
       void mutate(() => loginBrowser.targetClosed(p.targetId)).catch(() => {});
+      void mutate(() => pluginBrowser.targetClosed(p.targetId)).catch(() => {});
       if (p.targetId === splitTarget) {
         splitTarget = null; splitSession = null;
         if (!shuttingDown) void mutate(async () => {
@@ -678,7 +699,7 @@ async function tabState() {
   for (const tab of targetInfos) {
     if (!isBrowserTab(tab)) continue;
     const previous = targets.get(tab.targetId);
-    targets.set(tab.targetId, privateBrowser.tab(loginBrowser.tab(rememberOpener(tab, previous), previous)));
+    targets.set(tab.targetId, pluginBrowser.tab(privateBrowser.tab(loginBrowser.tab(rememberOpener(tab, previous), previous))));
   }
   await refreshNavigation();
   return publicState();
@@ -702,6 +723,7 @@ async function refreshNavigation() {
 }
 function displayTitle(tab) {
   if (isSettingsTab(tab)) return "设置";
+  if (tab.plugin) return "插件授权";
   if (tab.login) return "账号授权";
   if (tab.url === "about:blank") return "新标签页";
   const title = tab.title;
@@ -730,6 +752,7 @@ function publicState() {
       id: t.targetId,
       incognito: Boolean(t.incognito),
       login: Boolean(t.login),
+      plugin: Boolean(t.plugin),
       title: displayTitle(t),
       url: publicURL(t),
       document: documents.get(t.targetId) || "",
@@ -967,6 +990,24 @@ const server = http.createServer(async (req, res) => {
           openingTargets--;
         }
       }
+      // A plugin credential's own browser profile, through its route when
+      // the credential is bound to a node. The host decides what may open.
+      if (req.url === "/plugin-open") {
+        openingTargets++;
+        try {
+          return await pluginBrowser.open(input.key, input.url, async tab => {
+            targets.set(tab.targetId, pluginBrowser.tab(tab));
+            await activate(tab.targetId, true);
+            return session(tab.targetId);
+          }, { route: input.route || undefined });
+        } finally {
+          openingTargets--;
+        }
+      }
+      if (req.url === "/plugin-forget") {
+        await pluginBrowser.forget(input.key);
+        return { ok: true };
+      }
       if (req.url === "/login-finish") {
         await loginBrowser.finish(input.login);
         return { ok: true };
@@ -1168,6 +1209,6 @@ process.on("SIGTERM", () => {
   shuttingDown = true;
   server.close();
   void phoneBrowser?.dispose();
-  void loginBrowser.shutdown().finally(() => cdp("Browser.close")).catch(() => {});
+  void Promise.allSettled([loginBrowser.shutdown(), pluginBrowser.shutdown()]).finally(() => cdp("Browser.close")).catch(() => {});
   setTimeout(() => process.exit(0), 2000).unref();
 });

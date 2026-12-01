@@ -228,7 +228,7 @@ func (s *Server) startHostTools(serving bool) error {
 		Taken: hostBuiltinTools(), TakenPrompts: []string{hostCommandsPlugin}, Off: off, Version: version.Version,
 		ProjectDir: s.hostActiveProjectDir(), CheckProject: s.checkCLIHostProject,
 		Approve: approvals.approveTool, Guest: s.guestPluginCommand, GuestOnly: !serving, Env: s.workspaceControlPluginEnv(control),
-		Jobs: jobs, Scrub: scrub, CallHooks: map[string]hostbridge.CallHook{cagePluginName: s.studioCallHook}})
+		Jobs: jobs, Scrub: scrub, CallHooks: map[string]hostbridge.CallHook{cagePluginName: s.studioCallHook}, Redact: s.redactPluginOutput})
 	// Forwarded services are offered to Claude only; nothing of theirs has
 	// a page.
 	var proxies []*hostbridge.Proxy
@@ -555,6 +555,8 @@ func (s *Server) closeHostTools() {
 	if tools != nil {
 		tools.close()
 	}
+	// The programs are gone; so are their platform tokens.
+	s.pluginPlatform.revokeAll()
 	s.closePSParsers()
 }
 

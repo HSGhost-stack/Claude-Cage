@@ -387,7 +387,7 @@ def bridge_desktop(instance):
         os.close(net_fd)
 
 
-def clipboard_worker(name, connection, authority=None):
+def clipboard_worker(name, connection, authority=None, marker=None):
     os.environ['NO_AT_BRIDGE'] = '1'
     os.environ['DISPLAY'] = name
     if authority:
@@ -472,7 +472,7 @@ def clipboard_worker(name, connection, authority=None):
         if not own(native_clipboard, targets, 2, provide, clear, None):
             raise ValueError('Cannot own clipboard files')
 
-    def publish(payload, source):
+    def publish(payload, source, kept=False):
         nonlocal last
         if not initialized or payload == last:
             return
@@ -481,6 +481,10 @@ def clipboard_worker(name, connection, authority=None):
             if name != source:
                 write(clipboard, payload)
         message = dict(payload)
+        if kept:
+            # Copied while a plugin credential's tab was open: the bridge
+            # keeps it here, however long the read took.
+            message['kept'] = True
         if 'files' in payload:
             message['source'] = 'cage-browser' if source == ':77' else 'cage'
         connection.send(message)
@@ -491,6 +495,7 @@ def clipboard_worker(name, connection, authority=None):
         # process from answering selection requests on the other X server.
         changes[name] = changes.get(name, 0) + 1
         sequence = changes[name]
+        kept = bool(marker) and plugin_tabs_open(marker)
         def valid():
             return sequence == changes.get(name)
         def failure():
@@ -501,7 +506,7 @@ def clipboard_worker(name, connection, authority=None):
             if len(text.encode()) > TEXT_LIMIT:
                 failure()
             else:
-                publish({'text': text}, name)
+                publish({'text': text}, name, kept)
         def image_ready(_clipboard, image, _data):
             if not valid():
                 return
@@ -518,7 +523,7 @@ def clipboard_worker(name, connection, authority=None):
                 ok, data = image.save_to_bufferv('png', [], [])
                 if not ok or len(data) > IMAGE_LIMIT:
                     raise ValueError('Clipboard image too large')
-                publish({'png': base64.b64encode(data).decode()}, name)
+                publish({'png': base64.b64encode(data).decode()}, name, kept)
             except (ValueError, OSError, GLib.Error):
                 failure()
         def rich_text_ready(_clipboard, text, _data):
@@ -542,7 +547,7 @@ def clipboard_worker(name, connection, authority=None):
                 try:
                     paths = file_paths(uris)
                     connection.send({'clipboard_files': paths})
-                    publish({'files': paths}, name)
+                    publish({'files': paths}, name, kept)
                 except (ValueError, OSError):
                     failure()
             else:
@@ -575,6 +580,14 @@ def clipboard_worker(name, connection, authority=None):
                 return False
             try:
                 serial = payload.pop('serial', 0)
+                if payload.get('clear_selections'):
+                    # What was selected or copied while a plugin tab was open
+                    # goes: the selections are taken over, empty.
+                    for display, _clipboard in displays.values():
+                        for selection in (Gdk.SELECTION_PRIMARY, Gdk.SELECTION_SECONDARY):
+                            Gtk.Clipboard.get_for_display(display, selection).set_text('', -1)
+                    connection.send({'ack': serial})
+                    continue
                 if 'text' in payload and isinstance(payload['text'], str) and len(payload['text'].encode()) <= TEXT_LIMIT:
                     pass
                 elif 'png' in payload and len(base64.b64decode(payload['png'], validate=True)) <= IMAGE_LIMIT:
@@ -616,9 +629,45 @@ def bridge_wait_timeout(worker_count, total_displays, cleanup_ready, cache_retry
     return timeout
 
 
+# The browser writes this file while a plugin credential's sign-in tab is
+# open or opening.
+PLUGIN_TABS_MARKER = '/home/cage-browser/.cage-plugin-tabs'
+
+
+def plugin_tabs_open(marker):
+    # Unreadable counts as open: the browser's clipboard is then kept back.
+    try:
+        os.lstat(marker)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def plugin_tabs_state(marker):
+    # 'open' while a plugin tab is open or opening; 'closing' for a few
+    # seconds after the last one closed (the browser then removes the
+    # marker); 'none' without one. Unreadable counts as open.
+    try:
+        with open(marker, 'rb') as handle:
+            content = handle.read(64)
+    except FileNotFoundError:
+        return 'none'
+    except OSError:
+        return 'open'
+    return 'closing' if content.startswith(b'closed') else 'open'
+
+
+# KEEP_AFTER is how long, after the marker is last seen, what :77 publishes
+# is still kept there: a read of the clipboard takes several round trips to
+# the browser, and may end after the tab is gone.
+KEEP_AFTER = 5.0
+
+
 def bridge(displays=((':77', 'cage-browser'), (':78', 'cage')), stdin_fd=None, stdout=None,
            registry=None, spawn_worker=None, display_exists=None, materialize=materialize_guest_files,
-           authorities=None, namespace_fds=()):
+           authorities=None, namespace_fds=(), plugin_marker=PLUGIN_TABS_MARKER):
     # GTK's providers use a default display. Keep one small worker per X11
     # session, under that application's UID, and merge only clipboard events.
     import multiprocessing
@@ -641,6 +690,38 @@ def bridge(displays=((':77', 'cage-browser'), (':78', 'cage')), stdin_fd=None, s
     next_cache_check = 0.0
     cleanup_needed = True
     cache_retry = False
+    # While a plugin credential's tab is open, what is copied in the browser's
+    # display (:77) goes nowhere else: not to Claude Desktop, not to the host.
+    # Once the last such tab closes, :77 gets the shared clipboard back and
+    # its other selections emptied, so nothing copied or selected there is
+    # left for its screen or its pages to hand out later; what it publishes
+    # is kept a while longer, and so is any read begun while a tab was open.
+    watch_marker = bool(plugin_marker) and any(name == ':77' for name, _ in displays)
+    marker_state = 'none'
+    keep_until = 0.0
+    restore_due = False
+    def keeping():
+        return marker_state != 'none' or time.monotonic() < keep_until
+    def restore_browser():
+        nonlocal internal_serial
+        if ':77' not in workers:
+            return False
+        connection = workers[':77'][1]
+        internal_serial -= 1
+        connection.send({'clear_selections': True, 'serial': internal_serial})
+        internal_serial -= 1
+        connection.send({**(last or {'text': ''}), 'serial': internal_serial})
+        return True
+    def watch():
+        nonlocal marker_state, keep_until, restore_due
+        if not watch_marker:
+            return
+        marker_state = plugin_tabs_state(plugin_marker)
+        if marker_state != 'none':
+            keep_until = time.monotonic() + KEEP_AFTER
+            restore_due = True
+        if marker_state != 'open' and restore_due and restore_browser():
+            restore_due = False
     def emit(value):
         print(json.dumps(value), file=stdout, flush=True)
     def referenced_files():
@@ -658,7 +739,7 @@ def bridge(displays=((':77', 'cage-browser'), (':78', 'cage')), stdin_fd=None, s
         os.setgid(gid)
         os.setuid(uid)
         os.environ['HOME'] = home
-        clipboard_worker(name, connection, (authorities or {}).get(name))
+        clipboard_worker(name, connection, (authorities or {}).get(name), plugin_marker if name == ':77' else None)
     context = None if spawn_worker is not None else multiprocessing.get_context('fork')
     if spawn_worker is None:
         def spawn_worker(name, user):
@@ -710,6 +791,8 @@ def bridge(displays=((':77', 'cage-browser'), (':78', 'cage')), stdin_fd=None, s
             sync_workers()
             cleanup_ready = cleanup_needed and bool(workers) and all(name in current_files for name in workers)
             timeout = bridge_wait_timeout(len(workers), len(displays), cleanup_ready, cache_retry, next_cache_check, time.monotonic())
+            if watch_marker and ':77' in workers:
+                timeout = min(timeout, 0.25 if keeping() or restore_due else 0.5)
             for key, _ in selector.select(timeout=timeout):
                 if key.data[0] == 'stdin':
                     chunk = os.read(stdin_fd, 65536)
@@ -730,6 +813,7 @@ def bridge(displays=((':77', 'cage-browser'), (':78', 'cage')), stdin_fd=None, s
             if not running:
                 break
             sync_workers()
+            watch()
             while not commands.empty():
                 message = commands.get()
                 if message is None:
@@ -779,6 +863,16 @@ def bridge(displays=((':77', 'cage-browser'), (':78', 'cage')), stdin_fd=None, s
                         emit(message)
                         continue
                     payload = {key: value for key, value in message.items() if key in ('text', 'png', 'files')}
+                    if name == ':77' and payload and watch_marker:
+                        watch()
+                        if message.get('kept') or keeping():
+                            # Kept in :77, and :77 is given the shared
+                            # clipboard back once no plugin tab is open.
+                            keep_until = max(keep_until, time.monotonic() + KEEP_AFTER)
+                            restore_due = True
+                            if marker_state != 'open' and restore_browser():
+                                restore_due = False
+                            continue
                     if not initialized or payload == last:
                         continue
                     if 'files' in payload:

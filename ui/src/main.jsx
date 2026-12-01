@@ -27,6 +27,7 @@ import { clientKeyboard, clientStorageKey, getClientContext, isRemoteClient, run
 import { shareClipboard } from "./shared-clipboard.mjs";
 import { RemoteView, TerminalView, Modal } from "./views";
 import { usePasswordVault } from "./password-vault";
+import { PluginRequestWindow } from "./plugin-secrets";
 import { SettingsPanel } from "./settings";
 import { SetupProgress } from "./setup-progress";
 import { GuestSystemPicker, validGuestChoice } from "./guest-system-picker";
@@ -2570,6 +2571,7 @@ function App() {
           }}
         />
       )}
+      <PluginRequestWindow ready={Boolean(status?.ready)} />
       {rename && (
         <Modal
           title={rename.project ? tr("重命名项目") : rename.desktop ? tr("重命名 Desktop") : rename.appAccount ? tr("重命名账号") : tr("重命名标签")}

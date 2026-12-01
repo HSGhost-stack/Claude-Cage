@@ -200,6 +200,13 @@ func writePrivate(path string, v any) error {
 	if err != nil {
 		return err
 	}
+	return writePrivateBytes(path, append(b, '\n'))
+}
+
+// writePrivateBytes replaces the file at path with data, readable only by
+// the user, all at once.
+func writePrivateBytes(path string, data []byte) error {
+	var err error
 	if err = host.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return err
 	}
@@ -209,7 +216,7 @@ func writePrivate(path string, v any) error {
 	}
 	defer os.Remove(f.Name())
 	if err = host.ProtectFile(f.Name()); err == nil {
-		_, err = f.Write(append(b, '\n'))
+		_, err = f.Write(data)
 	}
 	if err == nil {
 		err = f.Sync()

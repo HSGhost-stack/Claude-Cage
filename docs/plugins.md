@@ -70,7 +70,7 @@ Cage 的核心路线是把 Claude 的运行外壳关在轻量化的本地隔离�
 
 - 必填设置没有值时，插件照常列出，状态为「需要配置」，但不启动；填好并保存后自动启动。
 - 保存后插件会重新启动，新值在下次启动时生效。值以环境变量交给插件的程序，不写在命令行里。
-- 密钥类型的设置用你的 Cage 账户加密保存在配置目录的 `plugin-secrets.json`，保存后不再显示，只能替换或清除。其他设置保存在 `plugin-settings.json`。
+- 密钥类型的设置用你的 Cage 账户加密保存在配置目录的插件密钥库 `plugin-vault.json`（Windows 上再用系统的 DPAPI 绑定到当前用户），保存后不再显示，只能替换或清除。其他设置保存在 `plugin-settings.json`。0.2.5 之前保存在 `plugin-secrets.json` 里的密钥，第一次解锁后自动复制进密钥库，插件照常收到原来的值。旧文件原样保留、不做任何修改，0.2.5 及以后的版本也不再读写它，因此退回 0.2.4 或更早的版本时仍能读到这些密钥；只是升级后更换过的值，在旧版本里会是升级前的值。确认不再退回旧版本后，可以在设置的「密钥」页点击「清理旧版密钥文件」删除它（删除后无法恢复，再退回旧版本就需要重新填写密钥类设置）。外部 Agent 入口不能执行这个操作。
 - Cage 锁定时读不到密钥：用到密钥的插件会停止，解锁后自动重新启动；锁定期间也不能保存密钥。
 - 环境内插件同样可以收到密钥，但密钥会离开这台电脑，环境内以同一用户运行的其他程序（包括 Claude）也可能读到它。每次为环境内插件保存密钥前，都需要你在确认窗口中确认这一风险。
 - 升级插件时，如果新版本的运行位置不变、设置项的 `id`、`env` 和 `type` 都相同，你填写的设置（含密钥）保留；否则清空，需要重新填写。环境内插件的设置本来就会交给环境；主机插件没有开发模式，每个版本都由你审查，所以保留设置不会让未经审查的代码在电脑上拿到密钥。
@@ -130,6 +130,7 @@ my-plugin/
 | `platforms` | 否 | 仅主机插件：支持的系统 `darwin`、`linux`、`windows`，省略表示都支持 |
 | `permissions` | 是 | 插件会做的事，必须写明，没有就写空列表。可选值：`files`（读写文件）、`commands`（运行命令）、`screen`（查看屏幕）、`input`（控制键盘和鼠标）、`network`（访问网络）。环境内插件只需声明越出环境的能力 |
 | `categories` | 否 | 插件在市场里所属的分类，最多 3 个，见下表。需要 `engines.cage` 至少为 `0.2.0`：更早的应用不认识这个字段，会拒绝整份清单 |
+| `contributes.platform` | 否 | 使用 Cage 的密钥库与节点出口，见下文「密钥与节点出口」。`engines.cage` 至少为 `0.2.5` |
 | `roles` | 否 | 插件替 Cage 担任的角色：`search`（见「项目搜索与搜索提供者」，只能是主机插件）或 `accounts`（见「账号适配器」，只能是环境内插件）。`engines.cage` 至少为 `0.2.2` |
 | `contributes` | 是 | 插件提供的内容，见下 |
 
@@ -365,6 +366,193 @@ Cage 界面会按当前软件界面语言自动展示插件的名称与说明（
 - **已知缺口**：服务本身不受出网保护的拦截。如果转接的服务提供能执行任意代码的工具，这些代码以你的权限在那个程序里运行，也能联网。插件页会如实写明这一点。
 - **安装与校验**：沿用插件草稿和市场的安装流程。插件工坊在环境里连不到电脑上的服务，所以 `plugin_validate` 只检查清单，并给出提示；`plugin_scaffold` 的 `proxy-mcp` 模板生成这样的清单。安装时 Cage 会连一次每个能找到端口的共享项目的服务，跑完整的加载检查（工具列表和保留词），没通过就拒绝安装；服务都没开时照常安装，标为「等待服务」。
 
+### 密钥与节点出口
+
+插件可以把 API 密钥等凭据交给 Cage 保管，并把每个凭据的网络流量绑定到某个代理节点。插件只拿到凭据的名称（`<插件名>/<id>`，称为句柄），值留在电脑上。这些能力对所有插件都一样，Cage 不认识具体插件。完整的接口约定（请求与响应、错误码）以本节为准。
+
+#### 声明
+
+```json
+"engines": { "cage": ">=0.2.5" },
+"contributes": {
+  "mcpServers": [{ "id": "main", "command": ["python3", "server.py"] }],
+  "platform": {
+    "secrets": { "hosts": ["api.example.com", "*.example.net"], "release": false },
+    "egress": true
+  }
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `secrets.hosts` | 1–64 个域名规则：`api.example.com` 只匹配这个名字；`*.example.net` 只匹配它下面**一级**的名字（`a.example.net`，不含 `a.b.example.net`）；`**.example.net` 匹配下面任意级；两种通配都不含 `example.net` 本身。可以加 `:端口`，不写端口只匹配 443。不能是 IP 地址、`localhost` 或 `.local`、`.internal` 等本地名称；公共后缀（公共后缀列表里的条目，例如 `co.uk`、`github.io`、`workers.dev`、`googleapis.com`）本身和以它为基础的通配都不允许，请写出下面的具体域名。这是插件任何密钥能发往的上限，审查时可见 |
+| `secrets.release` | 可选，默认 `false`。为 `true` 时插件可以申请拿到密钥本身（每个密钥由你确认一次） |
+| `egress` | 可选，默认 `false`。允许插件列出节点、把凭据绑定到节点、在凭据专属的网络命名空间里运行程序 |
+| `oauth` | 可选，最多 8 个登录方式（需要同时声明 `secrets`），见下文「订阅登录」 |
+
+主机插件和环境内插件都可以声明；转接本机 MCP 的插件不能。升级时 `platform` 有任何变化，都和权限变化一样处理：「始终允许」被撤销，开发模式不会自动安装，回到待审核。声明 `platform` 不等于声明 `network` 权限，插件工具的确认规则不变。
+
+#### 连接方式
+
+声明了 `platform` 的插件每次启动时多拿到几个环境变量（和设置一样经 SSH 标准输入写入，不出现在命令行里）：
+
+| 变量 | 主机插件 | 环境内插件 |
+| --- | --- | --- |
+| `PLUGIN_PLATFORM_TOKEN` | 64 位十六进制令牌 | 同左 |
+| `PLUGIN_PLATFORM_URL` | `http://127.0.0.1:<端口>` | `http://platform.invalid`（占位，用下面的套接字连接） |
+| `PLUGIN_PLATFORM_SOCKET` | 无 | 环境里的 Unix 套接字路径 |
+
+环境内插件的套接字由插件自己那条 SSH 会话反向转发到电脑上的接口，程序启动时出现、退出时失效。每个请求带 `Authorization: Bearer $PLUGIN_PLATFORM_TOKEN`；Cage 只凭令牌认出是哪个插件，所以插件只能看到和使用自己的凭据。令牌每次启动都换新，旧令牌立即失效。没有这些变量时，说明 Cage 不支持或清单没有声明，插件应改用自己的存储（独立运行）。
+
+```sh
+curl --unix-socket "$PLUGIN_PLATFORM_SOCKET" -H "Authorization: Bearer $PLUGIN_PLATFORM_TOKEN" http://platform.invalid/v1/capabilities
+```
+
+`GET /v1/capabilities` 返回 `{"api":1,"plugin","kind","features":[...],"limits":{...}}`。`features` 只列出这台 Cage 支持且清单声明了的：`secrets`、`inject`、`release`、`oauth`、`extra_hosts`、`nodes`、`egress`、`browser`、`netns`、`events`。声明了 `secrets` 就有 `oauth` 和 `extra_hosts`。`netns` 只在能建立网络命名空间的本地环境里出现。
+
+**安全边界**：环境里 Claude 和插件以同一用户运行，插件能调用的接口 Claude 也可能调用。所以接口本身的设计保证：密钥只能经 Cage 发往你同意过的网站，回来的内容里出现的密钥值被替换；添加或更换密钥必须由你在 Cage 的窗口里输入；交出密钥和首次使用某个节点都要你确认。电脑上的外部 Agent 入口可以查看「密钥」页，但不能做任何修改（回答请求、密钥、节点、许可都不行）。环境里以同一用户运行的任何程序都能用 `run` 在某个凭据的专属网络里运行程序：路由 id 是公开的哈希，环境用户本来就有免密码 sudo，这不带来新的权限；专属网络管的是流量走哪条路，不是环境内的访问控制。
+
+凭据的浏览器标签与 Claude 账号的授权标签受同样保护：不能读写 Cookie，只显示来源和固定标题「插件授权」。外部 Agent 入口（`cage agent`）拿不到浏览器事件流；从 Cage 开始打开登录标签起，到最后一个登录标签关闭后几秒为止，它在标签列表里只看到占位（没有下载），浏览器的其他一切都用不了：任何浏览器操作（包括新开标签）、发往浏览器的输入和文件、下载、浏览器自己的页面和扩展，以及浏览器和 Claude Desktop 的屏幕（VNC 密码和画面）、共享剪贴板、浏览器声音和剪贴板文件。原因是登录标签里复制或选中的内容在浏览器显示的剪贴板里，Agent 自己的网页只要收到一次粘贴就能读到。发往桌面或终端的输入不受影响（指名登录标签的除外；字段名按处理程序的方式不分大小写读取，字段重复的请求直接拒绝）。在此之前已打开的屏幕、剪贴板、声音和下载连接，在 Cage 打开登录标签之前就会断开（你在浏览器里自己打开的，最迟在下一次检查时断开）；读不到标签时先重试几次，仍读不到才拒绝或断开。Cage 浏览器在环境里有自己的显示（:77），发往桌面的输入（Claude Desktop 的 :78）和终端的输入到不了它。
+
+**登录标签里复制的内容只留在浏览器里**：登录标签开着（或正在打开）时，在浏览器显示（:77）里复制的内容不会共享到 Claude Desktop、其他桌面或你的电脑，浏览器页面的复制按钮也不会把登录标签里的内容交给工作台；从电脑或 Claude Desktop 复制进浏览器照常可用。这时浏览器里的其他网页也不能读取剪贴板。最后一个登录标签关闭后，浏览器的剪贴板立即换回共享剪贴板的内容，选中的文字也被清空，登录时复制或选中的东西不会留下来；关闭后的几秒内，浏览器里复制的内容仍不共享（复制时正开着登录标签的读取，无论多久读完都不共享）。登录标签的浏览器资料不接受下载，页面发来的文件不会进入环境的下载目录。凭据的浏览器资料（`/home/cage-browser/PluginProfiles`）和账号授权浏览器一样，环境用户凭免密码 sudo 可以读到，请把它当作环境可见的登录会话。「密钥」页的任何修改都只接受 Cage 本机窗口或经 SSH 认证的桌面客户端（与主机工具相同的受信任窗口检查），其他浏览器和已配对的手机不能修改。
+
+**边界**：上面这些限制针对 `cage agent` 接口。能在你的电脑上执行任意命令的程序不受它们约束：它可以用 `cage shell` 以免密码 sudo 进入环境，读取凭据的浏览器资料和浏览器显示；它也可以直接连接本机转发的浏览器画面端口（127.0.0.1:15900），使用此前取得的 VNC 密码。请只让你信任的程序在电脑上运行。
+
+环境内插件的套接字名为 `/tmp/.plugin-platform-<目录名>.<随机>.sock`；目录名里不会有点，所以清理旧套接字时不会删到别的插件的。
+
+#### 接口
+
+接口都在 `/v1` 下，请求和响应是 JSON。路径里的 `{id}` 是插件自己的凭据 id（小写字母、数字、`.`、`_`、`-`，最多 64 个字符），响应里的 `handle` 是完整句柄。
+
+| 方法与路径 | 需要 | 做什么 |
+| --- | --- | --- |
+| `GET /v1/capabilities` | — | 能力检测 |
+| `GET /v1/nodes` | `nodes` | 节点列表：`{"nodes":[{"id","name","region","online","environment"}]}`。只有名称、出口地区（国家代码，未知时为空）、是否在线、是否为环境当前所用；没有地址和凭据。加 `?check=1` 先逐个检查一次 |
+| `GET /v1/credentials`、`GET /v1/credentials/{id}` | `secrets` 或 `egress` | 插件自己的凭据：`handle`、`id`、`label`、`kind`（`secret` 或 `network`）、`masked`（末 4 位）、`hosts`、`inject`、`node`、`node_state`（`environment`、`approved`、`revoked`）、`released`、`created`、`rotated` |
+| `PUT /v1/credentials/{id}` | `egress` | 建立或改名一个**仅网络**凭据：`{"label"}`。用于登录信息在环境里的账号（例如订阅制命令行工具），只为了给它绑定节点 |
+| `DELETE /v1/credentials/{id}` | `secrets` 或 `egress` | 插件删除自己的凭据和值 |
+| `POST /v1/secrets/request` | `secrets` | 请 Cage 打开「添加密钥」窗口，见下 |
+| `PUT /v1/credentials/{id}/node` | `egress` | 绑定节点：`{"node":"<节点 id>"}`，`""` 为跟随环境出口 |
+| `POST /v1/http` | `inject` | 代发请求：Cage 在电脑上填入密钥后发出，流式返回，见下 |
+| `POST /v1/secrets/{id}/release` | `release` | 拿到密钥本身：`{"handle","value"}` |
+| `POST /v1/oauth/login` | `oauth` | 由 Cage 完成订阅登录，见「订阅登录」 |
+| `POST /v1/credentials/{id}/browser` | `browser` | 在凭据自己的环境内浏览器里打开网址（官方命令行工具的登录），见「凭据的浏览器」 |
+| `POST /v1/credentials/{id}/netns` | `netns` | 准备凭据的专属网络，返回运行程序用的命令前缀，见下 |
+| `GET /v1/events` | `events` | Server-Sent Events，见下 |
+
+**添加与更换密钥**：`POST /v1/secrets/request`，请求体
+
+```json
+{ "id": "key-1", "label": "示例服务 1", "hint": "在控制台的 API Keys 页面复制",
+  "hosts": ["api.example.com"], "inject": { "type": "header", "name": "Authorization", "prefix": "Bearer " }, "node": "" }
+```
+
+- 调用会阻塞，直到你在工作台里保存或取消，最多 10 分钟；工作台不在前台时会发系统通知。插件只拿到 `{"handle","created"}`。
+- `id` 省略时由名称生成；`id` 已是密钥时是「更换」窗口：只换值，`hosts`、`inject`、`node` 不能改（省略或与原来相同）。更换会收回已有的交出许可。
+- `hosts` 最多 16 个，规则同上。不在清单 `secrets.hosts` 范围内的是「额外网站」：窗口里逐个列出、标明「不在插件声明范围内」，你必须逐个勾选，否则无法保存；额外网站不能用 `**.` 通配。见下文「额外网站」。
+- `inject` 决定密钥填在哪里，添加后固定，插件每次请求不能另选：`header`（`name`，可选 `prefix`，最多 32 个可见字符；不能是 `Host`、`Content-Length`、`Transfer-Encoding`、`Connection`、`Upgrade`、`TE`、`Trailer`、`Keep-Alive`、`Expect` 和 `Proxy-*`）、`query`（`name`，同名参数被替换，其他参数顺序不变）、`json`（`field`，请求体必须是 JSON 对象，最多 16 MiB）。
+- `node` 可选；插件还没用过这个节点时，在同一个窗口里一并确认。
+- 窗口里你可以改名称，可发往的网站和填入方式只能接受或取消。同一个插件同一时间只开一个窗口（否则返回 `busy`）。
+
+**代发请求（流式）**：`POST /v1/http`。请求头 `X-Plugin-Request` 是下面 JSON 的 base64url 编码（可不带填充）；请求体就是要发给服务商的内容，按原样流式转发，`header`、`query` 方式没有大小上限。
+
+```json
+{ "credential": "key-1", "method": "POST", "url": "https://api.example.com/v1/chat", "headers": { "Content-Type": "application/json", "Accept": "text/event-stream" }, "timeout": 600 }
+```
+
+- 只发 `https`，主机名和端口要同时符合这个密钥的 `hosts` 和清单当前的 `secrets.hosts`；IP 地址、本地名称、带用户名的地址一律拒绝。方法只能是 GET、HEAD、POST、PUT、PATCH、DELETE、OPTIONS。`timeout` 以秒计，1–3600，默认 300，含流式读取的全部时间。
+- 经凭据绑定的节点（或环境出口）发出，域名也经同一条路解析。**节点不可用时直接失败（`node_offline`），绝不改走环境出口。**
+- 插件给的 `Accept-Encoding`、`Range`、`If-Range` 不会转发：回应要完整、以明文检查是否含有密钥。压缩由 Cage 自己请求并在检查前解压；仍是压缩编码的回应（例如服务商主动返回的 `br`）不会交给插件，而是返回 `upstream_unreachable`。
+- 服务商的回应原样流回：状态码、响应头（去掉逐跳头和 `Set-Cookie`）、正文逐块转发，SSE 不会被攒批；带 `X-Plugin-Upstream: 1`。平台自己的错误不带它，而是带 `X-Plugin-Error: <错误码>` 和 JSON 错误体。不跟随重定向，3xx 原样返回。
+- 回应里出现的密钥值（请求头和正文）都被替换为 `[secret:<句柄>]`，不论它怎样写：检查时边读边解码，百分号编码（大小写均可，空格写成 `+` 或 `%20`）、JSON 的 `\uXXXX`（大小写均可，含代理对）、`\/` 及其他转义，混用也能认出。订阅令牌刷新重试后，旧令牌和新令牌都会被替换。`Content-Encoding` 只要有一个值不是 `identity` 就拒绝转发。
+- 插件断开连接时，对服务商的请求一并取消。同一插件最多同时 16 个代发请求。
+
+**交出密钥**：只有在命令行工具等必须拿到值本身时才用。每个密钥第一次交出时由你确认，确认窗口写明交出后在环境里可见；之后直到更换或你收回许可都不再询问。「密钥」页给交出过的密钥标上「环境内可见」。已经交出的值无法收回，请到服务商处作废。主机插件同样需要确认。凭据会记住当前的值「曾交出」（收回交出许可后仍然记住）；你在「密钥」页更换或撤销它、或插件请求更换或重新登录时，确认窗口都会提醒旧值曾经交给哪个插件（环境内插件时在环境内可见），在服务商处作废之前仍然有效。插件在添加密钥或登录时可以附上可选的 `console_url`（https 公开域名，不带用户名或密码），这时会有一个按钮在这台电脑的浏览器里打开服务商控制台，按钮上写明网站。换成新值后提醒清除；订阅令牌的自动刷新不算更换。从未交出过的凭据不会提醒。
+
+**订阅登录**：订阅制服务的令牌同样不进入环境。插件在清单里把 OAuth 登录方式写成数据：
+
+```json
+"oauth": [{ "id": "vendor", "title": "示例服务", "authorizeUrl": "https://auth.example.com/oauth/authorize", "tokenUrl": "https://auth.example.com/oauth/token",
+  "clientId": "app_123", "scopes": ["openid", "offline_access"], "redirect": { "host": "localhost", "port": 1455, "path": "/auth/callback" },
+  "authorizeParams": { "prompt": "login" }, "tokenFormat": "form" }]
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `authorizeUrl`、`tokenUrl` | 登录页与令牌地址，必须是 https 的公开域名 |
+| `clientId`、`clientSecret` | 客户端编号；`clientSecret` 只给自带公开密钥的桌面客户端用 |
+| `scopes` | 最多 32 个 |
+| `pkce` | 默认使用 PKCE（S256），写 `false` 才关闭 |
+| `redirect` | 回到电脑的地址：`host` 为 `localhost` 或 `127.0.0.1`，`port` 为 0（任意空闲端口）或服务商登记的 1024–65535 端口，`path` 以 `/` 开头 |
+| `authorizeParams` | 登录页的额外参数，最多 8 个，不能覆盖 `response_type`、`client_id`、`redirect_uri`、`state`、`code_challenge`、`code_challenge_method`、`scope` |
+| `tokenFormat` | 令牌请求的格式：`form`（默认）或 `json` |
+
+登录方式也可以不写进清单，而是随请求带上：`"inline_recipe": {…}`，字段和检查规则与 `platform.oauth` 完全相同，`id` 不能与清单里的重名。这时窗口把登录页和令牌地址的网站标为「不在插件声明范围内」、逐个勾选，并显示客户端编号；按插件和配方的哈希记住，配方变了会重新当作首次登录。刷新令牌时用凭据里保存的这份配方；重新登录时只给 `{"id","recipe"}` 即沿用它。
+
+`POST /v1/oauth/login`，请求体 `{"recipe","inline_recipe"?,"id"?,"label"?,"hosts":[...],"inject"?,"node"?}`：Cage 先在自己的窗口里列出登录服务的网站（首次登录这个方式时特别标出）、令牌可发往的网站和出口节点，你允许后在**环境内的 Cage 浏览器**里、用这个凭据**单独的资料**（Cookie 与存储互不共享，同一服务商的两个账号不会串号）打开登录页；凭据绑定了节点时，这个浏览器资料经该凭据的专属网络联网（与绑定节点的 Claude 账号授权同一套机制），登录页的出口就是节点；跟随环境出口的凭据则走环境出口。所有登录都必须使用 PKCE（S256），配方写 `"pkce": false` 会被拒绝，因为授权码会经过环境内的浏览器和监听程序。每个凭据的浏览器资料带一个随凭据生成的随机盐：同一 id 重新建立、或改绑到另一个节点或环境出口时都换成全新的资料，旧会话不会经别的出口重放；撤销凭据或卸载插件时，进行中的登录和打开页面立即结束。回调由环境里的监听程序在配方的回环端口接收（绑定节点时在同一个专属网络里），只接受回调路径和匹配的 `state`，收到一次即关闭，把 `code` 和 `state` 交回电脑；电脑再校验 `state`，并再次确认节点许可（登录期间被你收回就以 `node_not_approved` 失败，保存令牌时也不会恢复许可），再用只在电脑上的 PKCE 校验码经凭据的出口换取令牌，校验码和令牌都不进入环境。电脑放弃等待时关闭监听程序的标准输入，它立即退出。访问令牌和刷新令牌都存进密钥库，插件只拿到 `{"handle","created"}`。`inject` 默认是 `Authorization: Bearer`。之后用 `POST /v1/http` 和普通密钥一样发请求，可发往的网站和节点规则完全相同。访问令牌快到期，或服务商回答 401 时，Cage 在电脑上用刷新令牌换新令牌并重发一次（请求体不超过 16 MiB 时）；刷新失败返回 `relogin_required`，凭据标为「需要重新登录」，并发出 `credential` 事件 `relogin_required`，插件用同一个 `id` 再调用一次登录即可。刷新令牌永远不离开电脑；`release` 只交出访问令牌。环境不能建立专属网络时（例如远程主机），绑定节点的凭据无法登录（`not_supported`），绝不改用电脑上的浏览器；跟随环境出口的凭据照常可以登录。撤销凭据或卸载插件时，它的浏览器资料一并删除。
+
+**额外网站**：插件不必为了新的服务商发新版本。添加密钥或订阅登录时可以请求清单范围以外的网站，由你在 Cage 的窗口里逐个勾选同意；同意的网站按凭据保存（凭据里的 `extra_hosts`）。使用时目标必须符合凭据的网站，并且在清单范围内或是你同意过的额外网站。「密钥」页同样标出这些网站，可以单独撤销某一个（凭据只剩这一个网站时请撤销整个凭据）；撤销后插件收到 `credential` 事件 `host_withdrawn`。同意和撤销都记入使用记录（`extra_host_approved`、`extra_host_withdrawn`），插件详情页显示「用户额外允许的网站」的数量。外部 Agent 入口不能同意或撤销。更换密钥和重新登录沿用已保存的网站，不会新增额外网站。
+
+**凭据的浏览器**：官方命令行工具自己发起登录时，用 `POST /v1/credentials/{id}/browser`（`{"url"}`，需要 `browser` 能力，即声明 `egress`）在这个凭据的环境内浏览器资料里打开登录页，资料、专属网络和规则都与上面相同；同一专属网络里运行的命令行工具可以直接收到浏览器发往 `http://localhost:<端口>` 的回调。插件可以把命令行工具的 `BROWSER` 指向一个调用这个接口的小程序。可打开的地址：`https://` 公开域名，主机须在插件声明的范围内（`secrets.hosts` 或页面的 `openUrls`），否则由你在 Cage 的窗口里勾选「不在插件声明范围内」的网站后才打开，按插件和网站记住，可在「密钥」页撤销；以及带端口的 `http://localhost` 或 `http://127.0.0.1` 页面，**仅限绑定了节点的凭据**（只在它的专属网络里解析）；跟随环境出口的凭据打开这类地址会被拒绝（`url_not_allowed`），因为它们会是环境自己的服务。同意的网站按主机和端口记住。已知差距：只在打开页面时检查，页面之后在同一标签里跳转到别处不再检查。
+
+**专属网络**：`POST /v1/credentials/{id}/netns`（请求体 `{}`）返回
+
+```json
+{ "mode": "node", "node": "<节点 id>", "exec": ["/usr/local/lib/plugin-routes/run", "<路由 id>", "--"] }
+```
+
+把 `exec` 接在要运行的命令前面，例如 `subprocess.Popen(r["exec"] + ["tool", "login"])`。程序保留调用者的用户、环境变量、当前目录和标准输入输出，只是所有 TCP 连接和域名解析都经这个节点；其他 UDP 不通，IPv6 关闭，系统解析服务的套接字被屏蔽。命名空间没有通往环境出口的路，节点离线时连接失败，不会回落。凭据跟随环境出口时返回 `{"mode":"environment","exec":[]}`，直接运行即可。改绑节点后（收到 `rebound` 事件）请重新获取。同一插件同一时间只准备一个专属网络（否则返回 `busy`）；某个节点准备失败后 30 秒内直接返回 `node_offline`，不再尝试，以免拖慢 Claude 账号的专属网络。命名空间沿用 Claude 账号专属出口的同一套机制，以凭据自己的 id 建立，互不影响。
+
+**事件**：`GET /v1/events`（`Accept: text/event-stream`），每 15 秒一行 `: keep-alive`。
+
+```
+event: node
+data: {"node":"<节点 id>","online":false}
+
+event: credential
+data: {"handle":"main/key-1","change":"revoked"}
+
+event: lock
+data: {"locked":true}
+```
+
+`change` 取值：`revoked`、`rotated`、`rebound`、`released`、`unreleased`、`approval_revoked`、`relogin_required`、`host_withdrawn`。有事件流打开时，Cage 每 30 秒检查一次插件凭据绑定的节点；收到 `online: false` 时插件应改用下一个账号，Cage 自己不会改道。
+
+#### 错误码
+
+错误体为 `{"error":{"code","message"}}`，`message` 是给用户看的说明，请按 `code` 判断：
+
+| `code` | HTTP | 含义 |
+| --- | --- | --- |
+| `unauthorized` | 401 | 令牌缺失或失效（插件已重启） |
+| `not_supported` | 404 | 这台 Cage 没有这项能力，或清单没有声明 |
+| `bad_request` | 400 | 请求格式不对 |
+| `not_found` | 404 | 没有这个凭据（可能已被你撤销） |
+| `conflict` | 409 | id 已被另一种凭据占用 |
+| `host_not_allowed` | 403 | 目标不在这个凭据允许的网站里（不在它的网站中，或既不在清单范围内也不是你同意过的额外网站）；或额外网站没有勾选、用了 `**.` |
+| `url_not_allowed` | 403 | 不是 https、带用户名、IP 地址或本地名称 |
+| `node_not_found` | 404 | 没有这个节点 |
+| `node_not_approved` | 403 | 你拒绝或收回了这个插件使用这个节点 |
+| `node_offline` | 503 | 节点不可用，没有回落到环境出口 |
+| `egress_closed` | 503 | 环境出口本身关闭（环境未运行或网络检测未通过） |
+| `vault_locked` | 423 | Cage 已锁定，读不到密钥 |
+| `user_cancelled` | 409 | 你关闭了添加密钥的窗口 |
+| `user_denied` | 403 | 你拒绝交出密钥 |
+| `approval_timeout` | 408 | 没有在时限内回答 |
+| `busy` | 429 | 同时请求过多，或已有一个添加密钥的窗口 |
+| `too_large` | 413 | 请求过大 |
+| `upstream_unreachable` | 502 | 节点或出口正常，但连不上目标 |
+| `upstream_timeout` | 504 | 超过 `timeout` |
+| `netns_failed` | 500 | 专属网络建立失败 |
+| `relogin_required` | 403 | 订阅登录已失效且刷新失败，需要重新登录 |
+| `internal` | 500 | 其他错误 |
+
+#### 你看到的：「密钥」页
+
+设置里的「密钥」列出每个凭据：所属插件、名称、种类（密钥、仅网络、设置项）、密钥末 4 位、可发往的网站与填入方式、出口节点和是否在线、是否「环境内可见」。可以添加、更换、撤销、改出口、收回交出许可；还列出每个插件可以使用的节点（可收回，收回后绑定到它的凭据立即被切断）和最近 500 条使用记录（时间、插件、句柄、动作、目标网站、结果，不含密钥、路径、查询串或内容）。
+
+密钥值保存在 `plugin-vault.json`（随 Cage 账户加密，Windows 上再用 DPAPI 绑定到当前用户），只在 Cage 解锁时可读；其余信息在 `plugin-credentials.json`，使用记录在 `plugin-vault-usage.jsonl`。卸载插件时它的凭据、节点许可和值一并删除。插件返回给 Claude 或页面的任何内容中，8 个字符以上的密钥值（包括设置里的密钥、订阅登录的刷新令牌，以及它们的百分号编码和 JSON 转义形式）都会被替换为 `[secret:<句柄>]`。以 base64 等方式编码的二进制内容不在检查范围内。卸载插件时，它所有凭据的专属网络立即断开，还没回答的窗口一并关闭，之后不会再为它保存任何密钥。
+
 ### 工具的命名和说明
 
 工具的名称、标题和说明，以及参数和结果的名称与说明，都会发送给模型，所以只描述工具做什么。其中出现本产品的名字，或者「虚拟机」「客机」「VM」「guest」之类描述运行环境的词，插件会被拒绝加载。只给页面的工具也一样检查。工具返回的结果和错误信息同样会交给模型，请遵守同样的要求。
@@ -534,6 +722,7 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
 - 可以运行脚本，但没有工作台的身份，拿不到任何凭据。
 - 只能加载入口文件所在文件夹里的脚本、样式、图片和字体。脚本必须放在单独的文件里，不能写在 HTML 里；样式可以内联，图片可以用 `data:` 地址。
 - 不能联网，不能提交表单，不能再嵌套框架，不能使用 Worker 和 `eval`。需要的数据通过调用本插件的工具获得。
+- 可以播放自己提供的音频和视频，但只能来自 `data:` 地址或页面用自己的数据生成的 `blob:` 地址（例如把工具返回的 base64 内容转成 Blob 再 `URL.createObjectURL`），不能来自任何外部网址，也不能来自插件目录里的文件；连接仍然一律禁止（`connect-src 'none'`）。没有源的沙箱页面只能用自己手里的数据生成 Blob，所以这不会多出任何联网途径。`ui/initialize` 的结果里 `capabilities.media` 为 `true` 时表示支持（需要 `engines.cage` 至少为 `0.2.5`）。
 - 页面没有自己的源，所以 `localStorage`、`alert`、`window.open` 等都不可用。要保存状态请用 `ui/setState`，要提示用户请用 `ui/notify` 或 `ui/confirm`，要打开网址请用 `ui/openUrl`。
 - 文件按扩展名识别类型：`.html`、`.htm`、`.js`、`.mjs`、`.css`、`.json`、`.txt`、`.svg`、`.png`、`.jpg`、`.jpeg`、`.gif`、`.webp`、`.ico`、`.woff`、`.woff2`、`.ttf`、`.otf`、`.wasm`。其他扩展名的文件不会提供给页面。单个文件不超过 20 MiB。
 - 离开页面时页面会被关闭，下次打开时重新加载。需要保留的内容请用 `ui/setState` 保存。
@@ -544,7 +733,7 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
 当 Cage 部署在远程主机（包括云端 Linux 容器与远程 VM 主机）并通过桌面端 SSH 连接时：
 
 - **远程主机插件运行**：远程环境支持运行环境内插件（`guest`）、远程宿主机上的无头命令行/开发类主机插件（`host`）以及内置 `commands` 插件（仅作用于远程宿主机打开的项目目录，不触碰客户端反向共享目录）。
-- **自动增量同步**：连上并解锁远程主机后，桌面端会自动把本机兼容的插件同步到远程（单向增量：只新增和升级兼容版本，不删除远程单独安装的插件；不支持目标系统或无头服务器无法使用的屏幕/键鼠类插件会自动跳过）。更新覆盖时旧版本移入远程的 `plugins-removed/` 保留；本机授权（`host-grants.json`）与密钥（`plugin-secrets.json`）不会自动同步。
+- **自动增量同步**：连上并解锁远程主机后，桌面端会自动把本机兼容的插件同步到远程（单向增量：只新增和升级兼容版本，不删除远程单独安装的插件；不支持目标系统或无头服务器无法使用的屏幕/键鼠类插件会自动跳过）。更新覆盖时旧版本移入远程的 `plugins-removed/` 保留；本机授权（`host-grants.json`）与密钥（`plugin-vault.json`、`plugin-credentials.json`）不会自动同步。
 - **审批弹窗回流本机**：远程主机需要确认时，审批请求经加密连接传回当前桌面端，在你本机弹出系统原生确认窗口，并明确标出远程主机名称；离线且未授「始终允许」的请求按拒绝处理。
 - **本机插件反向共享**：对于只在你面前的电脑上可用的插件（如 `blender`、`desktop-control`），可在远程工作台的「插件设置 → 共享本机插件给当前远程」中按插件显式开启。开启后，远程环境内的 Claude 调用工具时会经 SSH 隧道传回你本机弹窗审批并执行；断开连接或关闭开关后立即收回，不留残留。
 - **扩展页面代理**：远程插件的沙箱页面经本机网关代理并由本机强制施加严格 CSP 与 `sandbox allow-scripts`，不透传远端 Cookie 或策略头。
@@ -553,13 +742,14 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
 
 | 方法 | 参数 | 结果 |
 | --- | --- | --- |
-| `ui/initialize` | `{"protocolVersion":1}` | `{"protocolVersion":1,"plugin","view","presentation":"page"或"floating","theme":{"scheme":"light"或"dark","tokens":{…}},"locale","state"}`。`locale` 为当前工作台界面语言 |
+| `ui/initialize` | `{"protocolVersion":1}` | `{"protocolVersion":1,"plugin","view","presentation":"page"或"floating","theme":{"scheme":"light"或"dark","tokens":{…}},"locale","state","capabilities":{"media":true}}`。`locale` 为当前工作台界面语言；`capabilities.media` 表示页面可以播放 `data:`/`blob:` 音视频（0.2.5 起） |
 | `tools/list` | 无 | `{"tools":[{"name","description","inputSchema"}]}` |
 | `tools/call` | `{"name","arguments":{…}}` | MCP 的调用结果：`{"content":[…],"structuredContent"?,"isError"?}`。工具名不超过 200 个字符 |
 | `ui/openUrl` | `{"url"}` | `{}`。地址必须匹配清单的 `openUrls`，不超过 4096 个字符，在应用的内置浏览器里打开 |
 | `ui/confirm` | `{"title","message","confirmLabel"?,"danger"?}` | `{"confirmed":true或false}`。标题不超过 200 个字符，正文不超过 2000，按钮文字不超过 40 |
 | `ui/copy` | `{"text"}` | `{}`。不超过 64 KiB |
 | `ui/notify` | `{"message","tone"?:"info"或"error"}` | `{}`。不超过 500 个字符 |
+| `ui/requestSecret` | 与 `POST /v1/secrets/request` 相同的对象，见「密钥与节点出口」 | `{"handle","created"}`。Cage 弹出自己的「添加密钥」窗口，值只在这个窗口里输入，页面拿不到。用户取消返回 -32001，超出清单范围等返回 -32002，`error.data.code` 是平台错误码。需要清单声明 `platform.secrets` |
 | `ui/setState` | `{"state":<任意 JSON>}` | `{}`。序列化后不超过 64 KiB，超过时返回 -32002。下次 `ui/initialize` 时在 `state` 里取回。状态保存在当前窗口，不跨设备同步 |
 | `ui/resize` | `{"width"?,"height"?}` | 调整 `floating` 浮窗的宽高（宽度钳位到 `220`–`720`，高度钳位到 `80`–`720`，并返回生效的尺寸）；非浮窗视图仅校验并返回钳位值 |
 

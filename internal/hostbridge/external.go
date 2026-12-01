@@ -297,6 +297,10 @@ type External struct {
 	// CallHook, if set, wraps each of the model's calls once approved; next
 	// makes the call itself.
 	CallHook CallHook
+	// Redact, if set, replaces secret values in everything the plugin
+	// returns: results and errors of every call, the model's and its page's,
+	// and prompts. It is applied whichever side the plugin runs on.
+	Redact func(string) string
 
 	mu      sync.Mutex
 	session *mcp.ClientSession
@@ -850,8 +854,29 @@ func (e *External) handOff(approval *pendingApproval, name string, arguments jso
 	return result, nil
 }
 
-// run calls the tool, starting the plugin's program again once if it is gone.
+// run calls the tool and redacts what it returns.
 func (e *External) run(ctx context.Context, name string, arguments json.RawMessage, fromView bool) (*mcp.CallToolResult, error) {
+	result, err := e.runSession(ctx, name, arguments, fromView)
+	if e.Redact != nil {
+		MapResultText(result, e.Redact)
+		err = redactError(err, e.Redact)
+	}
+	return result, err
+}
+
+// redactError is err with its text changed, keeping what it wraps.
+func redactError(err error, change func(string) string) error {
+	if err == nil {
+		return nil
+	}
+	if text := change(err.Error()); text != err.Error() {
+		return scrubbedError{text, err}
+	}
+	return err
+}
+
+// runSession calls the tool, starting the plugin's program again once if it is gone.
+func (e *External) runSession(ctx context.Context, name string, arguments json.RawMessage, fromView bool) (*mcp.CallToolResult, error) {
 	params := &mcp.CallToolParams{Name: name}
 	if len(arguments) > 0 {
 		params.Arguments = arguments
@@ -940,7 +965,13 @@ func (e *External) getPrompt(ctx context.Context, name string, arguments map[str
 		result, err = session.GetPrompt(ctx, params)
 	}
 	if err != nil {
+		if e.Redact != nil {
+			err = redactError(err, e.Redact)
+		}
 		return nil, err
+	}
+	if e.Redact != nil {
+		mapPromptText(result, e.Redact)
 	}
 	if _, found := CheckPromptResultWording(result); found {
 		return nil, fmt.Errorf("prompt %s returned wording that cannot be shown", name)
@@ -1031,6 +1062,8 @@ type LoadOptions struct {
 	// CallHooks wrap the model's calls to the named plugins; see
 	// External.CallHook.
 	CallHooks map[string]CallHook
+	// Redact, if set, is given to every plugin; see External.Redact.
+	Redact func(string) string
 }
 
 // LoadPlugins starts every plugin found in the subdirectories of dir that
@@ -1078,7 +1111,7 @@ func LoadPlugins(ctx context.Context, dir string, options LoadOptions) ([]*Exter
 		if options.GuestOnly && manifest.Kind != KindGuest {
 			continue
 		}
-		plugin := &External{Manifest: manifest, Dir: path, ProjectDir: options.ProjectDir, CheckProject: options.CheckProject, Approve: approve, Jobs: options.Jobs, CallHook: options.CallHooks[manifest.Name]}
+		plugin := &External{Manifest: manifest, Dir: path, ProjectDir: options.ProjectDir, CheckProject: options.CheckProject, Approve: approve, Jobs: options.Jobs, CallHook: options.CallHooks[manifest.Name], Redact: options.Redact}
 		if manifest.Kind != KindGuest {
 			// A plugin inside the environment never sees this computer's
 			// details, and must never get them back from a placeholder.

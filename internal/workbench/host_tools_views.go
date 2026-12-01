@@ -197,7 +197,10 @@ func (s *Server) servePluginView(w http.ResponseWriter, r *http.Request) {
 	header := w.Header()
 	header.Del("X-Frame-Options")
 	header.Set("Content-Security-Policy", "default-src 'none'; script-src "+own+"; style-src "+own+" 'unsafe-inline'; img-src "+own+
-		" data:; font-src "+own+"; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors "+s.origin+
+		// Audio and video only from what the page builds itself: data: and
+		// blob: addresses, which an opaque origin makes from its own data.
+		// No address of anywhere else, and still no connections.
+		" data:; media-src data: blob:; font-src "+own+"; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors "+s.origin+
 		// Never an origin of this workbench, however the page comes to be
 		// loaded: not only when the frame around it says so.
 		"; sandbox allow-scripts")

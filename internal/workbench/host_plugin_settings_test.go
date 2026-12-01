@@ -71,7 +71,7 @@ func TestPluginSettingsAreKeptAndGiven(t *testing.T) {
 		t.Fatalf("env %q: %v", env, err)
 	}
 	// The secret is stored sealed, and never shown.
-	for _, name := range []string{pluginSettingsFile, pluginSecretsFile} {
+	for _, name := range []string{pluginSettingsFile, pluginVaultFile} {
 		data, err := os.ReadFile(filepath.Join(s.profile, name))
 		if err != nil || strings.Contains(string(data), "tok'en") {
 			t.Fatalf("%s holds the secret in the clear: %v", name, err)
@@ -149,7 +149,7 @@ func TestGuestPluginSecretsNeedConsent(t *testing.T) {
 	if err := s.savePluginSettings("notes", values, false); err == nil {
 		t.Fatal("a secret was given to a plugin inside the environment without consent")
 	}
-	if _, err := os.Stat(filepath.Join(s.profile, pluginSecretsFile)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(s.profile, pluginVaultFile)); !os.IsNotExist(err) {
 		t.Fatal("the secret was stored without consent")
 	}
 	if err := s.savePluginSettings("notes", values, true); err != nil {

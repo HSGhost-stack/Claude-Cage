@@ -49,7 +49,7 @@ func sameStrings(a, b []string) bool {
 // nothing to carry.
 func grantsCarry(before *hostbridge.Manifest, after hostbridge.Manifest) bool {
 	return before != nil && before.Kind == after.Kind && sameStrings(before.Permissions, after.Permissions) &&
-		!slices.Contains(after.Permissions, "network")
+		!slices.Contains(after.Permissions, "network") && sameStrings(before.PlatformShape(), after.PlatformShape())
 }
 
 // settingsShape is what decides whether values entered for a plugin's
@@ -94,6 +94,9 @@ func devSurfaceChanges(before, after hostbridge.Manifest) []string {
 	}
 	if !sameStrings(desktopApps(before), desktopApps(after)) {
 		changes = append(changes, "desktopApps")
+	}
+	if !sameStrings(before.PlatformShape(), after.PlatformShape()) {
+		changes = append(changes, "platform")
 	}
 	if before.IsProxy() || after.IsProxy() {
 		changes = append(changes, "proxy")

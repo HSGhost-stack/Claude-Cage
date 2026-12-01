@@ -54,14 +54,16 @@ const text = (value, limit = 2000) => typeof value === "string" && value.length 
 // use the workbench's own dialogs, browser, clipboard and storage.
 export function createPluginViewHost({
   plugin, view, openUrls = [], hasServer = true, presentation = "page",
-  call, confirm, openUrl, copy, notify, loadState, saveState, resize, theme, locale = "zh-CN",
+  call, confirm, openUrl, copy, notify, loadState, saveState, resize, theme, locale = "zh-CN", requestSecret,
 }) {
   let initialized = false, running = 0;
   const methods = {
     "ui/initialize": params => {
       if (params?.protocolVersion !== PROTOCOL_VERSION) throw new ProtocolError(ERRORS.invalidParams, "unsupported protocolVersion");
       initialized = true;
-      return { protocolVersion: PROTOCOL_VERSION, plugin, view, presentation, theme: theme(), locale, state: loadState() ?? null };
+      // media: the page may play audio and video it builds itself, from data:
+      // or blob: addresses made from its own data; never from elsewhere.
+      return { protocolVersion: PROTOCOL_VERSION, plugin, view, presentation, theme: theme(), locale, state: loadState() ?? null, capabilities: { media: true } };
     },
     "tools/list": async () => {
       if (!hasServer) throw new ProtocolError(ERRORS.unavailable, "this page has no server");
@@ -95,6 +97,19 @@ export function createPluginViewHost({
         throw new ProtocolError(ERRORS.invalidParams, "message is expected");
       notify(params.message, params.tone || "info");
       return {};
+    },
+    // The page asks for a secret; Cage's own window takes the value, and the
+    // page gets only the handle.
+    "ui/requestSecret": async params => {
+      if (!object(params) || params.label !== undefined && typeof params.label !== "string" || params.hint !== undefined && typeof params.hint !== "string")
+        throw new ProtocolError(ERRORS.invalidParams, "a secret request object is expected");
+      if (typeof requestSecret !== "function") throw new ProtocolError(ERRORS.notAllowed, "secrets are not available to this page");
+      const reply = await requestSecret(params);
+      if (reply?.error) {
+        const code = ["user_cancelled", "user_denied", "approval_timeout"].includes(reply.error.code) ? ERRORS.denied : ERRORS.notAllowed;
+        throw new ProtocolError(code, reply.error.message || "the secret was not added", { code: reply.error.code });
+      }
+      return { handle: reply.handle, created: Boolean(reply.created) };
     },
     "ui/setState": params => {
       if (!object(params) || !("state" in params)) throw new ProtocolError(ERRORS.invalidParams, "state is expected");

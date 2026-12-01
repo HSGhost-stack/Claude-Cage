@@ -68,6 +68,10 @@ func testServer(t *testing.T) *Server {
 	account.setKey(make([]byte, 32))
 	s := &Server{account: account, profile: profile, configPath: path, origin: "http://localhost:17777", token: strings.Repeat("a", 64), session: strings.Repeat("b", 64), preferences: Preferences{Keyboard: "mac"}}
 	t.Cleanup(func() {
+		// Background work a test started (the plugin apps' account
+		// monitor) stops before the next test changes what it reads.
+		s.beginClose()
+		s.monitors.Wait()
 		s.controlSession.close()
 		account.lock()
 	})

@@ -451,6 +451,11 @@ func (s *Server) workspaceControlPluginEnv(control *workspaceControlBridge) func
 		if err != nil {
 			return nil, err
 		}
+		platformEnv, _, err := s.pluginPlatformEnv(manifest)
+		if err != nil {
+			return nil, err
+		}
+		env = append(env, platformEnv...)
 		if control != nil && manifest.Name == workspaceControlPlugin && manifest.Kind == hostbridge.KindHost {
 			env = append(env,
 				"WORKSPACE_CONTROL_URL="+control.URL(),
