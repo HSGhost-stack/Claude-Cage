@@ -298,7 +298,7 @@ func TestHostCLIRequiresLocalProof(t *testing.T) {
 func TestHostCLIConsoleFiltersAcrossFrames(t *testing.T) {
 	var p cliScreen
 	var got []byte
-	for _, chunk := range [][]byte{[]byte("开\x1b]52;"), []byte("c;QQ==\x1b"), []byte("\\始\x1b[38;5;12m"), []byte("X\x1b[6n"), []byte("\x1bPblocked\x1b\\")} {
+	for _, chunk := range [][]byte{[]byte("开\x1b]52;"), []byte("c;?\x1b"), []byte("\\始\x1b[38;5;12m"), []byte("X\x1b[6n"), []byte("\x1bPblocked\x1b\\")} {
 		got = append(got, p.filter(chunk, false)...)
 	}
 	if string(got) != "开始\x1b[38;5;12mX\x1b[6n" {
@@ -343,6 +343,8 @@ func TestHostCLIConsoleForwardsStatusAndTitles(t *testing.T) {
 	blocked := "\x1b]7501;state=blocked:kind=permission:app=claude-code:msg=" + message + "\x07"
 	full := "\x1b]2;" + strings.Repeat("长", (cliOSCLimit-2)/3) + "\x07"
 	long := "\x1b]2;" + strings.Repeat("长", (cliOSCLimit-2)/3+1) + "\x07"
+	clipboard := "\x1b]52;c;" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("a"), cliClipboardLimit)) + "\x07"
+	oversized := "\x1b]52;c;" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("a"), cliClipboardLimit+1)) + "\x07"
 	for _, test := range []struct {
 		name    string
 		chunks  []string
@@ -366,7 +368,15 @@ func TestHostCLIConsoleForwardsStatusAndTitles(t *testing.T) {
 		{"icon name", []string{"\x1b]1;x\x07c"}, false, "c"},
 		{"no parameter", []string{"\x1b]0\x07c"}, false, "c"},
 		{"hyperlink", []string{"\x1b]8;;https://example.test\x07c"}, false, "c"},
-		{"clipboard", []string{"\x1b]52;c;QQ==\x07c"}, false, "c"},
+		{"clipboard write", []string{"\x1b]52;c;5aSN5Yi2\x07c"}, false, "\x1b]52;c;5aSN5Yi2\x07c"},
+		{"split clipboard write", []string{"\x1b]5", "2;;QQ", "==\x9cc"}, false, "\x1b]52;;QQ==\x1b\\c"},
+		{"maximum clipboard write", []string{clipboard}, false, clipboard},
+		{"oversized clipboard write", []string{oversized + "c"}, false, "c"},
+		{"clipboard write in history", []string{"\x1b]52;c;QQ==\x07c"}, true, "c"},
+		{"clipboard query", []string{"\x1b]52;c;?\x07c"}, false, "c"},
+		{"primary selection", []string{"\x1b]52;p;QQ==\x07c"}, false, "c"},
+		{"clipboard invalid base64", []string{"\x1b]52;c;QQ=\x07c"}, false, "c"},
+		{"clipboard invalid UTF-8", []string{"\x1b]52;c;/w==\x07c"}, false, "c"},
 		{"colour query", []string{"\x1b]11;?\x07c"}, false, "c"},
 	} {
 		var p cliScreen
