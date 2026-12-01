@@ -351,6 +351,26 @@ class DesktopDownloadsDirectoryTests(unittest.TestCase):
         self.assertEqual(manager.resolve_open(str(link)), {'path': str(link)})
         self.assertEqual(manager.resolve_open('/etc/passwd'), {'path': '/etc/passwd'})
 
+    @unittest.skipUnless(sys.platform == 'linux', 'writer detection uses the guest kernel')
+    def test_reveal_waits_for_writer_to_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / 'home'
+            folder = home / 'Downloads'
+            folder.mkdir(parents=True)
+            workspace = Path(tmp) / 'shared'
+            workspace.mkdir()
+            manager = downloads.Downloads(Path(tmp) / 'private', str(workspace), copy.copy_to_workspace, home_dir=home)
+            target = folder / 'slides.pptx'
+            with target.open('wb') as output:
+                output.write(b'first')
+                output.flush()
+                with self.assertRaisesRegex(ValueError, '稍后重试'):
+                    manager.resolve_open(str(target))
+                self.assertEqual(manager.snapshot(), [])
+                output.write(b' second')
+            result = manager.resolve_open(str(target))
+            self.assertEqual(Path(result['path']).read_bytes(), b'first second')
+
     @unittest.skipUnless(sys.platform == 'linux', 'inotify user Downloads watcher runs on Linux')
     def test_user_downloads_watcher_auto_publishes_and_deduplicates(self):
         root = Path(tempfile.mkdtemp(prefix='cage-watch-dl-'))

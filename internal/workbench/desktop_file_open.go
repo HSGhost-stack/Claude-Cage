@@ -79,26 +79,30 @@ func resolveProjectFilePath(guest string, projects []string) (string, error) {
 }
 
 func resolveDownloadDirFilePath(guest, envDir string) (string, bool, error) {
-	if envDir == "" {
+	if envDir == "" || !pathpkg.IsAbs(guest) || pathpkg.Clean(guest) != guest || strings.ContainsAny(guest, "\x00\\") {
 		return "", false, nil
 	}
-	if !pathpkg.IsAbs(guest) || pathpkg.Clean(guest) != guest || strings.ContainsAny(guest, "\x00\\") {
+	physical, err := paths.Resolve(envDir)
+	if err != nil {
 		return "", false, nil
 	}
-	candidates := []string{filepath.Join(envDir, "Downloads")}
-	if resolved, err := paths.Resolve(envDir); err == nil && !paths.Equal(paths.Host(resolved), paths.Host(envDir)) {
-		candidates = append(candidates, filepath.Join(resolved, "Downloads"))
-	}
-	for _, dir := range candidates {
-		target, matched, err := resolveFileWithinRoot(
-			guest,
-			dir,
-			"文件指向下载目录之外，无法打开",
-			"只能打开下载目录中的普通文件或文件夹",
-		)
-		if matched {
-			return target, true, err
+	root := filepath.Join(physical, "Downloads")
+	for _, spelling := range []string{filepath.Join(envDir, "Downloads"), root} {
+		guestRoot := guestPath(spelling)
+		if guest != guestRoot && !strings.HasPrefix(guest, guestRoot+"/") {
+			continue
 		}
+		target, err := paths.Resolve(filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(guest, guestRoot))))
+		if err != nil {
+			return "", true, errors.New("文件已移动、删除或无法访问")
+		}
+		// Anchor the grant to the environment. Downloads itself is guest-writable
+		// and can have been replaced since the file was published.
+		relative, err := filepath.Rel(root, target)
+		if err != nil || (relative != "." && !filepath.IsLocal(relative)) {
+			return "", true, errors.New("文件指向下载目录之外，无法打开")
+		}
+		return target, true, nil
 	}
 	return "", false, nil
 }
@@ -116,33 +120,34 @@ func safeDownloadOpenTarget(target string) (string, string, error) {
 	return target, "reveal", nil
 }
 
-func (s *Server) resolveDesktopDownloadOpen(ctx context.Context, downloadID, guest string, directory bool) (string, string, error) {
+func (s *Server) resolveDesktopDownloadOpen(downloadID, guest string, directory bool) (string, string, error) {
 	if !browserFileID.MatchString(downloadID) {
 		return "", "", errors.New("下载标识无效")
 	}
-	saved, err := s.downloadInfo(ctx, downloadID)
-	if err != nil {
-		return "", "", err
-	}
-	if saved.State != "saved" || saved.Path == "" {
-		return "", "", errors.New("文件尚未保存完成，请稍后重试")
-	}
-	if file, openErr := openDownloadedFile(saved.Path); openErr == nil {
-		file.Close()
-		return saved.Path, "reveal", nil
-	}
-	if directory {
-		parent := filepath.Clean(filepath.Dir(saved.Path))
-		if resolvedParent, resolveErr := paths.Resolve(parent); resolveErr == nil && paths.Equal(paths.Host(filepath.Clean(resolvedParent)), paths.Host(parent)) {
-			if info, statErr := os.Stat(resolvedParent); statErr == nil && info.IsDir() {
-				return resolvedParent, "open", nil
+	if saved, err := readSavedDownload(s.profile, downloadID); err == nil {
+		if file, openErr := openDownloadedFile(saved.Path); openErr == nil {
+			file.Close()
+			return saved.Path, "reveal", nil
+		}
+		if directory {
+			parent := filepath.Dir(saved.Path)
+			if resolved, err := paths.Resolve(parent); err == nil && paths.Equal(paths.Host(resolved), paths.Host(parent)) {
+				if info, err := os.Stat(resolved); err == nil && info.IsDir() {
+					return resolved, "open", nil
+				}
 			}
 		}
 	}
-	if resolved, matched, resolveErr := resolveDownloadDirFilePath(guest, s.environmentDir()); matched && resolveErr == nil {
-		return safeDownloadOpenTarget(resolved)
+	// The publishing Desktop already supplied its staged path in the claim.
+	// This also works before the first downloads poll creates a local receipt.
+	target, matched, err := resolveDownloadDirFilePath(guest, s.environmentDir())
+	if err != nil {
+		return "", "", err
 	}
-	return "", "", errors.New("文件已移动、删除或无法访问")
+	if !matched {
+		return "", "", errors.New("文件已移动、删除或无法访问")
+	}
+	return safeDownloadOpenTarget(target)
 }
 
 func (s *Server) desktopFileOpenAction(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +190,7 @@ func (s *Server) desktopFileOpenAction(w http.ResponseWriter, r *http.Request) {
 	} else if action != "open" && action != "reveal" {
 		err = errors.New("文件打开操作无效")
 	} else if downloadID != "" {
-		target, action, err = s.resolveDesktopDownloadOpen(ctx, downloadID, guest, directory)
+		target, action, err = s.resolveDesktopDownloadOpen(downloadID, guest, directory)
 	} else if resolved, matched, resolveErr := resolveDownloadDirFilePath(guest, s.environmentDir()); matched {
 		target, err = resolved, resolveErr
 		if err == nil {

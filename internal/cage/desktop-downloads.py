@@ -24,8 +24,11 @@ TEMP_SUFFIXES = ('.crdownload', '.part', '.tmp', '.download', '.opdownload')
 
 
 def valid_name(name):
-    return (isinstance(name, str) and bool(name) and len(name.encode()) <= 255
-            and name not in ('.', '..') and not re.search(r'[/\\\x00-\x1f]', name))
+    try:
+        return (isinstance(name, str) and bool(name) and len(name.encode()) <= 255
+                and name not in ('.', '..') and not re.search(r'[/\\\x00-\x1f]', name))
+    except UnicodeEncodeError:
+        return False
 
 
 def _is_temp_download_name(name):
@@ -89,29 +92,33 @@ def target_writer_state(path):
         # Symlinks (ELOOP) or unreadable entries are handed to save() to fail cleanly.
         return 'invalid'
     try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            return 'invalid'
-        sigio = getattr(signal, 'SIGIO', None)
-        can_lease = (fcntl is not None and sigio is not None
-                     and signal.getsignal(sigio) != signal.SIG_DFL)
-        if can_lease:
-            setlease = getattr(fcntl, 'F_SETLEASE', 1024)
-            try:
-                fcntl.fcntl(fd, setlease, fcntl.F_RDLCK)
-                try:
-                    fcntl.fcntl(fd, setlease, fcntl.F_UNLCK)
-                except OSError:
-                    pass
-                return 'closed'
-            except OSError as error:
-                if error.errno == errno.EAGAIN:
-                    return 'open'
-                if error.errno not in (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP, errno.EPERM, errno.EACCES):
-                    raise
-        return 'open' if _proc_has_open_writer(info.st_dev, info.st_ino) else 'closed'
+        return _writer_state(fd)
     finally:
         os.close(fd)
+
+
+def _writer_state(fd):
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        return 'invalid'
+    sigio = getattr(signal, 'SIGIO', None)
+    can_lease = (fcntl is not None and sigio is not None
+                 and signal.getsignal(sigio) != signal.SIG_DFL)
+    if can_lease:
+        setlease = getattr(fcntl, 'F_SETLEASE', 1024)
+        try:
+            fcntl.fcntl(fd, setlease, fcntl.F_RDLCK)
+            try:
+                fcntl.fcntl(fd, setlease, fcntl.F_UNLCK)
+            except OSError:
+                pass
+            return 'closed'
+        except OSError as error:
+            if error.errno == errno.EAGAIN:
+                return 'open'
+            if error.errno not in (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP, errno.EPERM, errno.EACCES):
+                raise
+    return 'open' if _proc_has_open_writer(info.st_dev, info.st_ino) else 'closed'
 
 
 class Downloads:
@@ -200,19 +207,32 @@ class Downloads:
             os.close(parent)
         return os.path.join(self.workspace, 'Downloads')
 
-    def _is_exportable_user_path(self, candidate):
+    def _open_user_file(self, candidate):
         try:
             rel = candidate.relative_to(self.home_dir)
         except ValueError:
-            return False
-        if not rel.parts or not valid_name(candidate.name):
-            return False
-        if any(part.startswith('.') for part in rel.parts):
-            try:
-                candidate.relative_to(self.directory.resolve())
-            except ValueError:
-                return False
-        return True
+            return None
+        if (not rel.parts or any(part.startswith('.') for part in rel.parts)
+                or not valid_name(candidate.name) or _is_temp_download_name(candidate.name)):
+            return None
+        # Keep each parent pinned while opening its child. A directory rename
+        # during publication or retry cannot redirect this read through a link.
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        parent = os.open(self.home_dir, flags)
+        try:
+            home_dev = os.fstat(parent).st_dev
+            for part in rel.parts[:-1]:
+                child = os.open(part, flags, dir_fd=parent)
+                os.close(parent)
+                parent = child
+            fd = os.open(rel.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        finally:
+            os.close(parent)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_dev != home_dev or info.st_size > LIMIT:
+            os.close(fd)
+            return None
+        return fd
 
     def _match_user_record_locked(self, path, fingerprint):
         for item in reversed(list(self.records.values())):
@@ -226,17 +246,16 @@ class Downloads:
 
     def _publish_user_file(self, candidate, auto_prompt=True):
         path = str(candidate)
-        if not self._is_exportable_user_path(candidate):
-            return None
         try:
-            home_dev = os.stat(self.home_dir).st_dev
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            fd = self._open_user_file(candidate)
         except OSError:
             return None
+        if fd is None:
+            return None
         try:
+            if _writer_state(fd) != 'closed':
+                raise ValueError('文件尚未保存完成，请稍后重试')
             info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_dev != home_dev or info.st_size > LIMIT:
-                return None
             fingerprint = _stat_fingerprint(info)
             with self.lock:
                 existing = self._match_user_record_locked(path, fingerprint)
@@ -244,6 +263,8 @@ class Downloads:
                     self._wait_for_item(existing)
                     if existing['state'] == 'saved':
                         return existing
+                    if existing['state'] in ('downloading', 'saving'):
+                        raise ValueError('文件尚未保存完成，请稍后重试')
                 if sum(item['state'] in ('downloading', 'saving') for item in self.records.values()) >= 50:
                     raise ValueError('同时下载的文件过多，请等待下载完成')
                 key = str(uuid.uuid4())
@@ -392,7 +413,6 @@ class Downloads:
         if stat.S_ISLNK(info.st_mode):
             return {'path': path}
         candidate = Path(path).resolve()
-        resolved_path = str(candidate)
         if stat.S_ISDIR(info.st_mode):
             try:
                 home_dev = os.stat(self.home_dir).st_dev
@@ -419,17 +439,6 @@ class Downloads:
                     return {'path': path}
             return {'path': path}
         if stat.S_ISREG(info.st_mode):
-            fingerprint = _stat_fingerprint(info)
-            with self.lock:
-                existing = self._match_user_record_locked(resolved_path, fingerprint)
-                if existing is not None:
-                    self._wait_for_item(existing)
-                    if existing['state'] == 'saved':
-                        return {
-                            'path': existing['path'],
-                            'download_id': existing['id'],
-                            'directory': False,
-                        }
             published = self._publish_user_file(candidate, auto_prompt=False)
             if published is not None and published['state'] == 'saved':
                 return {
@@ -531,11 +540,19 @@ class Downloads:
     def save(self, item):
         try:
             with self.copy_lock:
-                source = os.open(self.source(item), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                if item.get('sourcePath'):
+                    source = self._open_user_file(self.source(item))
+                    if source is None:
+                        raise ValueError('下载源文件无效')
+                else:
+                    source = os.open(self.source(item), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
                 try:
                     info = os.fstat(source)
                     if not stat.S_ISREG(info.st_mode):
                         raise ValueError('下载源文件无效')
+                    if item.get('sourcePath') and (_stat_fingerprint(info) != item['sourceStat']
+                                                   or _writer_state(source) != 'closed'):
+                        raise ValueError('下载源文件已变化，请从原应用重新保存')
                     result = self.copier(source, info.st_size, self.workspace, item['sourceName'])
                 finally:
                     os.close(source)
