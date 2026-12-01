@@ -3839,5 +3839,7 @@
   "保存会重启 Cage 环境并中断运行中的终端和任务。项目文件和浏览器资料会保留。": "儲存會重新啟動 Cage 環境並中斷執行中的終端機和工作。專案檔案和瀏覽器資料會保留。",
   "恢复上次主机名修改": "復原上次主機名稱修改",
   "当前主机名为 {0}。": "目前的主機名稱為 {0}。",
-  "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。": "系統的 WDAC 或 AppLocker 原則將 Windows PowerShell 限制為受限語言模式（ConstrainedLanguage），無法安裝更新，原應用程式已保留。請聯絡裝置管理員調整原則後重試。"
+  "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。": "系統的 WDAC 或 AppLocker 原則將 Windows PowerShell 限制為受限語言模式（ConstrainedLanguage），無法安裝更新，原應用程式已保留。請聯絡裝置管理員調整原則後重試。",
+  "环境目录已不存在": "環境目錄已不存在",
+  "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "這台電腦上的登入狀態還在。請選擇一個還在的本機資料夾，Cage 會在那裡重新建立環境。原來的環境資料無法復原。"
 }

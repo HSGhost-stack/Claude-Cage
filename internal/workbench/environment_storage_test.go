@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -146,13 +147,31 @@ func TestDeletedStorageDirectoryCanBeReplaced(t *testing.T) {
 	if err := os.RemoveAll(target); err != nil {
 		t.Fatal(err)
 	}
+	statusBody := func() string {
+		t.Helper()
+		r := request(s, "GET", "/api/status", s.origin, "", true)
+		if r.Code != http.StatusOK {
+			t.Fatalf("status %d %s", r.Code, r.Body.String())
+		}
+		return r.Body.String()
+	}
+	// A status poll must not take the storage lock or discover the deletion itself.
+	if strings.Contains(statusBody(), `"storage_missing":true`) {
+		t.Fatal("status polled the disk for a deleted environment folder")
+	}
+	s.cacheDeletedStorage()
+	if body := statusBody(); !strings.Contains(body, `"storage_missing":true`) || !strings.Contains(body, moved.Directory) {
+		t.Fatal("startup cache hid the deleted environment folder", body)
+	}
+	if err := s.startEnvironment(false); !errors.Is(err, cage.ErrStorageMissing) {
+		t.Fatalf("start did not fail because the folder is gone: %v", err)
+	}
+	if body := statusBody(); !strings.Contains(body, `"storage_missing":true`) || !strings.Contains(body, moved.Directory) {
+		t.Fatal("start failure did not keep the deleted folder visible", body)
+	}
 	code, gone, raw := query()
 	if code != http.StatusOK || !gone.Missing || gone.Directory != moved.Directory || gone.HasEnvironment || !strings.Contains(gone.Error, "已不存在") {
 		t.Fatal("deleted storage hid the location from settings", code, raw)
-	}
-	status := request(s, "GET", "/api/status", s.origin, "", true)
-	if status.Code != http.StatusOK || !strings.Contains(status.Body.String(), `"storage_missing":true`) || !strings.Contains(status.Body.String(), moved.Directory) {
-		t.Fatal("status hid the deleted environment folder", status.Code, status.Body.String())
 	}
 	next := filepath.Join(t.TempDir(), "New CageData")
 	if job := write(map[string]any{"directory": next, "previous": gone.Directory, "migrate": false}); job.Error == "" {
@@ -180,6 +199,9 @@ func TestDeletedStorageDirectoryCanBeReplaced(t *testing.T) {
 	real, err := filepath.EvalSymlinks(next)
 	if code != http.StatusOK || err != nil || replaced.Directory != real || replaced.Missing || replaced.Backup != "" {
 		t.Fatal("replacement location", code, raw, err)
+	}
+	if strings.Contains(statusBody(), `"storage_missing":true`) {
+		t.Fatal("replaced folder still reported missing")
 	}
 	if err := s.prepareEnvironment(); err != nil {
 		t.Fatal(err)

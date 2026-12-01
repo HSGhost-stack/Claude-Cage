@@ -109,7 +109,7 @@ function Initialization({ initial, onComplete }) {
     if (storageRedirected.current || !storage?.location?.missing) return;
     storageRedirected.current = true;
     setStep("system");
-  }, [storage]);;
+  }, [storage]);
 
   useEffect(() => {
     alive.current = true;

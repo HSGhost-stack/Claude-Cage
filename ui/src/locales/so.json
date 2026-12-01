@@ -3839,5 +3839,7 @@
   "保存会重启 Cage 环境并中断运行中的终端和任务。项目文件和浏览器资料会保留。": "Kaydintu waxay dib u bilaabaysaa deegaanka Cage waxayna joojinaysaa terminalada iyo hawlaha socda. Faylasha mashruuca iyo xogta biraawsarka waa la haynayaa.",
   "恢复上次主机名修改": "Soo celi beddelkii u dambeeyay ee magaca martida loo yahay",
   "当前主机名为 {0}。": "Magaca martida loo yahay hadda waa {0}.",
-  "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。": "Siyaasadda WDAC ama AppLocker ee nidaamku waxay Windows PowerShell ku xaddidday habka luqadda xaddidan (ConstrainedLanguage), sidaas darteed cusboonaysiinta lama rakibi karo. Abka hadda jira waa la hayaa. Fadlan ka codso maamulaha qalabka inuu beddelo siyaasadda, kadibna isku day mar kale."
+  "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。": "Siyaasadda WDAC ama AppLocker ee nidaamku waxay Windows PowerShell ku xaddidday habka luqadda xaddidan (ConstrainedLanguage), sidaas darteed cusboonaysiinta lama rakibi karo. Abka hadda jira waa la hayaa. Fadlan ka codso maamulaha qalabka inuu beddelo siyaasadda, kadibna isku day mar kale.",
+  "环境目录已不存在": "Gal-buugga deegaanka ma jiro",
+  "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "Xaaladda gelitaanka kombiyuutarkan weli way taallaa. Dooro gal ku yaal oo weli jira, Cage waxay halkaas deegaanka ka abuurtaa mar kale. Xogta deegaanka hore lama soo celin karo."
 }

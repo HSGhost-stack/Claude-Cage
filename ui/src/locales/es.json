@@ -3839,5 +3839,7 @@
   "保存会重启 Cage 环境并中断运行中的终端和任务。项目文件和浏览器资料会保留。": "Al guardar, se reiniciará el entorno de Cage y se interrumpirán las terminales y tareas activas. Los archivos de proyectos y los datos del navegador se conservarán.",
   "恢复上次主机名修改": "Recuperar el último cambio de nombre del host",
   "当前主机名为 {0}。": "El nombre actual del host es {0}.",
-  "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。": "Una directiva WDAC o AppLocker del sistema limita Windows PowerShell al modo de lenguaje restringido (ConstrainedLanguage), por lo que no se puede instalar la actualización. Se ha conservado la aplicación actual. Pida al administrador del dispositivo que ajuste la directiva y vuelva a intentarlo."
+  "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。": "Una directiva WDAC o AppLocker del sistema limita Windows PowerShell al modo de lenguaje restringido (ConstrainedLanguage), por lo que no se puede instalar la actualización. Se ha conservado la aplicación actual. Pida al administrador del dispositivo que ajuste la directiva y vuelva a intentarlo.",
+  "环境目录已不存在": "La carpeta del entorno ya no existe",
+  "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "La sesión de esta computadora sigue activa. Elige una carpeta local que todavía exista y Cage creará el entorno de nuevo allí. Los datos anteriores del entorno no se pueden recuperar."
 }
