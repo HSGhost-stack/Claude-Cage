@@ -459,7 +459,9 @@ try {
         Invoke-Helper $verify 1 # stage still present
         [IO.Directory]::Move($stage, "$stage-retained-by-test")
         $receiptHash = (Get-FileHash -LiteralPath $receipt).Hash
-        Invoke-Helper $verify
+        # A read-only verifier must work while a reader disallows deletion.
+        $reader = [IO.File]::Open((Join-Path $old 'program.txt'), 'Open', 'Read', 'Read')
+        try { Invoke-Helper $verify } finally { $reader.Dispose() }
         Check ((Get-FileHash -LiteralPath $receipt).Hash -eq $receiptHash) 'Verification modified the receipt.'
         Write-File (Join-Path $old 'program.txt') 'changed'
         Invoke-Helper $verify 1

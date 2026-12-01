@@ -525,7 +525,7 @@ if ($Operation -eq 'prepare') {
     $parent = Split-Path $Target -Parent
     $recordName = (Split-Path $Target -Leaf) + '.cage-installation.json'
     Initialize-VerifiedDeletion
-    $stream = [CageVerifiedFile]::Open($parent, $recordName)
+    $stream = [CageVerifiedFile]::OpenRead($parent, $recordName)
     try {
         $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
         try { $record = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
@@ -548,7 +548,7 @@ if ($Operation -eq 'prepare') {
         if (!$entry.path -or $entry.sha256 -notmatch '^[0-9a-f]{64}$' -or $checked.ContainsKey($entry.path)) {
             throw '回执中的文件记录不完整或重复。'
         }
-        $stream = [CageVerifiedFile]::Open($Target, $entry.path)
+        $stream = [CageVerifiedFile]::OpenRead($Target, $entry.path)
         try { $actual = Stream-Hash $stream } finally { $stream.Dispose() }
         if ($actual -ne $entry.sha256) { throw ('原安装文件的 SHA-256 不匹配：' + $entry.path) }
         $checked[$entry.path] = $actual
