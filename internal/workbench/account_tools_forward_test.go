@@ -35,8 +35,13 @@ func TestAccountNetworkCommandForwardsTheTools(t *testing.T) {
 	if enter := strings.Index(line, "; sudo ip netns exec net-"+id+" "); enter < 0 || strings.Index(line, "& forward=$!") > enter {
 		t.Fatal("the forward starts inside the namespace")
 	}
+	// On standard input, not as an argument: Windows would escape the
+	// argument by its own rules, which Git's bash reads differently. The
+	// command itself reaches the environment through ssh, unaffected.
 	if _, err := exec.LookPath("bash"); err == nil {
-		if out, err := exec.Command("bash", "-n", "-c", line).CombinedOutput(); err != nil {
+		check := exec.Command("bash", "-n")
+		check.Stdin = strings.NewReader(line)
+		if out, err := check.CombinedOutput(); err != nil {
 			t.Fatalf("not a valid command: %v %s", err, out)
 		}
 	}
