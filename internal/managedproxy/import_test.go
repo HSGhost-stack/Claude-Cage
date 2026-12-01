@@ -341,3 +341,20 @@ func TestImportExplainsMASQUENodes(t *testing.T) {
 		}
 	}
 }
+
+func TestRealityNodesDefaultToChromeFingerprint(t *testing.T) {
+	nodes, err := Parse([]byte(`proxies:
+  - {name: bare, type: vless, server: r.example, port: 443, uuid: 0b1e2a3c-0000-4000-8000-000000000003, tls: true, reality-opts: {public-key: PUBKEY}}
+  - {name: chosen, type: vless, server: r.example, port: 443, uuid: 0b1e2a3c-0000-4000-8000-000000000003, tls: true, client-fingerprint: firefox, reality-opts: {public-key: PUBKEY}}
+  - {name: plain-tls, type: vless, server: t.example, port: 443, uuid: 0b1e2a3c-0000-4000-8000-000000000003, tls: true}
+`), "src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"bare": "chrome", "chosen": "firefox", "plain-tls": nil}
+	for _, n := range nodes {
+		if got := n.Config["client-fingerprint"]; got != want[n.Name] {
+			t.Errorf("%s client-fingerprint = %v, want %v", n.Name, got, want[n.Name])
+		}
+	}
+}

@@ -148,6 +148,7 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 					issue.Reason = err.Error()
 				}
 			}
+			defaultRealityFingerprint(p)
 		}
 		issues[i] = issue
 		if issue.Reason != "" {
@@ -225,6 +226,20 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 		return nil, skipped, fmt.Errorf("没有可导入的节点，已跳过 %d 个；%s", len(skipped), strings.Join(details, "；"))
 	}
 	return out, skipped, nil
+}
+
+// defaultRealityFingerprint gives a REALITY node without client-fingerprint
+// the Chrome ClientHello. The core otherwise sends Go's own ClientHello, which
+// REALITY servers accept but never forward data for (#1260). Shadowrocket,
+// Surge and Xray clients send a browser fingerprint by default, so their
+// exports omit it. Every import path ends here, so the default is set once.
+func defaultRealityFingerprint(p map[string]any) {
+	if _, reality := p["reality-opts"]; !reality {
+		return
+	}
+	if fp, _ := p["client-fingerprint"].(string); fp == "" {
+		p["client-fingerprint"] = "chrome"
+	}
 }
 
 // singleNodeGroups maps each proxy group to its members when the group lists
