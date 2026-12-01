@@ -1,7 +1,7 @@
 // Real client service and browser interaction, using only a fresh temp profile.
 // No cloud host or personal Cage configuration is accessed.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdtemp, readFile, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -36,6 +36,25 @@ try {
   await page.getByRole("complementary", { name: "SSH 主机", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "使用本机" }).count(), 0, "thin client must not offer local workloads");
   assert.equal(await page.getByRole("button", { name: "创建本地账户" }).count(), 0, "local account must not block remote setup");
+  // #1258: the Agent updates the desktop store while this sidebar is open.
+  const sidebar = page.getByRole("complementary", { name: "SSH 主机", exact: true });
+  await sidebar.getByText("还没有远程主机", { exact: true }).waitFor();
+  const agentHost = { name: "Agent 新增的测试主机", host: "example.invalid", user: "fixture", port: 22,
+    platform: "linux", auth: { kind: "agent" } };
+  const agentEnv = { ...process.env, CLAUDE_CAGE_CONFIG: join(profile, "config.json") };
+  execFileSync(executable, ["agent", "call", "client.hosts.create", "--scope", "client", "--input", "-"],
+    { env: agentEnv, encoding: "utf8", input: JSON.stringify(agentHost), timeout: 10000 });
+  const listed = execFileSync(executable, ["agent", "call", "client.hosts", "--scope", "client"],
+    { env: agentEnv, encoding: "utf8", timeout: 10000 });
+  assert.ok(listed.includes(agentHost.name), "Agent must be able to read back the host");
+  const documentHandle = await page.evaluateHandle(() => document);
+  await sidebar.getByRole("button", { name: "刷新", exact: true }).click({ timeout: 3000 });
+  await sidebar.getByText(agentHost.name, { exact: true }).waitFor();
+  assert.ok(await page.evaluate(original => original === document, documentHandle), "list refresh reloaded the workbench");
+  await documentHandle.dispose();
+  await sidebar.getByRole("button", { name: "移除连接", exact: true }).click();
+  await page.getByRole("button", { name: "确认移除", exact: true }).click();
+  await sidebar.getByText("还没有远程主机", { exact: true }).waitFor();
   await page.getByRole("button", { name: "添加远程主机" }).click();
   await page.getByLabel("主机名称", { exact: true }).fill("隔离 UI 测试主机");
   await page.getByLabel("服务器地址", { exact: true }).fill("127.0.0.1");
@@ -92,7 +111,7 @@ try {
   await page.getByText("还没有远程主机", { exact: true }).waitFor();
   assert.deepEqual(JSON.parse(await readFile(join(profile, "remote-hosts.json"), "utf8")).hosts, []);
   assert.deepEqual(errors, []);
-  const result = { ok: true, scope: "真实本地 cage-client 服务和 Chromium；独立临时配置；连接失败路径", checks: ["thin-client-no-local-account", "host-crud-and-persistence", "inline-dropdown-layout", "keyboard-choice", "mobile-layout", "connection-error-no-local-fallback", "remove-cancel-and-confirm"], notTested: ["真实云端服务器连接与容器工作负载", "macOS、Windows、Linux 原生窗口交互"], pageErrors: errors };
+  const result = { ok: true, scope: "真实本地 cage-client 服务和 Chromium；独立临时配置；连接失败路径", checks: ["refresh-after-external-agent-create", "thin-client-no-local-account", "host-crud-and-persistence", "inline-dropdown-layout", "keyboard-choice", "mobile-layout", "connection-error-no-local-fallback", "remove-cancel-and-confirm"], notTested: ["真实云端服务器连接与容器工作负载", "macOS、Windows、Linux 原生窗口交互"], pageErrors: errors };
   await writeFile(join(artifacts, "result.json"), JSON.stringify(result, null, 2));
   console.log(JSON.stringify({ ...result, artifacts }));
 } catch (error) {
