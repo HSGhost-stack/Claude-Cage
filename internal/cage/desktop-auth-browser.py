@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Open external links in the current Linux Desktop's own display and network."""
+from contextlib import closing
 import json
 import os
 import re
@@ -167,6 +168,33 @@ def account_opener(args):
     return send_account_address(Path("/run", "desktop-" + account, "account-browser.sock"), data)
 
 
+def close_browser_windows(children):
+    # Closing a top-level window lets Chromium flush cookies on normal exit.
+    # The same display can also contain Electron and other applications.
+    from Xlib import X, display, error, protocol
+    try:
+        with closing(display.Display()) as connection:
+            root = connection.screen().root
+            clients = root.get_full_property(connection.intern_atom("_NET_CLIENT_LIST"), X.AnyPropertyType)
+            windows = ([connection.create_resource_object("window", wid) for wid in clients.value]
+                       if clients else root.query_tree().children)
+            pids = {child.pid for child in children}
+            wm_pid = connection.intern_atom("_NET_WM_PID")
+            protocols = connection.intern_atom("WM_PROTOCOLS")
+            close = connection.intern_atom("WM_DELETE_WINDOW")
+            for window in windows:
+                try:
+                    owner = window.get_full_property(wm_pid, X.AnyPropertyType)
+                    if owner and owner.value[0] in pids and close in (window.get_wm_protocols() or []):
+                        window.send_event(protocol.event.ClientMessage(
+                            window=window, client_type=protocols, data=(32, [close, X.CurrentTime, 0, 0, 0])))
+                except error.BadWindow:
+                    continue
+            connection.sync()
+    except (error.DisplayError, error.ConnectionClosedError):
+        pass
+
+
 def serve_account_browser(browser_only):
     # This process inherits the selected Desktop display, keyring and network
     # namespace. Only its workspace user can reach this filesystem socket.
@@ -231,16 +259,27 @@ def serve_account_browser(browser_only):
                         # A failed open closes this request without exposing its URL.
                         pass
         finally:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
             path.unlink(missing_ok=True)
             running = [child for child in children if child.poll() is None]
-            for child in running:
-                child.terminate()
-            deadline = time.monotonic() + 5
-            for child in running:
+            if running:
                 try:
-                    child.wait(timeout=max(0, deadline - time.monotonic()))
-                except subprocess.TimeoutExpired:
-                    break
+                    close_browser_windows(running)
+                    deadline = time.monotonic() + 3
+                    for child in running:
+                        child.wait(timeout=max(0, deadline - time.monotonic()))
+                except (OSError, ImportError, subprocess.TimeoutExpired):
+                    pass
+                finally:
+                    for child in running:
+                        if child.poll() is None:
+                            child.terminate()
+                    deadline = time.monotonic() + 2
+                    for child in running:
+                        try:
+                            child.wait(timeout=max(0, deadline - time.monotonic()))
+                        except subprocess.TimeoutExpired:
+                            break
     return 0
 
 

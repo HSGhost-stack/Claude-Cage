@@ -334,6 +334,15 @@ if [[ $profile == persistent ]]; then
   if [[ $action == browser ]]; then touch "$XDG_RUNTIME_DIR/browser-only"; fi
   /usr/bin/python3 -I /usr/local/lib/desktop-auth-browser.py --serve "$action" &
   browser_pid=$!
+  if [[ $action == start ]]; then
+    # Keep this display and its session bus alive until Chromium has flushed
+    # the profile, including when the user closes Desktop's own window.
+    finish_browser() {
+      kill -TERM "$browser_pid" 2>/dev/null || :
+      wait "$browser_pid" || :
+    }
+    trap finish_browser EXIT
+  fi
   printf '%s\n' "$browser_pid" > "$XDG_RUNTIME_DIR/account-browser-pid"
   for _ in {1..100}; do
     kill -0 "$browser_pid"
