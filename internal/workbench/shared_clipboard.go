@@ -45,6 +45,22 @@ func compressedClipboardCommand(script string) (string, error) {
 		base64.StdEncoding.EncodeToString(compressed.Bytes()), nil
 }
 
+// clipboardExitGrace is how long an ended clipboard connection has to
+// close on its own before its SSH process is killed.
+const clipboardExitGrace = 2 * time.Second
+
+// stopClipboardGently makes the end of cmd's context close the helper's
+// stdin instead of killing SSH. The helper exits at that EOF and SSH ends
+// its connection the normal way, so the guest's sshd closes it too. A
+// killed SSH relies on the transport to tell the guest; vz did not pass a
+// half-close on, and each guest connection then held one of sshd's limited
+// connection slots. SSH is killed only if it is still running after
+// clipboardExitGrace.
+func stopClipboardGently(cmd *exec.Cmd, stdin io.Closer) {
+	cmd.Cancel = stdin.Close
+	cmd.WaitDelay = clipboardExitGrace
+}
+
 type clipboardPayload struct {
 	Hello   *clipboardHello `json:"hello,omitempty"`
 	Text    *string         `json:"text,omitempty"`
@@ -321,7 +337,9 @@ func (s *Server) acquireClipboardSlot(parent context.Context, desktopID string) 
 		if prevDone == nil {
 			return nil, nil, nil, false
 		}
-		timer := time.NewTimer(2 * time.Second)
+		// The outgoing connection is given clipboardExitGrace to end on its
+		// own before it is killed, and the slot only frees once it has.
+		timer := time.NewTimer(2 * clipboardExitGrace)
 		select {
 		case <-prevDone:
 			timer.Stop()
@@ -362,6 +380,7 @@ func (s *Server) sharedDesktopClipboard(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "剪贴板连接失败", 502)
 		return
 	}
+	stopClipboardGently(cmd, in)
 	if err = cmd.Start(); err != nil {
 		in.Close()
 		out.Close()
@@ -436,9 +455,9 @@ func (s *Server) sharedDesktopClipboard(w http.ResponseWriter, r *http.Request, 
 		}
 	}()
 	defer func() {
+		// Read on until SSH ends: the helper's exit, or the kill after
+		// clipboardExitGrace, ends its output.
 		cancel()
-		in.Close()
-		out.Close()
 		ws.Close()
 		<-done
 		s.clearClipboardFiles()
