@@ -508,9 +508,11 @@ class ChannelTests(unittest.TestCase):
         channel.save(path, {"cli_id": self.session, "config": str(config), "workspace": self.project,
                             "pid": child.pid, "pid_birth": channel.process_birth(child.pid),
                             "sent": [{"id": row_id, "text": "delivered"}]})
+        # A view that waited for the held lock would never return; the limit
+        # only has to outlast a slow interpreter start on a loaded runner.
         read = subprocess.run([sys.executable, "-I", str(source), "view", "-"],
                               input=json.dumps({"cli_id": self.session, "connection": connection, "config": str(config)}),
-                              text=True, env=self.env, capture_output=True, check=True, timeout=3)
+                              text=True, env=self.env, capture_output=True, check=True, timeout=15)
         view = json.loads(read.stdout)
         self.assertTrue(view["paused"])
         self.assertEqual([turn["prompt"] for turn in view["turns"]], ["delivered"])
