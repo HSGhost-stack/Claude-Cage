@@ -1,6 +1,7 @@
 package proxyimport
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"testing"
 
@@ -32,6 +33,7 @@ relay = vless, r.example.com, 443, username=`+uuid+`, flow=xtls-rprx-vision, sni
   - {name: relay, type: vless, server: r.example.com, port: 443, uuid: ` + uuid + `, tls: true, servername: www.example.org, network: tcp, flow: xtls-rprx-vision, reality-opts: {public-key: ` + pbk + `, short-id: "` + sid + `"}, udp: true}
 `)},
 		{"share-link", []byte("vless://" + uuid + "@r.example.com:443?encryption=none&security=reality&sni=www.example.org&pbk=" + pbk + "&sid=" + sid + "&flow=xtls-rprx-vision&type=tcp#relay")},
+		{"shadowrocket-link", []byte("vless://" + base64.StdEncoding.EncodeToString([]byte("auto:"+uuid+"@r.example.com:443")) + "?remarks=relay&tls=1&peer=www.example.org&pbk=" + pbk + "&sid=" + sid + "&xtls=2&udp=1")},
 		{"surge", surge},
 	}
 	keys := []string{"type", "server", "port", "uuid", "tls", "servername", "flow", "client-fingerprint", "reality-opts", "udp"}
