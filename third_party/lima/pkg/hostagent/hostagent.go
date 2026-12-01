@@ -538,6 +538,7 @@ func (a *HostAgent) startRoutinesAndWait(ctx context.Context, errCh <-chan error
 		haErr := a.startHostAgentRoutines(ctxHA)
 		if haErr != nil && ctxHA.Err() != nil {
 			// Shutting down ended the routines: the VM is not running.
+			logrus.WithError(haErr).Info("The host agent routines ended with the shutdown")
 			return
 		}
 		a.emitStatusUpdate(ctx, func(st *events.Status) {
