@@ -13,10 +13,22 @@ import {
   reconcileAccountDesktopPanes,
   soleDesktopInstance,
   visibleDesktopCount,
+  workbenchYieldsClipboard,
 } from "./account-desktop-state.mjs";
 
 const instanceA = { id: "a".repeat(24), number: 1, label: "工作账号", running: true };
 const instanceB = { id: "b".repeat(24), number: 2, label: "备用账号", running: true };
+
+test("only the desktop in front connects the shared clipboard", () => {
+  const page = { key: "t3code/app", kind: "desktop-app" };
+  const pluginShown = { managementPage: "plugin-view", page, pluginDesktopRunning: { [page.key]: true } };
+  assert.equal(workbenchYieldsClipboard({ accountDesktopShown: true }), true);
+  assert.equal(workbenchYieldsClipboard(pluginShown), true);
+  // A plugin desktop that is not running has no connection to give way to.
+  assert.equal(workbenchYieldsClipboard({ ...pluginShown, pluginDesktopRunning: {} }), false);
+  assert.equal(workbenchYieldsClipboard({ ...pluginShown, managementPage: "plugins" }), false);
+  assert.equal(workbenchYieldsClipboard({ ...pluginShown, page: { key: page.key, kind: "view" } }), false);
+});
 
 test("isolated desktop clipboard stays connected across window occlusion and pauses polling only", () => {
   const active = desktopClipboardState({

@@ -78,6 +78,14 @@ export function desktopClipboardState({ ready, focused, visible, windowVisible, 
   };
 }
 
+// The workbench's own clipboard connection gives way to the desktop in front,
+// which opens its own: both share one backend slot, and each connecting
+// would take it from the other again and again.
+export function workbenchYieldsClipboard({ accountDesktopShown, managementPage, page, pluginDesktopRunning }) {
+  if (accountDesktopShown) return true;
+  return managementPage === "plugin-view" && page?.kind === "desktop-app" && Boolean(pluginDesktopRunning?.[page.key]);
+}
+
 export function desktopMergeNoticeTarget(previousRedirect, catalog) {
   const nextRedirect = catalog?.redirects?.default || "";
   if (!nextRedirect || nextRedirect === previousRedirect) return null;
