@@ -20,6 +20,25 @@ if [[ -n $account_home ]]; then
   [[ $account_home =~ ^"$HOME"/\.local/share/cage/apps/[a-z0-9-]+/accounts/[0-9a-f]{24}/home$ && $launch =~ ^[A-Za-z0-9+/=]*$ ]]
   test -d "$account_home" && ! test -L "$account_home" || { echo '账号目录缺失' >&2; exit 1; }
 fi
+# An account with an egress node (CAGE_APP_NETWORK names the account) runs in
+# its network, net-<account>, as a Claude account's Desktop does: with the
+# network's resolver and no host resolver sockets. A network that is not up
+# stops the start; it never falls back to the environment's egress.
+route=${CAGE_APP_NETWORK:-}
+props=()
+if [[ -n $route ]]; then
+  [[ -n $account_home && $route =~ ^[0-9a-f]{24}$ && $account_home == */accounts/"$route"/home ]]
+  namespace="net-$route"
+  test -e "/run/netns/$namespace" || { echo '专属网络尚未就绪' >&2; exit 1; }
+  [[ -s /etc/netns/$namespace/resolv.conf && -x /usr/local/lib/account-routes/$route/open ]] || { echo '专属网络尚未就绪' >&2; exit 1; }
+  props+=("--property=NetworkNamespacePath=/run/netns/$namespace"
+          "--property=BindReadOnlyPaths=/etc/netns/$namespace/resolv.conf:/etc/resolv.conf"
+          "--property=InaccessiblePaths=-/run/systemd/resolve/io.systemd.Resolve -/run/dbus/system_bus_socket -/run/nscd/socket"
+          "--property=Environment=account_route=$route")
+  if [[ "${CAGE_ACCOUNT_TZ:-}" =~ ^[A-Za-z0-9_/+.-]{1,64}$ && "${CAGE_ACCOUNT_TZ}" != *..* ]]; then
+    props+=("--property=Environment=account_tz=${CAGE_ACCOUNT_TZ}")
+  fi
+fi
 unit="desktop-$id"
 runtime="/run/$unit"
 record="/usr/local/lib/desktop-apps/$installed/app.json"
@@ -59,6 +78,11 @@ app_home=${3:-$HOME}
 launch=${4:-}
 export XDG_RUNTIME_DIR="$RUNTIME_DIRECTORY"
 unset RUNTIME_DIRECTORY INVOCATION_ID JOURNAL_STREAM SYSTEMD_EXEC_PID MANAGERPID
+# In an account's network, web pages open through the account's route, so a
+# sign-in leaves from the same node as the application.
+route=${account_route:-}
+if [[ -n "${account_tz:-}" ]]; then export TZ=$account_tz; fi
+unset account_route account_tz
 rm -f "$XDG_RUNTIME_DIR/stopping"
 app=
 # shellcheck disable=SC2329
@@ -84,7 +108,11 @@ print("\n".join(json.load(open(sys.argv[1])).get("schemes", [])))' "$record")
 # broker, which resolves them only within shared project folders.
 mkdir -p "$XDG_RUNTIME_DIR/bin"
 {
-  printf '#!/bin/sh\ncase "${1:-}" in\n  http://*|https://*|about:blank) exec /usr/local/bin/cage-open "$1" ;;\n'
+  printf '#!/bin/sh\ncase "${1:-}" in\n'
+  if [[ $route =~ ^[0-9a-f]{24}$ ]]; then
+    printf '  https://*) exec %q "$1" ;;\n' "/usr/local/lib/account-routes/$route/open"
+  fi
+  printf '  http://*|https://*|about:blank) exec /usr/local/bin/cage-open "$1" ;;\n'
   for scheme in "${schemes[@]}"; do
     [[ $scheme =~ ^[a-z][a-z0-9+.-]*$ ]] || continue
     printf '  %s:*) exec %q "$1" ;;\n' "$scheme" "${command[0]}"
@@ -346,6 +374,7 @@ sudo systemd-run --quiet --no-block --collect --unit="$unit" --service-type=noti
   --property=NotifyAccess=all --property=TimeoutStartSec=60 --property=TimeoutStopSec=8 \
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \
   --property=KillMode=control-group --property=EnvironmentFile=-/etc/claude-cage/environment \
+  ${props[@]+"${props[@]}"} \
   /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$record" "${account_home:-$HOME}" "$launch"
 ok=
 trap 'if [[ -z "$ok" ]]; then sudo systemctl stop "$unit.service" >/dev/null 2>&1 || :; fi; rm -f -- "$program"' EXIT

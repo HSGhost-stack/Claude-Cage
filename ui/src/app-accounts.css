@@ -1,26 +1,22 @@
 /* Item 7: accounts of apps that plugins add. Built on the Claude panel's look. */
-.app-account-card { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
-.app-account-card-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
-.app-account-card-header small { color: var(--muted); }
-.app-account-number { color: var(--muted); font-variant-numeric: tabular-nums; }
-.app-account-status { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
-.app-account-status.ready { color: var(--success); border-color: color-mix(in srgb, var(--success) 45%, var(--line)); }
-.app-account-status.changed, .app-account-status.duplicate, .app-account-status.signed_out { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
-.app-account-readings { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.app-account-readings li { display: grid; grid-template-columns: minmax(80px, 160px) minmax(60px, 1fr) auto; align-items: center; gap: 8px; font-size: 13px; }
-.app-account-readings li small { grid-column: 1 / -1; color: var(--muted); }
+/* Cards are Claude's (account-card.jsx); only the readings are the app's. */
+.app-account-profile .claude-profile-avatar { color: var(--ink); background: var(--chrome); }
+.app-account-readings-block { display: grid; gap: 4px; margin-top: 10px; }
+.app-account-readings { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+/* One line per window: name, bar, what is left, when it resets. */
+.app-account-readings li { display: grid; grid-template-columns: minmax(90px, 200px) minmax(60px, 1fr) auto minmax(0, auto); align-items: center; gap: 10px; min-height: 22px; font-size: 13px; }
+.app-account-readings li small { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .app-account-readings li.stale { opacity: .7; }
 .app-account-reading-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-account-reading-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .app-account-reading-bar { height: 6px; border-radius: 3px; background: var(--chrome); overflow: hidden; }
 .app-account-reading-bar span { display: block; height: 100%; background: var(--accent); }
-.app-account-meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; color: var(--muted); }
-.app-account-meta code { font-size: 12px; }
-.app-account-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.app-account-actions button { display: inline-flex; align-items: center; gap: 4px; }
-.app-account-toggle { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; }
-.app-account-edit { display: grid; gap: 8px; }
-.app-account-edit label { display: grid; gap: 4px; }
-.app-account-edit div { display: flex; gap: 8px; }
+.app-account-readings-toggle { justify-self: start; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.app-account-toggle { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 560px) {
+  .app-account-readings li { grid-template-columns: minmax(70px, 1fr) minmax(50px, 1fr) auto; }
+  .app-account-readings li small { display: none; }
+}
 
 /* A plugin app's windows in the sidebar, laid out as Claude Desktop's. */
 .app-desktop-nav > .sidebar-link > .account-desktop-label { min-width: 0; }

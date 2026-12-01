@@ -3729,5 +3729,9 @@
   "切换到窗口": "Aller à la fenêtre",
   "{0} 未能启动。可重新打开，或在应用默认窗口的页面更新应用。": "{0} n’a pas pu démarrer. Vous pouvez le rouvrir ou mettre l’application à jour depuis la page de sa fenêtre par défaut.",
   "请先在应用默认窗口的页面安装 {0}。": "Installez d’abord {0} depuis la page de la fenêtre par défaut de l’application.",
-  "重命名账号": "Renommer le compte"
+  "重命名账号": "Renommer le compte",
+  "默认窗口 · 已发现，未加入": "Fenêtre par défaut · Détectée, non ajoutée",
+  "默认窗口的登录已变化，请刷新后重试": "La connexion de la fenêtre par défaut a changé ; actualisez puis réessayez",
+  "{0} 邮箱": "E-mail {0}",
+  "展开全部 {0} 项额度": "Afficher les {0} quotas"
 }

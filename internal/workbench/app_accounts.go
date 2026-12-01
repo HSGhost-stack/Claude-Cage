@@ -26,7 +26,8 @@ type appAccountInfo struct {
 	Login []string `json:"login"`
 	// Optional extension points, shown only when the adapter has them.
 	Extensions []string `json:"extensions"`
-	// Egress: per-account proxy nodes. Claude only, by decision.
+	// Egress: per-account proxy nodes, where the environment can run
+	// account networks.
 	Egress bool `json:"egress"`
 	// For an app a plugin describes: the plugin, whether accounts open a
 	// desktop app or a terminal program, why the app cannot be used now,
@@ -67,6 +68,11 @@ type appAccountView struct {
 	// Plugin apps only.
 	Scope   string             `json:"scope,omitempty"`
 	Notices []appAccountNotice `json:"notices,omitempty"`
+	// Source is "default" for the default window's sign-in, joined.
+	Source string `json:"source,omitempty"`
+	// ProxyNodeID is the account's egress node; empty follows the
+	// environment's.
+	ProxyNodeID string `json:"proxy_node_id,omitempty"`
 }
 
 type appAccountScheduling struct {
@@ -85,6 +91,35 @@ type appAccountsEntry struct {
 	Error         string               `json:"error,omitempty"`
 	// LastSwitch is the last automatic move to another account.
 	LastSwitch *appAccountSwitch `json:"last_switch,omitempty"`
+	// Default is the sign-in of the app's default window, once read.
+	// Plugin apps only.
+	Default *appDefaultView `json:"default,omitempty"`
+}
+
+// appDefaultID names the default window in the refresh action. Account
+// IDs are 24 hexadecimal digits, so it is never one of theirs.
+const appDefaultID = "default"
+
+// appDefaultView is who is signed in to the app's default window and what
+// is left, read as an account's is, and kept only in memory. As Claude's
+// default login, it takes part in picks only once the user joins it to the
+// list, as an account of source "default".
+type appDefaultView struct {
+	Status         string            `json:"status"`
+	Email          string            `json:"email,omitempty"`
+	Organization   string            `json:"organization,omitempty"`
+	Plan           string            `json:"plan,omitempty"`
+	Windows        []accounts.Window `json:"windows"`
+	Scope          string            `json:"scope,omitempty"`
+	CheckedAt      int64             `json:"checked_at,omitempty"`
+	UsageStatus    string            `json:"usage_status,omitempty"`
+	UsageCheckedAt int64             `json:"usage_checked_at,omitempty"`
+	// Error is why the last reading failed; the one before it stays.
+	Error string `json:"error,omitempty"`
+	// Listed: there is nothing to join, because an account of the list is
+	// signed in as this, or the default window has joined already.
+	Listed  bool `json:"listed,omitempty"`
+	subject string
 }
 
 // appAccountAdapter is implemented once per app. This first stage is

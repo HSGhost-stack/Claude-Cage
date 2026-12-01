@@ -706,6 +706,27 @@ func (e *External) CallForRole(ctx context.Context, name string, arguments json.
 	return e.callWithin(ctx, name, arguments, false, roleCallWait)
 }
 
+// Routed is a copy of the plugin whose program spawn starts instead, for
+// role calls that must run somewhere else than the plugin's own program:
+// in an account's own network, so what the plugin sends leaves from that
+// account's egress. It keeps the plugin's manifest, approval and scrubbing.
+// The caller starts it, checks it offers the same tools, and closes it.
+func (e *External) Routed(spawn func(context.Context) (*exec.Cmd, error)) *External {
+	return &External{Manifest: e.Manifest, Dir: e.Dir, ProjectDir: e.ProjectDir, CheckProject: e.CheckProject,
+		Approve: e.Approve, Spawn: spawn, Scrub: e.Scrub}
+}
+
+// SameTools reports whether both started copies of a plugin offer the same
+// tools, so a call to one is the call the other was approved for.
+func (e *External) SameTools(other *External) bool {
+	e.mu.Lock()
+	tools := e.tools
+	e.mu.Unlock()
+	other.mu.Lock()
+	defer other.mu.Unlock()
+	return sameTools(tools, other.tools)
+}
+
 // OffersRoleTool reports whether the started plugin offers name, a tool of
 // one of its roles.
 func (e *External) OffersRoleTool(name string) bool {

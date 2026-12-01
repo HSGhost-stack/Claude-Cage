@@ -3729,5 +3729,9 @@
   "切换到窗口": "U gudub daaqadda",
   "{0} 未能启动。可重新打开，或在应用默认窗口的页面更新应用。": "{0} lama bilaabi karin. Mar kale fur, ama abka ku cusboonaysii bogga daaqaddiisa caadiga ah.",
   "请先在应用默认窗口的页面安装 {0}。": "Marka hore {0} ku rakib bogga daaqadda caadiga ah ee abka.",
-  "重命名账号": "Magac u beddel akoonka"
+  "重命名账号": "Magac u beddel akoonka",
+  "默认窗口 · 已发现，未加入": "Daaqadda caadiga ah · Waa la helay, lama darin",
+  "默认窗口的登录已变化，请刷新后重试": "Gelitaanka daaqadda caadiga ah wuu isbeddelay; cusboonaysii oo isku day mar kale",
+  "{0} 邮箱": "Iimaylka {0}",
+  "展开全部 {0} 项额度": "Muuji dhammaan {0} kootada"
 }

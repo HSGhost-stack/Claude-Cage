@@ -1,10 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Globe2, GripVertical, Layers, Pencil, Plus, RefreshCw, SlidersHorizontal, TerminalSquare, Timer, Trash2 } from "lucide-react";
+import { GripVertical, Plus, RefreshCw, SlidersHorizontal, TerminalSquare, Timer } from "lucide-react";
 import { api } from "./api";
 import { InlineSelect } from "./inline-select";
 import crabIcon from "./claude-account-crab.svg";
 import "./claude-accounts.css";
 import { ClaudeUnknownFields } from "./claude-unknown-fields";
+import { AccountCommand, AccountConfigChips, AccountConfigToggle, AccountDeleteButton, AccountDetails, AccountEgressSelect, AccountGroupForm, AccountHeading,
+  AccountNameForm as SharedNameForm, accountNumber, useNodeName } from "./account-card";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 
 // Ordinary reads never start an upstream usage query.
@@ -278,59 +280,40 @@ function ProfileNotices({ notices }) {
   });
 }
 
-const accountNumber = number => "#" + String(number).padStart(2, "0");
-
 function accountCaption(profile) {
   const label = profile.label || profile.email;
   return profile.number ? `${accountNumber(profile.number)} ${label}` : label;
 }
 
+// Claude's command name is saved only once the registry names it so: an
+// older background service would drop the field without saying so.
 function AccountNameForm({ profile, busy, perform, change }) {
   const tr = useTranslation();
-  const [draft, setDraft] = useState(null);
-  const saved = profile.name || "";
-  const value = draft ?? saved;
-  return <form className="claude-account-setting-form" onSubmit={event => {
-    event.preventDefault();
-    if (!busy && value.trim() && value !== saved) perform(async () => {
+  return <SharedNameForm name={profile.name} busy={busy} onSave={(value) => {
+    let ok = false;
+    return perform(async () => {
       const accounts = await change({ action: "update", id: profile.id, name: value });
       if (!accounts?.some(account => account.id === profile.id && account.name === value)) {
         throw new Error(tr("当前后台没有提供所需功能。请确认应用与后台已完成更新。"));
       }
-      setDraft(null);
-    });
-  }}>
-    <label><span>{tr("账号命令名")}</span>
-      <input dir="auto" autoCapitalize="none" autoComplete="off" spellCheck={false} required
-        placeholder="sarah" value={value} readOnly={busy} onChange={event => setDraft(event.target.value)}
-        onKeyDown={event => { if (event.key === "Escape" && !busy && !event.nativeEvent.isComposing) { event.preventDefault(); setDraft(null); } }} />
-    </label>
-    <button type="submit" aria-label={tr("保存名称")} disabled={busy || !value.trim() || value === saved}>{tr("保存")}</button>
-  </form>;
+      ok = true;
+    }).then(() => ok);
+  }} />;
 }
 
 function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reorderable, dragState, onDragStart, onDragOver, onDrop, onDragEnd, onMove, environment, usageEnvironment, busy, active, defaultActive, perform, change, login, cancelDraft, removeAccount }) {
   const tr = useTranslation();
-  const [renaming, setRenaming] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
-  const [label, setLabel] = useState("");
-  const [group, setGroup] = useState(profile.handoff_group || "");
-  useEffect(() => { setGroup(profile.handoff_group || ""); }, [profile.handoff_group]);
+  const [renaming, setRenaming] = useState(false);
   const displayName = profile.label || profile.email;
+  // saving runs a change and reports whether it went through.
+  const saving = (work) => { let ok = false; return perform(async () => { await work(); ok = true; }).then(() => ok); };
   const fromTerminal = profile.source === "default";
   const isDraft = !fromTerminal && !profile.email && ["pending", "signed_out", "duplicate"].includes(profile.status);
-  const savedLabel = label.trim() || profile.email;
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
   const codeStatusTitle = profile.code_unlinked ? tr("Code 待授权") : "Code · " + (statusLabels[profile.status] ? tr(statusLabels[profile.status]) : tr("状态未知"));
   const desktopStatusTitle = profile.desktop_status === "ready" ? tr("Desktop 已授权") : profile.desktop_instance_id ? tr("Desktop 待登录") : tr("Desktop 首次使用时授权");
-  const boundNodeName = useMemo(() => {
-    if (!profile.proxy_node_id) return profile.desktop_dedicated_network ? tr("已有手动网络") : "";
-    for (const source of proxySources) {
-      const found = source.nodes.find(node => node.id === profile.proxy_node_id);
-      if (found) return found.name;
-    }
-    return tr("已绑定节点不可用");
-  }, [profile.proxy_node_id, profile.desktop_dedicated_network, proxySources, tr]);
+  const boundNodeName = useNodeName(proxySources, profile.proxy_node_id, profile.desktop_dedicated_network);
   const hasRoutingConfig = Boolean((desktopNetwork && boundNodeName) || profile.handoff_group);
   const canDrag = reorderable && !busy && !renaming;
   const isDragging = dragState?.fromId === profile.id;
@@ -346,103 +329,58 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
     onDrop={(e) => { if (canDrag) onDrop?.(e, profile.id); }}
     onDragEnd={() => onDragEnd?.()}
   >
-    <div className={`claude-profile-heading${reorderable ? " has-reorder" : ""}`}>
-      {reorderable && (
-        <button
-          type="button"
-          className="icon-button claude-drag-handle"
-          disabled={busy}
-          aria-label={`${tr("账号优先顺序")} · ${displayName}`}
-          title={tr("拖动调整优先顺序（支持上下方向键）")}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowUp" && index > 0) {
-              e.preventDefault();
-              onMove?.(index, index - 1);
-            } else if (e.key === "ArrowDown" && index < total - 1) {
-              e.preventDefault();
-              onMove?.(index, index + 1);
-            }
-          }}
-        >
-          <GripVertical size={14} />
-          <span className="claude-rank-badge">{index + 1}</span>
-        </button>
-      )}
-      <span className="claude-profile-avatar" aria-hidden="true"><img src={crabIcon} alt="" /></span>
-      <div className="claude-profile-identity">
-        {renaming ? <form className="claude-profile-rename" onSubmit={(e) => {
-          e.preventDefault();
-          perform(async () => { await change({ action: "update", id: profile.id, label: savedLabel }); setRenaming(false); });
-        }}>
-          <input autoFocus aria-label={tr("账号备注")} maxLength={64} placeholder={profile.email || tr("账号名称")} value={label} onChange={(e) => setLabel(e.target.value)} />
-          <button disabled={busy || !savedLabel} aria-label={tr("保存备注")}><Check size={15} /></button>
-          <button type="button" disabled={busy} onClick={() => setRenaming(false)}>{tr("取消")}</button>
-        </form> : <div className="claude-profile-name">
-          <h4 title={accountCaption(profile)}>{accountCaption(profile)}</h4>
-          {profile.plan && <span className="claude-profile-plan">{profile.plan}</span>}
-          {active > 0 && <span className="claude-profile-active-chip" title={active + " " + tr("个终端仍在运行")}>{active} {tr("运行中")}</span>}
-          <button type="button" className="icon-button claude-profile-edit" disabled={busy} aria-label={tr("修改 {0} 的备注", (displayName))}
-            title={tr("账号备注")}
-            onClick={() => { setLabel(profile.label === profile.email ? "" : profile.label || ""); setRenaming(true); }}><Pencil size={13} /></button>
-        </div>}
-        <div className="claude-profile-meta">
-          <span className="claude-status-pill" data-ready={!profile.code_unlinked && profile.status === "ready"} title={codeStatusTitle}>{profile.code_unlinked ? codeStatusTitle : "Code"}</span>
-          <span className="claude-status-pill" data-ready={profile.desktop_status === "ready"} title={desktopStatusTitle}>Desktop</span>
-          {profile.email && (profile.email !== displayName || profile.organization) && <span className="claude-profile-email" title={[profile.email, profile.organization].filter(Boolean).join(" · ")}>
-            {[profile.email !== displayName && profile.email, profile.organization].filter(Boolean).join(" · ")}
-          </span>}
-        </div>
-      </div>
-      <label className="check-line claude-participation" title={profile.enabled ? tr("参与分配") : tr("仅手动选择")}>
-        <input type="checkbox" aria-label={tr("参与自动分配")} checked={profile.enabled} disabled={busy}
-          onChange={(e) => { const enabled = e.target.checked; perform(() => change({ action: "update", id: profile.id, enabled })); }} />
-        <span className="claude-switch-track" aria-hidden="true" />
-      </label>
-    </div>
-    <p className="claude-profile-command">
-      <span>{tr(profile.name ? "终端" : "账号命令名")}</span>
-      {profile.name ? <code dir="ltr">cage {profile.name}</code> : <span>{tr("未设置")}</span>}
-    </p>
+    <AccountHeading
+      lead={reorderable && (
+          <button
+            type="button"
+            className="icon-button claude-drag-handle"
+            disabled={busy}
+            aria-label={`${tr("账号优先顺序")} · ${displayName}`}
+            title={tr("拖动调整优先顺序（支持上下方向键）")}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowUp" && index > 0) {
+                e.preventDefault();
+                onMove?.(index, index - 1);
+              } else if (e.key === "ArrowDown" && index < total - 1) {
+                e.preventDefault();
+                onMove?.(index, index + 1);
+              }
+            }}
+          >
+            <GripVertical size={14} />
+            <span className="claude-rank-badge">{index + 1}</span>
+          </button>
+        )}
+      avatar={<img src={crabIcon} alt="" />}
+      caption={accountCaption(profile)}
+      plan={profile.plan}
+      badges={active > 0 && <span className="claude-profile-active-chip" title={active + " " + tr("个终端仍在运行")}>{active} {tr("运行中")}</span>}
+      meta={<>
+        <span className="claude-status-pill" data-ready={!profile.code_unlinked && profile.status === "ready"} title={codeStatusTitle}>{profile.code_unlinked ? codeStatusTitle : "Code"}</span>
+        <span className="claude-status-pill" data-ready={profile.desktop_status === "ready"} title={desktopStatusTitle}>Desktop</span>
+        {profile.email && (profile.email !== displayName || profile.organization) && <span className="claude-profile-email" title={[profile.email, profile.organization].filter(Boolean).join(" · ")}>
+          {[profile.email !== displayName && profile.email, profile.organization].filter(Boolean).join(" · ")}
+        </span>}
+      </>}
+      displayName={displayName}
+      busy={busy}
+      enabled={profile.enabled}
+      onEnabled={(enabled) => perform(() => change({ action: "update", id: profile.id, enabled }))}
+      rename={{ initial: profile.label === profile.email ? "" : profile.label || "", placeholder: profile.email || tr("账号名称"), fallback: profile.email,
+        onSave: (label) => saving(() => change({ action: "update", id: profile.id, label })) }}
+      onRenaming={setRenaming}
+    />
+    <AccountCommand command={profile.name ? `cage ${profile.name}` : ""} />
     <ProfileUsage quota={profile.quota} state={usage.state} />
-    {hasRoutingConfig && !configOpen && (
-      <div className="claude-config-chips">
-        {desktopNetwork && boundNodeName && (
-          <button type="button" className="claude-config-chip" onClick={() => setConfigOpen(true)} title={tr("账号出口")}>
-            <Globe2 size={12} /><span>{boundNodeName}</span>
-          </button>
-        )}
-        {profile.handoff_group && (
-          <button type="button" className="claude-config-chip" onClick={() => setConfigOpen(true)} title={tr("接续分组")}>
-            <Layers size={12} /><span>{profile.handoff_group}</span>
-          </button>
-        )}
-      </div>
-    )}
+    {!configOpen && <AccountConfigChips nodeName={desktopNetwork ? boundNodeName : ""} group={profile.handoff_group} onOpen={() => setConfigOpen(true)} />}
     {configOpen && (
       <div className="claude-profile-config">
-        <dl className="claude-account-details">
-          {!!profile.number && <div><dt>{tr("Cage 编号")}</dt><dd><bdi>{accountNumber(profile.number)}</bdi></dd></div>}
-          <div><dt>{tr("Cage ID")}</dt><dd><code dir="ltr">{profile.id}</code></dd></div>
-          <div><dt>{tr("Claude 邮箱")}</dt><dd>{profile.email ? <bdi>{profile.email}</bdi> : "—"}</dd></div>
-        </dl>
+        <AccountDetails number={profile.number} id={profile.id} email={profile.email} emailLabel={tr("Claude 邮箱")} />
         <AccountNameForm profile={profile} busy={busy} perform={perform} change={change} />
-        {desktopNetwork && <label className="claude-config-field"><span>{tr("账号出口")}</span>
-          <InlineSelect inline aria-label={displayName + " " + tr("的代理节点")}
-            value={profile.proxy_node_id || (profile.desktop_dedicated_network ? "legacy" : "")} disabled={busy}
-            onValueChange={node => perform(() => change({ action: "update", id: profile.id, proxy_node_id: node }))}>
-            <option value="">{tr("跟随环境出口")}</option>
-            {profile.desktop_dedicated_network && <option value="legacy" disabled>{tr("已有手动网络")}</option>}
-            {profile.proxy_node_id && !proxySources.some(source => source.nodes.some(node => node.id === profile.proxy_node_id)) &&
-              <option value={profile.proxy_node_id} disabled>{tr("已绑定节点不可用")}</option>}
-            {proxySources.map(source => <optgroup label={source.name} key={source.id}>
-              {source.nodes.map(node => <option value={node.id} key={node.id} disabled={Boolean(node.blocked_reason)}>{node.blocked_reason ? tr("{0}（需迁移）", node.name) : node.name}</option>)}
-            </optgroup>)}
-          </InlineSelect>
-        </label>}
-        <form className="claude-account-setting-form" onSubmit={event => { event.preventDefault(); perform(() => change({action:"update",id:profile.id,handoff_group:group})); }}>
-          <label><span>{tr("接续分组")}</span><input aria-label={tr("{0} 的接续分组", (displayName))} value={group} maxLength={32} placeholder={tr("未分组，不跨账号接续")} onChange={event => setGroup(event.target.value)} /></label>
-          <button disabled={busy || group === (profile.handoff_group || "")}>{tr("保存")}</button>
-        </form>
+        {desktopNetwork && <AccountEgressSelect proxySources={proxySources} nodeId={profile.proxy_node_id} legacy={profile.desktop_dedicated_network}
+          displayName={displayName} busy={busy} onChange={node => perform(() => change({ action: "update", id: profile.id, proxy_node_id: node }))} />}
+        <AccountGroupForm group={profile.handoff_group} displayName={displayName} busy={busy}
+          onSave={group => perform(() => change({ action: "update", id: profile.id, handoff_group: group }))} />
       </div>
     )}
     {!fromTerminal && defaultActive > 0 && <p className="field-help">
@@ -459,24 +397,13 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
       {fromTerminal ? <span className="claude-profile-source">{tr("普通终端账号")}</span> :
         <button className="quiet-button" disabled={busy || !!environment || active > 0} onClick={() => perform(() => login(profile.id))}>
           <TerminalSquare size={14} />{profile.status === "ready" ? tr("重新授权 Code") : tr("授权 Code")}</button>}
-      <button type="button" className={`quiet-button claude-config-toggle ${configOpen ? "open" : ""}`} aria-expanded={configOpen} onClick={() => setConfigOpen(!configOpen)}>
-        <SlidersHorizontal size={13} />{tr("设置")}
-        {hasRoutingConfig && <i className="claude-config-dot" aria-hidden="true" />}
-      </button>
+      <AccountConfigToggle open={configOpen} marked={hasRoutingConfig} onToggle={() => setConfigOpen(!configOpen)} />
       <UsageRefreshControl profile={profile} usage={usage} disabled={busy || !!usageEnvironment || profile.code_unlinked} />
       {isDraft ? (
         !active && <button className="text-button" disabled={busy} onClick={() => perform(() => cancelDraft(profile))}>{tr("撤销添加")}</button>
       ) : (
-        <button
-          type="button"
-          className="icon-button claude-profile-delete"
-          disabled={busy || active > 0}
-          aria-label={tr("删除账号")}
-          title={active > 0 ? tr("请先关闭该账号的终端，再删除账号") : tr("删除账号")}
-          onClick={(event) => perform(() => removeAccount(profile, event.currentTarget))}
-        >
-          <Trash2 size={14} />
-        </button>
+        <AccountDeleteButton disabled={busy || active > 0} title={active > 0 ? tr("请先关闭该账号的终端，再删除账号") : ""}
+          onClick={(event) => perform(() => removeAccount(profile, event.currentTarget))} />
       )}
     </div>
   </article>;
