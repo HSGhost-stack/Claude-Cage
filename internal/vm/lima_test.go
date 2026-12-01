@@ -272,8 +272,8 @@ func TestLimaLifecycle(t *testing.T) {
 	}
 
 	// Never started with a share not confined to its folder.
-	plain := []Mount{{Location: proj, Writable: true}}
-	builtin := []Mount{{Location: proj, Writable: true, SSHFS: &SSHFS{SFTPDriver: "builtin"}}}
+	plain := []Mount{{Location: proj, MountPoint: paths.Guest(proj), Writable: true}}
+	builtin := []Mount{{Location: proj, MountPoint: paths.Guest(proj), Writable: true, SSHFS: &SSHFS{SFTPDriver: "builtin"}}}
 	for _, set := range []Settings{{Mounts: &plain, MountType: &rev}, {Mounts: &builtin, MountType: &def}} {
 		if err := l.Edit(ctx, "p-12345678", set); err != nil {
 			t.Fatal(err)
