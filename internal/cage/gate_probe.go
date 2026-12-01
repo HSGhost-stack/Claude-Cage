@@ -17,7 +17,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
@@ -474,8 +473,7 @@ func dialFailureError(failure *managedproxy.DialFailure, reported []string, clos
 }
 
 func connectionInterrupted(err error) bool {
-	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED)
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || usererror.ConnectionReset(err)
 }
 
 // coreInterfaceDialRefused reports whether the managed proxy core logged a
