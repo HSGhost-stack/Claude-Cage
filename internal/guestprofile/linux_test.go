@@ -2,6 +2,7 @@ package guestprofile
 
 import (
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -52,6 +53,9 @@ const directory = "/usr/local/lib/cage-split";
 }
 
 func TestLiteralOptionsDoNotChangeShellGrammar(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the profile script runs only in the Linux guest")
+	}
 	p, e := New(Options{Username: "alpha", BrowserUsername: "beta", AudioDescription: "Desktop (USB)", ExtensionName: "Tab Tools"})
 	if e != nil {
 		t.Fatal(e)

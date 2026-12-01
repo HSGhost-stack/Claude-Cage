@@ -9,6 +9,7 @@ import (
 )
 
 func TestDebianMirrorFailureFallbackAndPreference(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	old := "https://mirrors.nju.edu.cn/debian\tpriority:1\nhttps://mirrors.ustc.edu.cn/debian\tpriority:2\nhttps://deb.debian.org/debian\tpriority:3\n"
 	for _, mode := range []string{"reachable", "bookworm", "tls-failure", "official-failure", "nju-failure", "official", "custom", "old", "reboot", "invalid", "nju", "ustc", "ustc-nju-failure", "host-ustc", "host-invalid"} {
 		t.Run(mode, func(t *testing.T) {

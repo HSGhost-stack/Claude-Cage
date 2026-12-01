@@ -12,6 +12,7 @@ import (
 // Programs that read a login shell's environment must receive only standard
 // settings from the guest profile, whatever the service environment holds.
 func TestGuestShellProfileExportsOnlyStandardSettings(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	_, profile, ok := strings.Cut(guestServices, "sudo tee /etc/profile.d/claude-cage.sh >/dev/null <<'SCRIPT'\n")
 	if !ok {
 		t.Fatal("missing shell profile")
@@ -87,6 +88,7 @@ func TestGuestShellProfileExportsOnlyStandardSettings(t *testing.T) {
 }
 
 func TestGuestEnvConfiguresCrossFilesystemGitDefaults(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git unavailable")
 	}

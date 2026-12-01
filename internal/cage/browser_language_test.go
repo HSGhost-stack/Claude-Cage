@@ -10,6 +10,7 @@ import (
 )
 
 func TestBrowserLanguagePackageMigration(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	start := strings.Index(guestStart, "if ! dpkg-query")
 	if start < 0 {
 		t.Fatal("existing guests have no language package migration")
@@ -102,6 +103,7 @@ esac
 }
 
 func TestBrowserLanguagePreferencesReplaceStaleSelection(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("guest Python interpreter unavailable")
 	}

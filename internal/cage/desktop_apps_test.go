@@ -12,6 +12,7 @@ import (
 // application's opener on standard input; any other scheme keeps going to
 // the file broker as before.
 func TestGuestOpenHandsAppSchemesToTheirApplication(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	if err := os.Mkdir(bin, 0755); err != nil {
@@ -53,6 +54,7 @@ func TestGuestOpenHandsAppSchemesToTheirApplication(t *testing.T) {
 }
 
 func TestDesktopAppSupportScriptInstallsTheOpener(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	script := DesktopAppSupportScript()
 	for _, want := range []string{"/usr/local/bin/desktop-app-open", "NOPASSWD: /usr/local/bin/desktop-app-open --stdin", "/usr/local/bin/cage-open", "/usr/local/bin/cage-desktop-files"} {
 		if !strings.Contains(script, want) {

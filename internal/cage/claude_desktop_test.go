@@ -13,6 +13,7 @@ import (
 )
 
 func TestDesktopCallbackFocusAfterHandoff(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node unavailable")
@@ -106,6 +107,7 @@ func TestDesktopCallbackFocusAfterHandoff(t *testing.T) {
 }
 
 func TestAbsoluteDesktopOpenerUsesInstanceHandlers(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	dir := t.TempDir()
 	id := strings.Repeat("a", 24)
 	home := "/home/test/.local/share/desktop-profiles/" + id + "/home"
@@ -136,6 +138,7 @@ func TestAbsoluteDesktopOpenerUsesInstanceHandlers(t *testing.T) {
 }
 
 func TestTailnetBrowserOpenPassesOnlyReturnSignal(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	bin := t.TempDir()
 	helper := filepath.Join(bin, "return-helper")
 	if err := os.WriteFile(helper, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\""), 0755); err != nil {
@@ -158,6 +161,7 @@ func TestTailnetBrowserOpenPassesOnlyReturnSignal(t *testing.T) {
 }
 
 func TestClaudeDesktopInstallerRejectsUntrustedKey(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	dir := t.TempDir()
 	commands := map[string]string{
 		"sudo":      "#!/bin/sh\nif [ \"$1\" = env ]; then exec \"$@\"; fi\necho blocked-privileged-operation >&2; exit 97\n",
@@ -187,6 +191,7 @@ func TestClaudeDesktopInstallerRejectsUntrustedKey(t *testing.T) {
 }
 
 func TestClaudeDesktopScriptsParse(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	for name, script := range map[string]string{"install": ClaudeDesktopInstallScript(), "provision": ClaudeDesktopProvisionScript(), "session": claudeDesktopSession, "finish": desktopFinish, "start": claudeDesktopStart, "open": claudeDesktopOpen, "browser-open": guestOpen} {
 		t.Run(name, func(t *testing.T) {
 			cmd := exec.Command("bash", "-n")
@@ -199,6 +204,7 @@ func TestClaudeDesktopScriptsParse(t *testing.T) {
 }
 
 func TestDesktopAuthBrowserHardeningAndNoIncognito(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	py, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 unavailable")

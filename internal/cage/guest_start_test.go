@@ -9,6 +9,7 @@ import (
 )
 
 func TestGuestStartMissingToolRecovery(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	for _, tool := range []string{"chromium", "Xtigervnc", "openbox"} {
 		t.Run(tool, func(t *testing.T) {
 			chromium := filepath.Join(t.TempDir(), "chromium")
