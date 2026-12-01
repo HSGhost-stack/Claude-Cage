@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('prepare', 'move', 'restore', 'cleanup', 'complete', 'abandon', 'verify-rollback', 'uninstall', 'detach', 'attach', 'lock-key')][string]$Operation,
+    [Parameter(Mandatory)][ValidateSet('prepare', 'move', 'restore', 'cleanup', 'complete', 'abandon', 'verify-rollback', 'recover-rollback', 'uninstall', 'detach', 'attach', 'lock-key')][string]$Operation,
     [Parameter(Mandatory)][string]$Target,
     [string]$Source,
     [string]$Receipt,
@@ -325,6 +325,51 @@ function Complete-Transfer([string]$RetainedBackup) {
     if (Test-Path -LiteralPath $Receipt) { throw '安装回执在完成期间发生变化，已保留待核对。' }
 }
 
+# Both recovery entry points verify the same record against the chosen installation.
+function Confirm-RolledBackInstallation($record, [string]$parent) {
+    if ($record.kind -cne 'cage-installation' -or $record.version -ne 1 -or $record.installPath -ne $Target -or
+        $record.moves -isnot [array] -or $record.moves.Count -ne 0 -or
+        $record.files -isnot [array] -or !$record.files.Count -or $record.directories -isnot [array]) {
+        throw '此回执不属于可核验的原位升级，或仍有待迁移条目。请保留回执。'
+    }
+    foreach ($sibling in @($record.stagePath, $record.backupPath)) {
+        if (!$sibling -or !([IO.Path]::IsPathRooted($sibling)) -or (Split-Path ([IO.Path]::GetFullPath($sibling)) -Parent) -ne $parent) {
+            throw '回执中的暂存或备份目录无效。请保留回执。'
+        }
+        try { $null = Get-Item -LiteralPath $sibling -Force -ErrorAction Stop }
+        catch [Management.Automation.ItemNotFoundException] { continue }
+        throw '暂存或备份目录仍存在，请先核对其中的文件。'
+    }
+    $checked = @{}
+    foreach ($entry in $record.files) {
+        if (!$entry.path -or $entry.sha256 -notmatch '^[0-9a-f]{64}$' -or $checked.ContainsKey($entry.path)) {
+            throw '回执中的文件记录不完整或重复。'
+        }
+        $stream = [CageVerifiedFile]::OpenRead($Target, $entry.path)
+        try { $actual = Stream-Hash $stream } finally { $stream.Dispose() }
+        if ($actual -ne $entry.sha256) { throw ('原安装文件的 SHA-256 不匹配：' + $entry.path) }
+        $checked[$entry.path] = $actual
+    }
+    foreach ($required in @($identityName, $manifestName, 'Cage.exe', 'Uninstall.exe')) {
+        if (!$checked.ContainsKey($required)) { throw ('回执缺少原程序文件：' + $required) }
+    }
+    $original = Read-FileManifest (Join-Path $Target $manifestName)
+    if (!$original.Count -or (Get-Content -LiteralPath (Join-Path $Target $identityName) -Raw).Trim() -cne 'io.github.lee-xeo.claude-cage') { throw '无法核实原安装清单或应用标识。' }
+    foreach ($name in $original.Keys) {
+        if ($checked[$name] -ne $original[$name]) { throw ('原安装清单与回执不一致：' + $name) }
+    }
+    foreach ($relative in $record.directories) {
+        if (!$relative -or $relative -match '(^/|[\\:]|(^|/)\.\.?(/|$))') { throw '回执中的目录无效。' }
+        $directory = $Target
+        foreach ($part in $relative.Split('/')) {
+            $directory = Join-Path $directory $part
+            $item = Get-Item -LiteralPath $directory -Force -ErrorAction Stop
+            if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '回执目录已被替换。' }
+        }
+    }
+    return $checked.Count
+}
+
 $Target = [IO.Path]::GetFullPath($Target).TrimEnd([IO.Path]::DirectorySeparatorChar)
 foreach ($rootPath in @($Target, $Source)) {
     if (!$rootPath) { continue }
@@ -518,59 +563,32 @@ if ($Operation -eq 'prepare') {
     Move-TopLevel $Source $Target @()
     if (@(Get-ChildItem -LiteralPath $Source -Force).Count) { throw '程序目录仍有未发布的文件，已保留待核对。' }
     [IO.Directory]::Delete($Source)
-} elseif ($Operation -eq 'verify-rollback') {
-    # Offline, read-only verification for an interrupted upgrade (#1208).
-    # The caller chooses the installation. Never take a target from the receipt.
+} elseif ($Operation -in @('verify-rollback', 'recover-rollback')) {
     $diagnosticStep = 'verifying_rolled_back_installation'
     $parent = Split-Path $Target -Parent
     $recordName = (Split-Path $Target -Leaf) + '.cage-installation.json'
     Initialize-VerifiedDeletion
-    $stream = [CageVerifiedFile]::OpenRead($parent, $recordName)
+    $recover = $Operation -eq 'recover-rollback'
+    # Keep the original file handle through verification, archival and completion.
+    $stream = if ($recover) { [CageVerifiedFile]::Open($parent, $recordName) }
+        else { [CageVerifiedFile]::OpenRead($parent, $recordName) }
     try {
-        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true, 4096, $true)
         try { $record = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        $count = Confirm-RolledBackInstallation $record $parent
+        if ($recover) {
+            # keepInPlace is an exclusion list, not an inventory. CageData may
+            # live outside the installation. Recovery never traverses or moves it.
+            $diagnosticStep = 'archiving_verified_receipt'
+            $archive = Join-Path $parent ($recordName + '.' + [guid]::NewGuid().ToString('N') + '.bak')
+            $output = [IO.File]::Open($archive, 'CreateNew', 'Write', 'None')
+            try { $stream.Position = 0; $stream.CopyTo($output); $output.Flush($true) } finally { $output.Dispose() }
+            [CageVerifiedFile]::Delete($stream)
+        } else {
+            Write-Output ("已核对原安装的 {0} 个文件。可将回执改名留档后重试升级。" -f $count)
+        }
     } finally { $stream.Dispose() }
-    if ($record.kind -cne 'cage-installation' -or $record.version -ne 1 -or $record.installPath -ne $Target -or
-        $record.moves -isnot [array] -or $record.moves.Count -ne 0 -or
-        $record.files -isnot [array] -or !$record.files.Count -or $record.directories -isnot [array]) {
-        throw '此回执不属于可核验的原位升级，或仍有待迁移条目。请保留回执。'
-    }
-    foreach ($sibling in @($record.stagePath, $record.backupPath)) {
-        if (!$sibling -or !([IO.Path]::IsPathRooted($sibling)) -or (Split-Path ([IO.Path]::GetFullPath($sibling)) -Parent) -ne $parent) {
-            throw '回执中的暂存或备份目录无效。请保留回执。'
-        }
-        try { $null = Get-Item -LiteralPath $sibling -Force -ErrorAction Stop }
-        catch [Management.Automation.ItemNotFoundException] { continue }
-        throw '暂存或备份目录仍存在，请先核对其中的文件。'
-    }
-    $checked = @{}
-    foreach ($entry in $record.files) {
-        if (!$entry.path -or $entry.sha256 -notmatch '^[0-9a-f]{64}$' -or $checked.ContainsKey($entry.path)) {
-            throw '回执中的文件记录不完整或重复。'
-        }
-        $stream = [CageVerifiedFile]::OpenRead($Target, $entry.path)
-        try { $actual = Stream-Hash $stream } finally { $stream.Dispose() }
-        if ($actual -ne $entry.sha256) { throw ('原安装文件的 SHA-256 不匹配：' + $entry.path) }
-        $checked[$entry.path] = $actual
-    }
-    foreach ($required in @($identityName, $manifestName, 'Cage.exe', 'Uninstall.exe')) {
-        if (!$checked.ContainsKey($required)) { throw ('回执缺少原程序文件：' + $required) }
-    }
-    $original = Read-FileManifest (Join-Path $Target $manifestName)
-    if (!$original.Count -or (Get-Content -LiteralPath (Join-Path $Target $identityName) -Raw).Trim() -cne 'io.github.lee-xeo.claude-cage') { throw '无法核实原安装清单或应用标识。' }
-    foreach ($name in $original.Keys) {
-        if ($checked[$name] -ne $original[$name]) { throw ('原安装清单与回执不一致：' + $name) }
-    }
-    foreach ($relative in $record.directories) {
-        if (!$relative -or $relative -match '(^/|[\\:]|(^|/)\.\.?(/|$))') { throw '回执中的目录无效。' }
-        $directory = $Target
-        foreach ($part in $relative.Split('/')) {
-            $directory = Join-Path $directory $part
-            $item = Get-Item -LiteralPath $directory -Force -ErrorAction Stop
-            if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '回执目录已被替换。' }
-        }
-    }
-    Write-Output ("已核对原安装的 {0} 个文件。可将回执改名留档后重试升级。" -f $checked.Count)
+    if ($recover -and (Test-Path -LiteralPath (Join-Path $parent $recordName))) { throw '安装回执仍被占用，已保留恢复记录。' }
 } elseif ($Operation -eq 'complete') {
     $diagnosticStep = 'completing_transaction_receipt'
     Complete-Transfer

@@ -466,10 +466,26 @@ FunctionEnd
 Section "Cage" Main
   !insertmacro InstallPhase "acquiring_installation_lock"
   !insertmacro AcquireInstallationMutex
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File /oname=installation-files.ps1 "installation-files.ps1"
+  File /oname=verified-file-deletion.cs "verified-file-deletion.cs"
+  ; PowerShell 5.1 Add-Type must not resolve NSIS's native System.dll as a
+  ; managed compiler reference from the plugin working directory.
+  SetOutPath "$TEMP"
   StrCpy $TransactionRecord "$INSTDIR.cage-installation.json"
   ${If} ${FileExists} "$TransactionRecord"
-    SetErrorLevel 2
-    Abort "$(CageSetupDetail5)"
+    !insertmacro InstallPhase "recovering_previous_installation"
+    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation recover-rollback -Target "$INSTDIR" $DiagnosticArguments'
+    Pop $0
+    Pop $1
+    StrCpy $HelperExit $0
+    Call WriteInstallDiagnostic
+    ${If} $0 != 0
+      DetailPrint "$1"
+      SetErrorLevel 2
+      Abort "$(CageSetupDetail5)"
+    ${EndIf}
   ${EndIf}
   !insertmacro InstallPhase "checking_destination"
   Call CheckDestination
@@ -535,13 +551,6 @@ Section "Cage" Main
     GetTempFileName $BackupDir "$0"
     Delete "$BackupDir"
   ${EndIf}
-  InitPluginsDir
-  SetOutPath "$PLUGINSDIR"
-  File /oname=installation-files.ps1 "installation-files.ps1"
-  File /oname=verified-file-deletion.cs "verified-file-deletion.cs"
-  ; PowerShell 5.1 Add-Type must not resolve NSIS's native System.dll as a
-  ; managed compiler reference from the plugin working directory.
-  SetOutPath "$TEMP"
   ; Taken before the second probe below, so a Cage opened after it exits at
   ; launch and one opened earlier is still found by that probe.
   !insertmacro AcquireFolderInstallationMutex

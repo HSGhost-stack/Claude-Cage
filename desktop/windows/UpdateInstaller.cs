@@ -37,6 +37,19 @@ internal static class UpdateInstaller
         }
     }
 
+    internal static async Task RecoverPendingTransaction(string target, CancellationToken cancellation)
+    {
+        var receipt = target + ".cage-installation.json";
+        if (!File.Exists(receipt)) return;
+        using var update = new Mutex(false, TransactionMutex(target), out var ownsUpdate);
+        if (!ownsUpdate) throw new IOException("另一个更新正在进行，请稍后重试");
+        using var install = new Mutex(false, InstallationMutex, out var ownsInstall);
+        if (!ownsInstall) throw new IOException("另一个安装或卸载正在进行，请稍后重试");
+        if (File.Exists(receipt))
+            await PreserveFiles("recover-rollback", "", target, receipt, cancellation: cancellation);
+        UpdateRecovery.EnsureNoPendingTransaction(target);
+    }
+
     public static void VerifyArchive(string path, string hash, string version, string publisher)
     {
         UpdatePolicy.DownloadPath(path, AppUpdater.Root); UpdatePolicy.PlainPath(path);
@@ -301,7 +314,7 @@ internal static class UpdateInstaller
         throw new IOException(message);
     }
 
-    private static async Task PreserveFiles(string operation, string source, string target, string receipt, string? backupPath = null)
+    private static async Task PreserveFiles(string operation, string source, string target, string receipt, string? backupPath = null, CancellationToken cancellation = default)
     {
         var directory = receipt + ".helper-" + Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(directory);
@@ -314,7 +327,8 @@ internal static class UpdateInstaller
             await using (var resource = typeof(UpdateInstaller).Assembly.GetManifestResourceStream("Cage.VerifiedFileDeletion.cs")
                 ?? throw new IOException("缺少安装文件校验组件"))
             await using (var output = File.Create(Path.Combine(directory, "verified-file-deletion.cs"))) { await resource.CopyToAsync(output); }
-            using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            deadline.CancelAfter(TimeSpan.FromMinutes(10));
             var executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
             var arguments = new List<string> { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
                 "-Operation", operation, "-Source", source, "-Target", target, "-Receipt", receipt, "-LegacyTarget", "-KeepInPlace", "CageData" };
