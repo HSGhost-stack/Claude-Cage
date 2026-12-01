@@ -13,11 +13,27 @@ import {
   reconcileAccountDesktopPanes,
   soleDesktopInstance,
   visibleDesktopCount,
+  workbenchAudioEnabled,
   workbenchYieldsClipboard,
 } from "./account-desktop-state.mjs";
 
 const instanceA = { id: "a".repeat(24), number: 1, label: "工作账号", running: true };
 const instanceB = { id: "b".repeat(24), number: 2, label: "备用账号", running: true };
+
+test("shared audio and microphone stay enabled while viewing numbered account desktops (#1290)", () => {
+  const active = {
+    running: true,
+    storageRecovery: false,
+    environmentUpdateRequired: false,
+    connectionError: "",
+  };
+  assert.equal(workbenchAudioEnabled(active), true);
+  assert.equal(workbenchAudioEnabled({ ...active, accountDesktopShown: true }), true);
+  assert.equal(workbenchAudioEnabled({ ...active, running: false }), false);
+  assert.equal(workbenchAudioEnabled({ ...active, storageRecovery: true }), false);
+  assert.equal(workbenchAudioEnabled({ ...active, environmentUpdateRequired: true }), false);
+  assert.equal(workbenchAudioEnabled({ ...active, connectionError: "连接中断" }), false);
+});
 
 test("only the desktop in front connects the shared clipboard", () => {
   const page = { key: "t3code/app", kind: "desktop-app" };

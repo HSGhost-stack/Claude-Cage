@@ -78,6 +78,21 @@ export function desktopClipboardState({ ready, focused, visible, windowVisible, 
   };
 }
 
+// Guest PulseAudio mixes playback and captures microphone input across the
+// whole environment (default Desktop, numbered account Desktops, account
+// browsers, and plugin desktop apps), so viewing an isolated Desktop pane
+// keeps the workbench speaker and microphone bridges active (#1290).
+export function workbenchAudioEnabled({
+  running,
+  storageRecovery,
+  environmentUpdateRequired,
+  connectionError,
+}) {
+  return Boolean(
+    running && !storageRecovery && !environmentUpdateRequired && !connectionError,
+  );
+}
+
 // The workbench's own clipboard connection gives way to the desktop in front,
 // which opens its own: both share one backend slot, and each connecting
 // would take it from the other again and again.
