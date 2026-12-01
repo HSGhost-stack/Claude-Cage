@@ -230,7 +230,7 @@ func (s *Server) publishReport(report cage.SafetyReport) {
 }
 
 func (s *Server) safetyCheck(w http.ResponseWriter, r *http.Request) {
-	s.launchRequest(w, r, "safety", s.runSafetyCheck)
+	s.launchRequest(w, r, "safety", s.runManualSafetyCheck)
 }
 
 func (s *Server) pauseNetwork(w http.ResponseWriter, r *http.Request) {
@@ -323,11 +323,26 @@ func (s *Server) browserObservation(ctx context.Context, cfg cage.Config, networ
 	s.mu.Unlock()
 	body, _ := json.Marshal(map[string]any{"network": network, "timezone": cfg.Timezone})
 	data, err := s.guestAPI(ctx, token, "POST", "/audit", body)
-	if err != nil || json.Unmarshal(data, &observation) != nil {
-		return observation, errors.New("浏览器检测未返回完整结果，请更新或重启环境")
+	if err == nil && json.Unmarshal(data, &observation) != nil {
+		err = errors.New("浏览器返回的检测结果格式无效，请更新或重启环境")
+	}
+	if err != nil {
+		return observation, browserProbeError{err}
 	}
 	return observation, nil
 }
+
+// browserProbeError keeps the controller's own reason, such as a browser
+// that is still starting or a control channel that does not answer: each
+// calls for a different action.
+type browserProbeError struct{ err error }
+
+func (e browserProbeError) Error() string {
+	return "浏览器检测未返回完整结果：" + e.reason()
+}
+
+func (e browserProbeError) reason() string { return diagnostics.Redact(e.err.Error()) }
+func (e browserProbeError) Unwrap() error  { return e.err }
 
 // Retry only a transient network sample, before the failure drill. Settings and
 // policy failures retain their evidence; no request grants external access.
@@ -1126,6 +1141,9 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 		timing.stage("browser_settings")
 		if e != nil {
 			issue = "浏览器时区或语言的运行状态无法确认，请重新检测"
+			if probe, ok := errors.AsType[browserProbeError](e); ok {
+				issue += "。原因：" + probe.reason()
+			}
 			recoverable = true
 		} else if mismatch := browserSettingsMismatch(browser, cfg); mismatch != "" {
 			issue = "浏览器配置检查未通过：" + mismatch

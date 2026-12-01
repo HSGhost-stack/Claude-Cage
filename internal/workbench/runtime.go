@@ -229,7 +229,7 @@ func (s *Server) attach() error {
 		return err
 	}
 	if _, err = s.guestAPI(ctx, credentials.Token, "GET", "/health", nil); err != nil {
-		return err
+		return browserControlError{err}
 	}
 	s.mu.Lock()
 	home := browserHomeURL(s.preferences)
