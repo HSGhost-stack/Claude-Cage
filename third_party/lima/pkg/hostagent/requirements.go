@@ -24,11 +24,11 @@ import (
 
 func (a *HostAgent) waitForFinalRequirements(ctx context.Context, bootDeadline time.Time) error {
 	if *a.instConfig.OS == limatype.WINDOWS {
-		return a.waitForRequirements("final", a.finalWinRequirements())
+		return a.waitForRequirements(ctx, "final", a.finalWinRequirements())
 	}
 	final := a.finalRequirements()
 	if bootDeadline.IsZero() {
-		return a.waitForRequirements("final", final)
+		return a.waitForRequirements(ctx, "final", final)
 	}
 	// The first-boot progress watcher owns the idle limit. Retry the real
 	// marker check through transient SSH failures until its overall deadline.
@@ -43,7 +43,7 @@ func (a *HostAgent) waitForFinalRequirements(ctx context.Context, bootDeadline t
 	})
 }
 
-func (a *HostAgent) waitForRequirements(label string, requirements []requirement) error {
+func (a *HostAgent) waitForRequirements(ctx context.Context, label string, requirements []requirement) error {
 	retries := 200
 	if *a.instConfig.OS == limatype.DARWIN && *a.instConfig.VMType == limatype.QEMU {
 		var opts limatype.QEMUOpts
@@ -58,7 +58,7 @@ func (a *HostAgent) waitForRequirements(label string, requirements []requirement
 		fn = a.waitForWinRequirement
 	}
 
-	return checkRequirements(context.Background(), label, requirements, retries, fn)
+	return checkRequirements(ctx, label, requirements, retries, fn)
 }
 
 // A zero attempt limit retries until the supplied context expires.

@@ -536,6 +536,10 @@ func (a *HostAgent) startRoutinesAndWait(ctx context.Context, errCh <-chan error
 	ctxHA, cancelHA := context.WithCancel(ctx)
 	go func() {
 		haErr := a.startHostAgentRoutines(ctxHA)
+		if haErr != nil && ctxHA.Err() != nil {
+			// Shutting down ended the routines: the VM is not running.
+			return
+		}
 		a.emitStatusUpdate(ctx, func(st *events.Status) {
 			st.SSHLocalPort = a.sshLocalPort
 			st.PortForward = nil
@@ -622,7 +626,12 @@ func (a *HostAgent) startHostAgentRoutines(ctx context.Context) error {
 		essentialRequirements = a.essentialWinRequirements()
 	}
 
-	if err := a.waitForRequirements("essential", essentialRequirements); err != nil {
+	if err := a.waitForRequirements(ctx, "essential", essentialRequirements); err != nil {
+		if ctx.Err() != nil {
+			// Shutting down: the guest is powering off, and the clean-ups
+			// for mounts and forwards set up from here on would never run.
+			return err
+		}
 		errs = append(errs, err)
 	}
 
@@ -718,7 +727,7 @@ ln -sf "${SSH_AUTH_SOCK}" /run/host-services/ssh-auth.sock`
 		optionalRequirements = a.optionalWinRequirements()
 	}
 
-	if err := a.waitForRequirements("optional", optionalRequirements); err != nil {
+	if err := a.waitForRequirements(ctx, "optional", optionalRequirements); err != nil {
 		errs = append(errs, err)
 	}
 	if hasGuestAgentDaemon {

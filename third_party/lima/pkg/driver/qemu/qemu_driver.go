@@ -890,6 +890,7 @@ func (l *LimaQemuDriver) shutdownQEMU(ctx context.Context, timeout time.Duration
 	}
 	timeoutCtx, timeoutCancel := context.WithTimeout(ctx, timeout)
 	defer timeoutCancel()
+	go repeatPowerButton(timeoutCtx, powerButtonRepeat, rawClient.SystemPowerdown)
 
 	select {
 	case qWaitErr, ok := <-qWaitCh:
@@ -913,6 +914,36 @@ func (l *LimaQemuDriver) shutdownQEMU(ctx context.Context, timeout time.Duration
 		}
 		logrus.Warnf("QEMU did not exit in %v, forcibly killing QEMU", timeout)
 		return l.killQEMU(ctx, timeout, qCmd, qWaitCh)
+	}
+}
+
+// powerButtonRepeat is how often shutdownQEMU presses the power button again.
+// A variable, for tests.
+var powerButtonRepeat = 5 * time.Second
+
+// repeatPowerButton presses the power button again every interval until ctx
+// ends. A guest that is still booting has no handler for the button yet and
+// loses the first press; it would run on until the timeout kills it, so a stop
+// right after a start took the whole timeout. With another press it powers off
+// cleanly as soon as it can handle one.
+//
+// press waits for QEMU's reply without a limit, so this runs beside the wait
+// for the exit and the timeout: a hung QEMU must still be killed.
+func repeatPowerButton(ctx context.Context, interval time.Duration, press func() error) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for repeated := false; ; repeated = true {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if !repeated {
+			logrus.Info("QEMU has not exited yet; pressing the power button again until the guest handles it")
+		}
+		if err := press(); err != nil {
+			logrus.WithError(err).Debug("failed to press the power button again")
+		}
 	}
 }
 
