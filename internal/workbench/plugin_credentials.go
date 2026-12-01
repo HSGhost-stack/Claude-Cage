@@ -170,12 +170,24 @@ func (s *Server) readPluginCredentials() pluginCredentialsData {
 }
 
 func (s *Server) writePluginCredentials(data pluginCredentialsData) error {
+	if hooks := s.pluginPlatform.testHooks; hooks != nil && hooks.writeCredentials != nil {
+		if err := hooks.writeCredentials(); err != nil {
+			return err
+		}
+	}
 	data.Version = 1
 	return writePrivate(filepath.Join(s.profile, pluginCredentialsFile), data)
 }
 
 // withPluginCredentials reads, and with mutate writes back, the metadata.
 func (s *Server) withPluginCredentials(mutate bool, fn func(*pluginCredentialsData) error) error {
+	return s.updatePluginCredentials(mutate, fn, nil)
+}
+
+// updatePluginCredentials is withPluginCredentials with a step run once the
+// file is written, still under the lock: what must not outlive the
+// credentials (their values) goes only after they are gone from the file.
+func (s *Server) updatePluginCredentials(mutate bool, fn func(*pluginCredentialsData) error, written func()) error {
 	s.pluginPlatform.dataMu.Lock()
 	defer s.pluginPlatform.dataMu.Unlock()
 	data := s.readPluginCredentials()
@@ -184,6 +196,9 @@ func (s *Server) withPluginCredentials(mutate bool, fn func(*pluginCredentialsDa
 	}
 	if err := s.writePluginCredentials(data); err != nil {
 		return errors.New("插件凭据未能保存，请检查磁盘空间与权限")
+	}
+	if written != nil {
+		written()
 	}
 	return nil
 }
@@ -198,7 +213,7 @@ func (s *Server) forgetPluginCredentials(name string) {
 	// Sign-ins and pages it is opening end now.
 	s.cancelPlatformOps(name, "")
 	var routes, profiles []string
-	_ = s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
+	_ = s.updatePluginCredentials(true, func(data *pluginCredentialsData) error {
 		for _, c := range data.of(name) {
 			routes = append(routes, pluginRouteID(name, c.ID))
 			profiles = append(profiles, c.profileKey())
@@ -207,7 +222,10 @@ func (s *Server) forgetPluginCredentials(name string) {
 		data.Credentials = slices.DeleteFunc(data.Credentials, func(c pluginCredential) bool { return c.Plugin == name })
 		delete(data.Nodes, name)
 		delete(data.OAuth, name)
-		// Under the credentials' lock, as values are stored.
+		return nil
+	}, func() {
+		// Under the credentials' lock, as values are stored, and once the
+		// credentials are gone from the file.
 		_ = s.account.withPluginVault(true, func(values *pluginVaultValues) error {
 			for handle := range values.Secrets {
 				if strings.HasPrefix(handle, name+"/") {
@@ -221,7 +239,6 @@ func (s *Server) forgetPluginCredentials(name string) {
 			}
 			return nil
 		})
-		return nil
 	})
 	s.pluginPlatform.revoke(name)
 	// Programs it left in its namespaces lose their way out.

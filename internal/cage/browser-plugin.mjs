@@ -43,17 +43,30 @@ export function restorableCookies(cookies) {
   });
 }
 
-// marker is a file that exists exactly while a credential's tab is open or
-// opening: the shared clipboard reads it, and keeps what is copied in the
-// browser's display to that display while it exists.
+// marker is a file that says "open" while a credential's tab is open or
+// opening, and "closed" for linger milliseconds after the last one closed,
+// then goes: the shared clipboard reads it, keeps what is copied in the
+// browser's display to that display while it exists (a read of a copy made
+// just before a tab closed may end later), and gives the display the shared
+// clipboard back once it no longer says "open".
+//
+// guard(on) is called with true before the first credential's tab opens and
+// with false once the marker goes: while on, no other page may read the
+// clipboard (what is copied in a credential's tab is in it). A guard that
+// cannot be put up stops the tab from opening.
 export class PluginBrowser {
-  constructor(cdp, cookies, { commandTimeout = 12000, navigateWait = 3000, proxy = accountProxy, marker } = {}) {
+  constructor(cdp, cookies, { commandTimeout = 12000, navigateWait = 3000, proxy = accountProxy, marker, linger = 5000, guard } = {}) {
     this.cdp = cdp;
     this.cookies = cookies;
     this.commandTimeout = commandTimeout;
     this.navigateWait = navigateWait;
     this.proxy = proxy;
     this.marker = marker;
+    this.linger = linger;
+    this.lingering = undefined;
+    this.guard = guard;
+    this.guarded = false;
+    this.guarding = Promise.resolve();
     this.opening = 0;
     this.profiles = new Map();
     this.targets = new Map();
@@ -63,11 +76,25 @@ export class PluginBrowser {
   // does. A marker that cannot be written stops the tab from opening.
   mark() {
     if (!this.marker) return;
-    if (this.opening || this.targets.size) writeFileSync(this.marker, "", { mode: 0o644 });
-    else {
+    if (this.opening || this.targets.size) {
+      clearTimeout(this.lingering);
+      this.lingering = undefined;
+      writeFileSync(this.marker, "open\n", { mode: 0o644 });
+      return;
+    }
+    if (this.lingering) return;
+    try { writeFileSync(this.marker, "closed\n", { mode: 0o644 }); }
+    catch (error) { console.error(`Plugin tab marker not updated: ${error?.code || "unknown"}`); }
+    this.lingering = setTimeout(() => {
+      this.lingering = undefined;
       try { rmSync(this.marker, { force: true }); }
       catch (error) { console.error(`Plugin tab marker not removed: ${error?.code || "unknown"}`); }
-    }
+      if (this.guarded) {
+        this.guarded = false;
+        this.setGuard(false).catch(error => console.error(`Clipboard guard not lifted: ${formatCDPDiagnostic(error)}`));
+      }
+    }, this.linger);
+    this.lingering.unref?.();
   }
 
   // tab marks a credential's tabs: protected as sign-in tabs are (no
@@ -89,6 +116,19 @@ export class PluginBrowser {
     return { ...raw, login: true, routeScoped: true, plugin: true, url: origin, title: "插件授权" };
   }
 
+  // setGuard runs guard calls one after another.
+  setGuard(on) {
+    if (!this.guard) return Promise.resolve();
+    const run = this.guarding.then(() => this.guard(on));
+    this.guarding = run.catch(() => {});
+    return run;
+  }
+
+  // contextIds are the credentials' own browser contexts.
+  contextIds() {
+    return new Set([...this.profiles.values()].map(profile => profile.browserContextId));
+  }
+
   async open(key, address, activate, { route } = {}) {
     if (typeof key !== "string" || !keyPattern.test(key)) throw new Error("插件凭据无效");
     if (route !== undefined && (typeof route !== "string" || !keyPattern.test(route))) throw new Error("插件凭据的出口无效");
@@ -105,6 +145,12 @@ export class PluginBrowser {
     this.opening++;
     try {
       this.mark();
+      stage = "guard";
+      if (!this.guarded) {
+        this.guarded = true;
+        try { await this.setGuard(true); }
+        catch (error) { this.guarded = false; throw error; }
+      }
       stage = "create-context";
       if (!profile) {
         const proxy = route ? await this.proxy(route) : undefined;
@@ -160,16 +206,24 @@ export class PluginBrowser {
     const profile = this.profiles.get(key);
     if (!profile) return;
     this.profiles.delete(key);
-    for (const id of profile.targets) this.targets.delete(id);
-    try { this.mark(); } catch {}
+    // Its tabs stay plugin tabs, and the marker stays, until the profile is
+    // gone: a tab that outlives a failed disposal is still protected, and
+    // stops counting only when it closes.
+    let disposed = false;
     try {
       if (keep) {
         const { cookies } = await this.cdp("Storage.getCookies", { browserContextId: profile.browserContextId });
         await this.cookies.save(key, restorableCookies(cookies || []));
       }
     } finally {
-      try { await this.cdp("Target.disposeBrowserContext", { browserContextId: profile.browserContextId }); }
-      finally { profile.proxy?.close(); }
+      try {
+        await this.cdp("Target.disposeBrowserContext", { browserContextId: profile.browserContextId });
+        disposed = true;
+      } finally {
+        profile.proxy?.close();
+        if (disposed) for (const id of profile.targets) this.targets.delete(id);
+        try { this.mark(); } catch {}
+      }
     }
   }
 

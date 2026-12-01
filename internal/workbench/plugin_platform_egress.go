@@ -49,11 +49,13 @@ func pluginRouteID(plugin, id string) string {
 
 // platformTestHooks stand in for what needs a running environment.
 type platformTestHooks struct {
-	answer  func(*platformRequest) (platformAnswer, error)
-	route   func(ctx context.Context, node string) (platformRoute, error)
-	nodes   func() ([]platformNode, error)
-	network func(ctx context.Context, routeID, node string) error
-	guest   func(ctx context.Context, script string) error
+	// writeCredentials fails writing plugin-credentials.json when it errs.
+	writeCredentials func() error
+	answer           func(*platformRequest) (platformAnswer, error)
+	route            func(ctx context.Context, node string) (platformRoute, error)
+	nodes            func() ([]platformNode, error)
+	network          func(ctx context.Context, routeID, node string) error
+	guest            func(ctx context.Context, script string) error
 	// noNetns says the environment cannot make namespaces.
 	noNetns bool
 	// browser stands in for the in-environment browser, callback for the

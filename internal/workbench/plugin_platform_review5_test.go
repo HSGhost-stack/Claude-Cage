@@ -86,6 +86,7 @@ func TestRound5ClaudeDesktopScreenWaitsForPluginTabs(t *testing.T) {
 		}
 	}
 	tabs.Store(round5NoPlugin)
+	s.pluginPlatform.pluginTabSeen.Store(0)
 	reached = ""
 	if round5Call(mux, "GET", "/api/claude-desktop/vnc", ""); reached == "" {
 		t.Fatal("Claude Desktop's screen refused to the agent with no plugin tab")
@@ -164,6 +165,7 @@ func TestRound5DownloadsWaitForPluginTabs(t *testing.T) {
 	}
 	// With no plugin tab, downloads are the agent's as before.
 	tabs.Store(round5NoPlugin)
+	s.pluginPlatform.pluginTabSeen.Store(0)
 	if list := round5Call(mux, "GET", "/api/browser/tabs", "").Body.String(); !strings.Contains(list, "report.pdf") {
 		t.Fatalf("downloads hidden with no plugin tab: %s", list)
 	}
@@ -192,8 +194,14 @@ func TestRound5NoFileForAPluginTabsChooser(t *testing.T) {
 			t.Errorf("%s for the plugin tab's request: %d", c.path, w.Code)
 		}
 	}
-	// A website's request still takes the agent's file.
+	// Round 6: a website's request is refused too while a plugin tab is
+	// open; with none open it takes the agent's file.
 	reached = ""
+	if round5Call(mux, "POST", "/api/browser/files/uploads/u2?name=a.txt", "raw:file bytes"); reached != "" {
+		t.Fatal("a file for a website's chooser with a plugin tab open")
+	}
+	tabs.Store(round5NoPlugin)
+	s.pluginPlatform.pluginTabSeen.Store(0)
 	if round5Call(mux, "POST", "/api/browser/files/uploads/u2?name=a.txt", "raw:file bytes"); reached == "" {
 		t.Fatal("a file for a website's chooser was refused")
 	}
@@ -230,17 +238,18 @@ func TestRound5BrowserOwnPagesWaitForPluginTabs(t *testing.T) {
 	if w := round5Call(mux, "POST", "/api/input/text", `{"target":"browser","text":"a"}`); reached != "" || w.Code != http.StatusForbidden {
 		t.Errorf("typing into the extensions page in front: %d", w.Code)
 	}
+	// Round 6: websites are refused too while a plugin tab is open.
 	reached = ""
-	if round5Call(mux, "POST", "/api/browser/new", `{"url":"https://b.example/"}`); reached == "" {
-		t.Error("a new website tab was refused")
+	if round5Call(mux, "POST", "/api/browser/new", `{"url":"https://b.example/"}`); reached != "" {
+		t.Error("a new website tab with a plugin tab open")
 	}
-	// Websites stay the agent's.
 	tabs.Store(round5Tabs)
 	reached = ""
-	if round5Call(mux, "POST", "/api/browser/navigate", `{"id":"n1","url":"https://b.example/"}`); reached == "" {
-		t.Error("navigating a website tab was refused")
+	if round5Call(mux, "POST", "/api/browser/navigate", `{"id":"n1","url":"https://b.example/"}`); reached != "" {
+		t.Error("navigating a website tab with a plugin tab open")
 	}
 	tabs.Store(round5NoPlugin)
+	s.pluginPlatform.pluginTabSeen.Store(0)
 	for _, c := range []struct{ path, body string }{
 		{"/api/browser/internal-page", `{"mode":"extensions"}`},
 		{"/api/browser/activate", `{"id":"x1"}`},
@@ -256,10 +265,13 @@ func TestRound5BrowserOwnPagesWaitForPluginTabs(t *testing.T) {
 // before the agent is refused or its stream ended; an environment that is
 // not running is refused at once; a file archive under way ends too.
 func TestRound5TabReadsAreRetried(t *testing.T) {
-	var failures atomic.Int32
-	var notReady atomic.Bool
+	var failures, reads atomic.Int32
+	var notReady, alternate atomic.Bool
 	s := testServer(t)
 	s.pluginPlatform.testHooks = &platformTestHooks{browserTabs: func() ([]byte, error) {
+		if alternate.Load() && reads.Add(1)%2 == 1 {
+			return nil, errors.New("browser busy")
+		}
 		if notReady.Load() {
 			return nil, fmt.Errorf("read: %w", errBrowserNotReady)
 		}
@@ -308,16 +320,16 @@ func TestRound5TabReadsAreRetried(t *testing.T) {
 	r := httptest.NewRequest("GET", "/api/clipboard/files/c1", nil)
 	r.Header.Set(jobInitiatorHeader, jobInitiatorAgent)
 	go stream(httptest.NewRecorder(), r)
-	// Single failures, each followed by a good read: the archive goes on.
-	for i := 0; i < 5; i++ {
-		failures.Store(1)
-		time.Sleep(15 * time.Millisecond)
-	}
+	// Every other read fails: never enough in a row to end the archive.
+	time.Sleep(10 * time.Millisecond)
+	alternate.Store(true)
+	time.Sleep(100 * time.Millisecond)
 	select {
 	case <-ended:
 		t.Fatal("a single failed read ended the agent's file archive")
 	default:
 	}
+	alternate.Store(false)
 	tabs := strings.Replace(round5NoPlugin, `"tabs":[`, `"tabs":[{"id":"p1","plugin":true},`, 1)
 	s.pluginPlatform.testHooks.browserTabs = func() ([]byte, error) { return []byte(tabs), nil }
 	select {

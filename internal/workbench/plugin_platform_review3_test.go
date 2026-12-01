@@ -56,12 +56,24 @@ func TestAgentGateReadsFieldsAsTheHandlersDo(t *testing.T) {
 			t.Errorf("%s: %d reached=%v", body, code, reached)
 		}
 	}
-	if code, reached := call(true, "POST", "/api/browser/navigate", "POST /api/browser/{action}", `{"id":"n1","url":"https://example.com/"}`); code == http.StatusForbidden || !reached {
+	// Round 6: an ordinary tab is refused too while a plugin tab is open;
+	// with none open it is the agent's.
+	if code, reached := call(true, "POST", "/api/browser/navigate", "POST /api/browser/{action}", `{"id":"n1","url":"https://example.com/"}`); code != http.StatusForbidden || reached {
+		t.Fatalf("an ordinary tab with a plugin tab open: %d", code)
+	}
+	_, plain := gateServer(t, `{"active":"n1","tabs":[{"id":"n1"}]}`)
+	if code, reached := plain(true, "POST", "/api/browser/navigate", "POST /api/browser/{action}", `{"id":"n1","url":"https://example.com/"}`); code == http.StatusForbidden || !reached {
 		t.Fatalf("an ordinary tab: %d", code)
 	}
 	// A body that is not JSON (an uploaded archive) is judged by path and tabs.
-	if code, reached := call(true, "POST", "/api/browser/navigate", "POST /api/browser/{action}", "ZIP!"); code == http.StatusForbidden && !reached {
+	if code, reached := plain(true, "POST", "/api/browser/navigate", "POST /api/browser/{action}", "ZIP!"); code == http.StatusForbidden && !reached {
 		t.Fatalf("a binary body was refused as a duplicate: %d", code)
+	}
+	// A target given twice cannot pass as the desktop's and reach the browser.
+	for _, body := range []string{`{"target":"desktop","TARGET":"browser"}`, `{"Target":"terminal","target":"browser"}`} {
+		if code, reached := call(true, "POST", "/api/input/text", "POST /api/input/text", body); code != http.StatusForbidden || reached {
+			t.Errorf("%s: %d reached=%v", body, code, reached)
+		}
 	}
 }
 

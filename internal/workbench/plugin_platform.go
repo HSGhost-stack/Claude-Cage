@@ -100,6 +100,10 @@ type pluginPlatformState struct {
 	// clipboard, sound, downloads), under their own lock.
 	agentStreamsMu sync.Mutex
 	agentStreams   map[*agentStream]struct{}
+	// pluginOpening counts the plugin tabs the workbench is opening now;
+	// pluginTabSeen is when one was last seen open (unix nanoseconds).
+	pluginOpening atomic.Int32
+	pluginTabSeen atomic.Int64
 	// testHooks replace what needs a running environment in tests.
 	testHooks *platformTestHooks
 }
@@ -523,25 +527,29 @@ func (s *Server) removePluginCredential(plugin, id string) error {
 	var kind, profile string
 	// What it is doing ends first.
 	s.cancelPlatformOps(plugin, id)
-	err := s.withPluginCredentials(true, func(data *pluginCredentialsData) error {
+	err := s.updatePluginCredentials(true, func(data *pluginCredentialsData) error {
 		c := data.find(plugin, id)
 		if c == nil {
 			return pluginplatform.Fail(pluginplatform.CodeNotFound, "没有这个凭据")
 		}
 		kind, profile = c.Kind, c.profileKey()
 		data.remove(plugin, id)
-		if kind == credentialSecret || kind == credentialOAuth {
-			// Under the credentials' lock, as values are stored: a credential
-			// added again under the id meanwhile keeps its new value. Locked,
-			// the value stays sealed, unused without its credential, until
-			// the vault is next written.
-			_ = s.account.withPluginVault(true, func(values *pluginVaultValues) error {
-				delete(values.Secrets, pluginplatform.Handle(plugin, id))
-				delete(values.OAuth, pluginplatform.Handle(plugin, id))
-				return nil
-			})
-		}
 		return nil
+	}, func() {
+		if kind != credentialSecret && kind != credentialOAuth {
+			return
+		}
+		// Under the credentials' lock, as values are stored: a credential
+		// added again under the id meanwhile keeps its new value. Only once
+		// the credential is gone from the file: a file that cannot be
+		// written leaves it listed with its value, and the error says so.
+		// Locked, the value stays sealed, unused without its credential,
+		// until the vault is next written.
+		_ = s.account.withPluginVault(true, func(values *pluginVaultValues) error {
+			delete(values.Secrets, pluginplatform.Handle(plugin, id))
+			delete(values.OAuth, pluginplatform.Handle(plugin, id))
+			return nil
+		})
 	})
 	if err != nil {
 		return err

@@ -62,9 +62,11 @@ func TestAgentNeverReachesPluginTabs(t *testing.T) {
 	if w := call(true, "GET", "/api/browser/events", ""); w.Code != http.StatusForbidden {
 		t.Fatal("the agent got the event stream")
 	}
+	// Round 6: not even a new tab while a plugin tab is open: a page of the
+	// agent's could be pasted what the user copied in the plugin tab.
 	before := reached
-	if w := call(true, "POST", "/api/browser/new", `{"url":"https://example.com/"}`); w.Code != 200 || reached != before+1 {
-		t.Fatalf("a new tab was refused: %d", w.Code)
+	if w := call(true, "POST", "/api/browser/new", `{"url":"https://example.com/"}`); w.Code != http.StatusForbidden || reached != before {
+		t.Fatalf("a new tab with a plugin tab open: %d", w.Code)
 	}
 	active = "n1"
 	for _, body := range []string{`{"id":"p1"}`, `{"target":"p1"}`, `{"left":"n1","right":"p1"}`, `{"tab":"p1"}`} {
@@ -72,8 +74,8 @@ func TestAgentNeverReachesPluginTabs(t *testing.T) {
 			t.Errorf("agent named the plugin tab with %s: %d", body, w.Code)
 		}
 	}
-	if w := call(true, "POST", "/api/browser/cookies", `{"id":"n1","mode":"list"}`); w.Code != 200 {
-		t.Fatalf("an ordinary tab was refused: %d", w.Code)
+	if w := call(true, "POST", "/api/browser/cookies", `{"id":"n1","mode":"list"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("an ordinary tab with a plugin tab open (round 6: refused too): %d", w.Code)
 	}
 	// The user's own window is not limited.
 	active = "p1"

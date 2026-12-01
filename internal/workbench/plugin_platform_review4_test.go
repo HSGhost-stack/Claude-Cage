@@ -96,6 +96,7 @@ func TestAgentClipboardSoundAndDownloadsWaitForPluginTabs(t *testing.T) {
 	}
 	// A stream opened before: it ends once a plugin tab opens.
 	open.Store(false)
+	s.pluginPlatform.pluginTabSeen.Store(0)
 	previous := agentGateWatchInterval
 	agentGateWatchInterval = 10 * time.Millisecond
 	defer func() { agentGateWatchInterval = previous }()

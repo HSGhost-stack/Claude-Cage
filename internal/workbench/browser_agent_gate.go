@@ -13,36 +13,31 @@ import (
 )
 
 // A plugin credential's browser tab holds that credential's sign-in: the
-// agent adapter, the user's own host-side automation, is kept away from
-// it, deny by default. On the browser, input, file-input and screen routes
-// the agent:
-//   - sees plugin tabs in the tab list as placeholders only, and gets no
-//     browser event stream;
-//   - may not name a plugin tab, in the body (decoded the way the handlers
-//     decode it: field names in any case) or in the path;
-//   - may not act on the browser while a plugin tab is the active one,
-//     except to open a new tab;
-//   - may not, while any plugin tab is open, reach the screens (the
-//     browser's, and Claude Desktop's, whose clipboard is shared), the
-//     clipboard, sound or downloads, open or act on the browser's own pages
-//     (settings, extensions), or change extensions; whatever of these is
-//     under way ends when one opens;
-//   - may not send a file to a plugin tab's file request.
+// agent adapter (the `cage agent` interface the user's own host-side
+// automation uses) is kept away from it, deny by default. While a plugin
+// tab is open, being opened, or was seen open in the last few seconds, the
+// agent, on the browser, input, file, clipboard, sound and screen routes:
+//   - sees the tab list only, with plugin tabs as placeholders and no
+//     downloads, and gets no browser event stream;
+//   - reaches nothing else of the browser: no action, no input, no file,
+//     no download, none of the browser's own pages, no extension; for what
+//     is copied or selected in a plugin tab is in the browser display's
+//     clipboard, which a page of the agent's could be given by a paste;
+//   - reaches no screen (the browser's, nor Claude Desktop's, whose
+//     clipboard is shared), no clipboard and no sound; whatever of these it
+//     had under way ends when the workbench opens a plugin tab, or when a
+//     check finds one open.
 // Input aimed at the desktop or a terminal, not the browser, is not held
-// back. A body with a field named twice, in any case, is refused: the
-// decoder would take one of them and this check might read the other.
-// The page itself already protects those tabs from everyone as sign-in tabs
-// (no cookies, origin and a fixed title only).
+// back, unless it names a plugin tab. A body with a field named twice, in
+// any case, is refused: the decoder would take one of them and this check
+// might read the other. The page itself already protects those tabs from
+// everyone as sign-in tabs (no cookies, origin and a fixed title only).
 
 // agentGateFields are the fields that name a tab or a target, as the
 // handlers' structs read them.
 type agentGateFields struct {
 	ID     string `json:"id"`
 	Target string `json:"target"`
-	Left   string `json:"left"`
-	Right  string `json:"right"`
-	Tab    string `json:"tab"`
-	URL    string `json:"url"`
 }
 
 // agentGateTargets are the input targets that are not the browser.
@@ -114,17 +109,6 @@ func agentGateWhileAnyPluginTab(path string) bool {
 	return strings.HasPrefix(path, "/api/clipboard/files/") || strings.HasPrefix(path, "/api/browser/files/downloads/")
 }
 
-// browserOwnPage reports whether a tab address is one of the browser's own
-// pages (its settings, extensions, Cage's settings page), not a website.
-func browserOwnPage(address string) bool {
-	if address == "" || address == "about:blank" {
-		return false
-	}
-	scheme, _, found := strings.Cut(address, ":")
-	scheme = strings.ToLower(scheme)
-	return !found || scheme != "http" && scheme != "https"
-}
-
 const errAgentPluginTab = "这是插件凭据的登录标签，外部 Agent 不能操作"
 
 // agentBrowserGate wraps a browser, input, clipboard, sound or screen
@@ -184,7 +168,7 @@ func (s *Server) agentBrowserGate(next http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "无法确认浏览器标签，请稍后再试", http.StatusConflict)
 			return
 		}
-		pluginOpen := len(view.plugins) > 0
+		guarded := s.pluginTabGuarded(view)
 		if r.Method == http.MethodGet && path == "/api/browser/tabs" {
 			recorder := httptest.NewRecorder()
 			next(recorder, r)
@@ -196,43 +180,38 @@ func (s *Server) agentBrowserGate(next http.HandlerFunc) http.HandlerFunc {
 			_, _ = w.Write(placeholderPluginTabs(recorder.Body.Bytes()))
 			return
 		}
+		if guarded {
+			refuse("插件凭据的登录标签开着（或刚关闭几秒）时，外部 Agent 不能使用浏览器、屏幕、剪贴板、声音和下载；发往桌面或终端的输入不受影响")
+			return
+		}
 		if agentGateWhileAnyPluginTab(path) {
-			if pluginOpen {
-				refuse("有插件凭据的登录标签打开时，外部 Agent 不能取得屏幕、剪贴板、声音、下载，也不能打开浏览器设置或更改扩展")
-				return
-			}
 			ctx, release := s.watchAgentRequest(r.Context())
 			defer release()
 			next(w, r.WithContext(ctx))
 			return
 		}
-		for _, id := range []string{fields.ID, fields.Target, fields.Left, fields.Right, fields.Tab} {
-			if id == "" {
-				continue
-			}
-			if view.plugin(id) {
-				refuse(errAgentPluginTab)
-				return
-			}
-			if pluginOpen && view.internal[id] {
-				refuse("有插件凭据的登录标签打开时，外部 Agent 不能操作浏览器自己的页面")
-				return
-			}
-		}
-		if pluginOpen && browserOwnPage(fields.URL) {
-			refuse("有插件凭据的登录标签打开时，外部 Agent 不能打开浏览器自己的页面")
-			return
-		}
-		if view.plugins[view.active] && path != "/api/browser/new" {
-			refuse("当前是插件凭据的登录标签，外部 Agent 不能操作；请先切换到其他标签")
-			return
-		}
-		if pluginOpen && view.internal[view.active] && path != "/api/browser/new" {
-			refuse("有插件凭据的登录标签打开时，外部 Agent 不能操作浏览器自己的页面；请先切换到网页标签")
-			return
-		}
 		next(w, r)
 	}
+}
+
+// agentGateAfterPluginTab is how long after a plugin tab was last seen open
+// the agent is still kept away: the browser display gets the shared
+// clipboard back, and its selections emptied, within this time.
+var agentGateAfterPluginTab = 6 * time.Second
+
+// pluginTabGuarded reports whether a plugin tab is open, being opened by
+// the workbench, or was seen open within agentGateAfterPluginTab.
+func (s *Server) pluginTabGuarded(view agentTabs) bool {
+	p := &s.pluginPlatform
+	if len(view.plugins) > 0 {
+		p.pluginTabSeen.Store(time.Now().UnixNano())
+		return true
+	}
+	if p.pluginOpening.Load() > 0 {
+		return true
+	}
+	seen := p.pluginTabSeen.Load()
+	return seen != 0 && time.Since(time.Unix(0, seen)) < agentGateAfterPluginTab
 }
 
 // agentGateWatchInterval is how often an agent's screen, clipboard, sound
@@ -293,7 +272,7 @@ func (s *Server) endWhenPluginTabOpens(ctx context.Context, cancel context.Cance
 			return
 		case <-ticker.C:
 			view, err := s.agentTabView(ctx)
-			if err != nil || len(view.plugins) > 0 {
+			if err != nil || s.pluginTabGuarded(view) {
 				cancel()
 				return
 			}
@@ -317,8 +296,7 @@ type browserTabsState struct {
 
 // agentTabs is what the gate knows of the browser's tabs.
 type agentTabs struct {
-	plugins  map[string]bool
-	internal map[string]bool
+	plugins map[string]bool
 	// uploads are the file requests of the pages, by request id: a file
 	// sent for one goes to its tab.
 	uploads map[string]string
@@ -370,12 +348,10 @@ func (s *Server) readAgentTabs(ctx context.Context) (agentTabs, error) {
 	if err := json.Unmarshal(data, &state); err != nil {
 		return agentTabs{}, err
 	}
-	view := agentTabs{plugins: map[string]bool{}, internal: map[string]bool{}, uploads: map[string]string{}, active: state.Active}
+	view := agentTabs{plugins: map[string]bool{}, uploads: map[string]string{}, active: state.Active}
 	for _, tab := range state.Tabs {
 		if tab.Plugin {
 			view.plugins[tab.ID] = true
-		} else if browserOwnPage(tab.URL) {
-			view.internal[tab.ID] = true
 		}
 	}
 	for _, upload := range state.Uploads {

@@ -133,122 +133,6 @@ func jsonRune(text []byte) (rune, int, bool) {
 	return r, 6, false
 }
 
-// matchAt reports whether the value is written at text[i]: fully, with the
-// furthest place such a writing ends, and whether, the text ending, it may
-// still be completing. Each +, % or \\ is read both ways, as what it
-// encodes and as itself: a value may hold "%25" or "\\\\" as written and
-// appear just so, or encoded. Unless final, a unit cut off by the end of the
-// text may still complete.
-func matchAt(text []byte, i int, value []byte, final bool) (full bool, end int, partial bool) {
-	if c := text[i]; c != value[0] && c != '%' && c != '+' && c != '\\' {
-		return false, 0, false
-	}
-	type state struct{ pos, j int }
-	stack := []state{{i, 0}}
-	// seen is made once a writing could be read two ways.
-	var seen map[state]bool
-	for len(stack) > 0 {
-		st := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if seen != nil {
-			if seen[st] {
-				continue
-			}
-			seen[st] = true
-		}
-		if st.j == len(value) {
-			if !full || st.pos > end {
-				full, end = true, st.pos
-			}
-			continue
-		}
-		if st.pos >= len(text) {
-			partial = partial || !final
-			continue
-		}
-		next := len(stack)
-		if text[st.pos] == value[st.j] {
-			stack = append(stack, state{st.pos + 1, st.j + 1})
-		}
-		decoded, size, incomplete := unitAt(text, st.pos)
-		if incomplete {
-			partial = partial || !final
-		} else if size > 1 || decoded[0] != text[st.pos] {
-			if len(decoded) <= len(value)-st.j && string(decoded) == string(value[st.j:st.j+len(decoded)]) {
-				stack = append(stack, state{st.pos + size, st.j + len(decoded)})
-			}
-		}
-		if len(stack)-next > 1 && seen == nil {
-			seen = map[state]bool{}
-		}
-	}
-	return full, end, partial
-}
-
-// redact replaces every value written in data. Where writings overlap, the
-// whole of them is replaced, so no part of one is left. Unless final, it
-// keeps back the tail from the first place a value may still be completing.
-func redact(data []byte, secrets []Secret, final bool) (out, rest []byte) {
-	if len(secrets) == 0 {
-		return data, nil
-	}
-	values := make([][]byte, len(secrets))
-	for k, secret := range secrets {
-		values[k] = []byte(secret.Value)
-	}
-	type span struct{ start, end, k int }
-	var spans []span
-	hold := len(data)
-	for i := 0; i < hold; i++ {
-		for k, value := range values {
-			full, end, partial := matchAt(data, i, value, final)
-			if partial && !final {
-				hold = i
-			}
-			if full {
-				spans = append(spans, span{i, end, k})
-			}
-		}
-	}
-	// Longest first at each start, so one inside another adds nothing.
-	sort.SliceStable(spans, func(a, b int) bool {
-		if spans[a].start != spans[b].start {
-			return spans[a].start < spans[b].start
-		}
-		return spans[a].end > spans[b].end
-	})
-	var buf []byte
-	written := 0
-	for g := 0; g < len(spans); {
-		start, end := spans[g].start, spans[g].end
-		if start >= hold {
-			break
-		}
-		placeholders := []string{secrets[spans[g].k].Placeholder}
-		h := g + 1
-		for ; h < len(spans) && spans[h].start < end; h++ {
-			if spans[h].end > end {
-				end = spans[h].end
-				placeholders = append(placeholders, secrets[spans[h].k].Placeholder)
-			}
-		}
-		// A writing that runs into the part kept back waits for it.
-		if !final && end > hold {
-			hold = start
-			break
-		}
-		buf = append(buf, data[written:start]...)
-		for _, placeholder := range placeholders {
-			buf = append(buf, placeholder...)
-		}
-		written, g = end, h
-	}
-	if final {
-		return append(buf, data[written:]...), nil
-	}
-	return append(buf, data[written:hold]...), data[hold:]
-}
-
 // RedactString replaces every value in text, however it is written.
 func RedactString(text string, secrets []Secret) string {
 	return RedactPrepared(text, Redactions(secrets))
@@ -281,12 +165,15 @@ func RedactHeaders(header http.Header, secrets []Secret) {
 type Redactor struct {
 	w       io.Writer
 	secrets []Secret
+	state   *redactState
 	pending []byte
 }
 
 // NewRedactor redacts what goes to w.
 func NewRedactor(w io.Writer, secrets []Secret) *Redactor {
-	return &Redactor{w: w, secrets: Redactions(secrets)}
+	r := &Redactor{w: w, secrets: Redactions(secrets)}
+	r.state = newRedactState(r.secrets)
+	return r
 }
 
 func (r *Redactor) Write(p []byte) (int, error) {
@@ -294,7 +181,7 @@ func (r *Redactor) Write(p []byte) (int, error) {
 		return r.w.Write(p)
 	}
 	r.pending = append(r.pending, p...)
-	out, rest := redact(r.pending, r.secrets, false)
+	out, rest := redactWith(r.pending, r.secrets, r.state, false)
 	out = append([]byte(nil), out...)
 	r.pending = append(r.pending[:0:0], rest...)
 	if len(out) > 0 {
@@ -307,7 +194,10 @@ func (r *Redactor) Write(p []byte) (int, error) {
 
 // Flush writes what was held back; call it when the stream ends.
 func (r *Redactor) Flush() error {
-	out, _ := redact(r.pending, r.secrets, true)
+	if len(r.secrets) == 0 {
+		return nil
+	}
+	out, _ := redactWith(r.pending, r.secrets, r.state, true)
 	r.pending = nil
 	if len(out) == 0 {
 		return nil
