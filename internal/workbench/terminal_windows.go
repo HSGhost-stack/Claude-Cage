@@ -19,6 +19,7 @@ import (
 type windowsTerminal struct {
 	input, output *os.File
 	console       windows.Handle
+	host          conptyHost
 	process       *os.Process
 	once          sync.Once
 	consoleOnce   sync.Once
@@ -46,7 +47,15 @@ func startTerminal(cmd *exec.Cmd, cols, rows uint16) (terminalPTY, error) {
 			p.Close()
 		}
 	}()
-	if err = windows.CreatePseudoConsole(windows.Coord{X: int16(cols), Y: int16(rows)}, windows.Handle(inputRead.Fd()), windows.Handle(outputWrite.Fd()), 0, &p.console); err != nil {
+	// Windows 10's inbox conhost consumes the mouse-tracking sequences a
+	// fullscreen TUI writes, and then drops the wheel reports that come back.
+	// PageUp and PageDown still work because they are ordinary keys.
+	// Builds before 20348 require the bundled OpenConsole. A missing pair,
+	// a failed load, or a failed CreatePseudoConsole is returned here; the
+	// inbox host is not a substitute on those builds.
+	size := windows.Coord{X: int16(cols), Y: int16(rows)}
+	p.console, p.host, err = openPseudoConsole(size, windows.Handle(inputRead.Fd()), windows.Handle(outputWrite.Fd()))
+	if err != nil {
 		return nil, err
 	}
 	attrs, err := windows.NewProcThreadAttributeList(1)
@@ -127,7 +136,7 @@ func (p *windowsTerminal) Resize(cols, rows uint16) error {
 	if p.console == 0 {
 		return os.ErrClosed
 	}
-	return windows.ResizePseudoConsole(p.console, windows.Coord{X: int16(cols), Y: int16(rows)})
+	return p.host.resize(p.console, windows.Coord{X: int16(cols), Y: int16(rows)})
 }
 func (p *windowsTerminal) Wait() error { <-p.done; return p.waitErr }
 func (p *windowsTerminal) Kill() error { return p.process.Kill() }
@@ -136,7 +145,7 @@ func (p *windowsTerminal) closeConsole() {
 		p.consoleMu.Lock()
 		defer p.consoleMu.Unlock()
 		if p.console != 0 {
-			windows.ClosePseudoConsole(p.console)
+			p.host.close(p.console)
 			p.console = 0
 		}
 	})
