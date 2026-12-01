@@ -1610,10 +1610,6 @@ button.large {
   min-width: 0;
 }
 
-.settings-content.settings-content--remote {
-  padding: 40px clamp(16px, 4vw, 64px);
-}
-.remote-link-settings { max-width: 960px; margin-inline: auto; }
 .settings-content .remote-link-settings .section-title { margin-bottom: 32px; }
 .settings-content .remote-link-settings .section-title h3 { font-size: 2rem; }
 .settings-content .remote-link-settings .section-title p { font-size: 1rem; line-height: 1.7; }

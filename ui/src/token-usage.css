@@ -79,7 +79,7 @@
 .settings-page .settings-content .token-segments button[aria-pressed="true"],
 .token-segments button[aria-pressed="true"] { background: color-mix(in srgb, var(--chrome) 90%, var(--paper)); color: var(--strong); font-weight: 600; }
 .token-curve-scroll { overflow-x: auto; margin-top: 12px; }
-.token-curve { display: block; width: 100%; min-width: 800px; overflow: visible; }
+.token-curve { display: block; width: 100%; min-width: 680px; overflow: visible; }
 .token-curve text { font-family: inherit; fill: var(--muted); font-size: 15px; }
 .token-grid-line { stroke: var(--line-subtle); stroke-dasharray: 3 4; }
 .token-curve-line { fill: none; stroke: var(--success); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
