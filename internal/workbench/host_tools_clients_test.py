@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 import tomllib
 import unittest
 
@@ -176,6 +177,40 @@ class DeclaredClientTests(unittest.TestCase):
         self.configure([JSON_CLIENT, TOML_CLIENT])
         self.assertEqual((self.home / ".example/mcp_config.json").read_text(), "{not json")
         self.assertEqual((self.home / ".excli/config.toml").read_text(), "[broken\n")
+
+    def empty_file(self, path, text="", age=60):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        then = time.time() - age
+        os.utime(path, (then, then))
+        return path
+
+    def test_an_empty_file_the_client_left_is_filled_in(self):
+        # Antigravity creates mcp_config.json empty and never writes it.
+        path = self.empty_file(self.home / ".example/mcp_config.json", "\n")
+        self.configure([JSON_CLIENT])
+        self.assertEqual(json.loads(path.read_text())["mcpServers"]["computer"]["args"], self.relay_args())
+
+    def test_a_file_that_has_just_become_empty_is_left_alone(self):
+        # It may be part-way through a rewrite; the next run retries.
+        path = self.empty_file(self.home / ".example/mcp_config.json", age=0)
+        self.configure([JSON_CLIENT])
+        self.assertEqual(path.read_text(), "")
+        os.utime(path, (time.time() - 60, time.time() - 60))
+        self.configure([JSON_CLIENT])
+        self.assertIn("computer", json.loads(path.read_text())["mcpServers"])
+
+    def test_empty_files_for_the_other_writers(self):
+        entry = {"command": "x"}
+        path = self.empty_file(self.home / "desktop.json")
+        self.assertTrue(config.add_server(path, "computer", entry, lambda current: True))
+        self.assertEqual(json.loads(path.read_text()), {"mcpServers": {"computer": entry}})
+        fresh = self.empty_file(self.home / "fresh.json", age=0)
+        self.assertFalse(config.add_server(fresh, "computer", entry, lambda current: True))
+        self.assertEqual(fresh.read_text(), "")
+        projects = self.empty_file(self.home / "claude.json")
+        self.assertTrue(config.sync_project_servers(projects, {"/p": {"tool": entry}}, lambda current: current == entry))
+        self.assertEqual(json.loads(projects.read_text())["projects"]["/p"]["mcpServers"]["tool"], entry)
 
 
 if __name__ == "__main__":

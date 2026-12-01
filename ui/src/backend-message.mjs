@@ -33,6 +33,8 @@ export const backendMessageKeys = [
   "调度设置无效",
   "账号顺序无效，请刷新后重试",
   "这个应用的账号文件来自更新版本的 Cage，已保留原样，未作修改。请升级 Cage 后再更改",
+  "默认窗口的登录已变化，请刷新后重试",
+  "账号已在列表中",
   // Plugin load checks, upgrades and development mode
   "只有审查安装过、在环境内运行的草稿插件才有开发模式",
   "草稿校验失败：在这台电脑上运行的插件必须在清单里声明它的工具，请让 Claude 用 plugin_validate 的 update_declaration 生成声明后重新提交",

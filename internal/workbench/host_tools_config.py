@@ -51,6 +51,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 # The managed-settings drop-in that installs the routing hook for Claude
@@ -116,6 +117,23 @@ def ours(entry, local):
     return lambda current: isinstance(current, dict) and (current.get("url") == entry["url"] or current.get("args") == local["args"])
 
 
+# A client's JSON file that has been empty this long was created and never
+# written (Antigravity leaves an empty mcp_config.json), so it reads as {}.
+# One that has only just become empty may be part-way through a rewrite.
+EMPTY_SETTLED_SECONDS = 5
+
+
+def load_json_config(path):
+    """Reads a client's JSON configuration file. Raises FileNotFoundError
+    when it is missing and ValueError when it cannot be used yet."""
+    text = path.read_text(encoding="utf-8")
+    if text.strip():
+        return json.loads(text)
+    if time.time() - path.stat().st_mtime < EMPTY_SETTLED_SECONDS:
+        raise ValueError("empty, possibly part-way through a rewrite")
+    return {}
+
+
 def add_server(path, name, entry, ours):
     """Adds the entry to a client's configuration; returns whether it wrote.
 
@@ -123,7 +141,7 @@ def add_server(path, name, entry, ours):
     opposed to the user's own server, which is kept.
     """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = load_json_config(path)
     except FileNotFoundError:
         data = {}
     except ValueError:
@@ -188,7 +206,7 @@ def sync_project_servers(path, wanted, is_ours):
     A server of the user's own, of the same name, is kept. Returns whether
     it wrote."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = load_json_config(path)
     except FileNotFoundError:
         if not wanted:
             return False
@@ -509,7 +527,7 @@ def write_client(real_home, app, path, text):
 
 def read_json_object(path):
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = load_json_config(path)
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):

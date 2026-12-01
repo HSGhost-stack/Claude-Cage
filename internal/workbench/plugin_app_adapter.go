@@ -176,11 +176,19 @@ func (s *Server) accountArgument(app, account string) (map[string]any, error) {
 }
 
 // callAccountRole calls a role tool for one account ("" is the default
-// instance) and decodes its structured answer.
+// instance) and decodes its structured answer. The call runs where the
+// account's traffic leaves from (see accountAdapter).
 func (s *Server) callAccountRole(ctx context.Context, p pluginApp, tool, account string, out any) error {
-	if p.adapter == nil {
-		return errors.New("账号插件尚未运行")
+	adapter, done, err := s.accountAdapter(ctx, p, account)
+	if err != nil {
+		return err
 	}
+	defer done()
+	return s.callAdapterRole(ctx, adapter, p, tool, account, out)
+}
+
+// callAdapterRole makes one role call on the adapter given.
+func (s *Server) callAdapterRole(ctx context.Context, adapter *hostbridge.External, p pluginApp, tool, account string, out any) error {
 	arguments, err := s.accountArgument(p.app.App, account)
 	if err != nil {
 		return err
@@ -191,7 +199,7 @@ func (s *Server) callAccountRole(ctx context.Context, p pluginApp, tool, account
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	result, err := p.adapter.CallForRole(ctx, tool, raw)
+	result, err := adapter.CallForRole(ctx, tool, raw)
 	if err != nil {
 		return err
 	}
@@ -287,7 +295,7 @@ func (a pluginAppAdapter) info() appAccountInfo {
 	}
 	info := appAccountInfo{App: a.p.app.App, Title: a.p.app.Title, Command: a.p.app.CommandName(), Panel: "app-accounts",
 		Login: login, Extensions: extensions, Plugin: a.p.plugin, Desktop: a.p.app.DesktopApp != "", CLI: a.p.app.CLI != nil,
-		Problem: a.p.problem, ProblemCode: a.p.problemCode, ProblemDetail: a.p.problemDetail}
+		Problem: a.p.problem, ProblemCode: a.p.problemCode, ProblemDetail: a.p.problemDetail, Egress: a.s.accountDesktopsSupported()}
 	if a.p.desktop != nil {
 		info.DesktopPlugin, info.DesktopAppID = a.p.desktop.plugin, a.p.desktop.app.ID
 	}
@@ -301,21 +309,32 @@ func (a pluginAppAdapter) info() appAccountInfo {
 func (a pluginAppAdapter) snapshot(context.Context) (appAccountsEntry, error) {
 	a.s.appAccounts.mu.Lock()
 	list, err := a.s.loadAppAccounts(a.p.app.App)
+	reading, read := a.s.appAccounts.defaults[a.p.app.App]
 	a.s.appAccounts.mu.Unlock()
 	if err != nil {
 		return appAccountsEntry{}, err
 	}
 	entry := appAccountsEntry{appAccountInfo: a.info(), Scheduling: list.Scheduling, Accounts: make([]appAccountView, len(list.Accounts)),
 		UnknownFields: list.unknownFields(), LastSwitch: list.LastSwitch}
+	if read {
+		reading.Windows = slices.Clone(reading.Windows)
+		if reading.Windows == nil {
+			reading.Windows = []accounts.Window{}
+		}
+		// One account per window: while the joined one is listed, another
+		// sign-in there is not offered too.
+		reading.Listed = list.bySubject(reading.subject) != nil || list.defaultAccount() != nil
+		entry.Default = &reading
+	}
 	for i, c := range list.Accounts {
 		view := appAccountView{ID: c.ID, Number: c.Number, Name: c.Name, Label: c.Label, Enabled: c.Enabled, Status: c.Status,
 			Email: c.Email, Organization: c.Organization, Plan: c.Plan, HandoffGroup: c.HandoffGroup, Windows: c.Windows,
-			UsageStatus: c.UsageStatus, UsageCheckedAt: c.UsageCheckedAt, Scope: c.Scope, Notices: c.Notices}
+			UsageStatus: c.UsageStatus, UsageCheckedAt: c.UsageCheckedAt, Scope: c.Scope, Notices: c.Notices, Source: c.Source, ProxyNodeID: c.ProxyNodeID}
 		if view.Windows == nil {
 			view.Windows = []accounts.Window{}
 		}
 		if a.p.desktop != nil {
-			view.DesktopInstanceID = appAccountInstance(a.p.desktop.plugin, a.p.desktop.app.ID, c.ID)
+			view.DesktopInstanceID = appAccountInstanceOf(a.p, c)
 		}
 		entry.Accounts[i] = view
 	}

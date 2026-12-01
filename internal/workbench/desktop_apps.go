@@ -65,6 +65,8 @@ type appAccountLaunch struct {
 	args   []string
 	env    map[string]string
 	spec   pluginApp
+	// node is the account's egress node: the window runs in net-<id>.
+	node string
 }
 
 // recordID is the instance whose installation record the target runs.
@@ -575,6 +577,13 @@ func (s *Server) runDesktopAppSession(ctx context.Context, t desktopAppTarget, a
 			if err := s.prepareAppAccountHome(ctx, t.account.spec, t.account.id); err != nil {
 				return err
 			}
+			// As a Claude account's: the network comes up first, and a
+			// window whose network cannot is not started at all.
+			if t.account.node != "" {
+				if err := s.ensureAccountNetwork(ctx, t.account.id, t.account.node); err != nil {
+					return err
+				}
+			}
 		}
 		key, err := s.account.desktopKey()
 		if err != nil {
@@ -619,7 +628,7 @@ func (s *Server) runDesktopAppSupport(ctx context.Context, t desktopAppTarget) e
 func (s *Server) runDesktopApp(ctx context.Context, t desktopAppTarget, action string, key []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, 100*time.Second)
 	defer cancel()
-	command := fmt.Sprintf("exec /bin/bash -c %s -- %s %s", shellescape.Quote(linuxAppDesktop), t.id, action)
+	command := fmt.Sprintf("exec %s/bin/bash -c %s -- %s %s", s.appAccountNetworkEnv(t, action), shellescape.Quote(linuxAppDesktop), t.id, action)
 	if t.account != nil {
 		launch, err := json.Marshal(map[string]any{"args": t.account.args, "env": t.account.env})
 		if err != nil {

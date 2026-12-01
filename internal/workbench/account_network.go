@@ -29,6 +29,9 @@ var setupAccountNetwork string
 //go:embed account-relay.py
 var accountRelay string
 
+//go:embed account-tools-forward.py
+var accountToolsForward string
+
 type accountNetworkLink struct {
 	pid    int
 	node   string
@@ -291,8 +294,7 @@ func (s *Server) ensureAccountNetwork(ctx context.Context, id, node string) erro
 		forwardTarget = bridge.addr()
 		relayFlags = " --stdin-auth"
 	}
-	cmdline := "set -eu; sudo /bin/bash -c " + shellescape.Quote(setupAccountNetwork) + " -- " + id +
-		"; exec sudo ip netns exec " + ns + " setpriv --reuid=\"$(id -u)\" --regid=\"$(id -g)\" --init-groups python3 -I -c " + shellescape.Quote(accountRelay) + " " + remote + " /run/account-routes/" + id + "/browser.sock" + relayFlags
+	cmdline := accountNetworkCommand(id, ns, remote, relayFlags)
 	life, cancel := context.WithCancel(s.lifetimeContext())
 	cmd := s.sshCommandWithForwarding(life, "-T", "-o", "ExitOnForwardFailure=yes", "-R", remote+":"+forwardTarget, s.sshTarget(), "--", "/bin/bash -c "+shellescape.Quote(cmdline))
 	stderr := &limitedBuffer{max: 2048}
@@ -429,6 +431,20 @@ func (s *Server) ensureAccountNetwork(ctx context.Context, id, node string) erro
 		}
 	}
 	return &accountRouteError{message: msg, cause: cause}
+}
+
+// accountNetworkCommand sets the namespace up and runs its relay. Beside the
+// relay, in the environment's own network, runs the forward that lets the
+// namespace reach the tools at 127.0.0.1:hostToolsPort as programs outside
+// it do (the computer tools, search, run_command); it ends with the shell,
+// and the shell with the relay.
+func accountNetworkCommand(id, ns, remote, relayFlags string) string {
+	routes := "/run/account-routes/" + id
+	return "set -eu; sudo /bin/bash -c " + shellescape.Quote(setupAccountNetwork) + " -- " + id +
+		"; python3 -I -c " + shellescape.Quote(accountToolsForward) + " " + routes + "/tools.sock " + strconv.Itoa(hostToolsPort) + " & forward=$!" +
+		"; trap 'kill \"$forward\" 2>/dev/null || :' EXIT" +
+		"; sudo ip netns exec " + ns + " setpriv --reuid=\"$(id -u)\" --regid=\"$(id -g)\" --init-groups python3 -I -c " + shellescape.Quote(accountRelay) + " " + remote + " " + routes + "/browser.sock" + relayFlags +
+		" --tools-port=" + strconv.Itoa(hostToolsPort)
 }
 
 func sanitizeAccountNetworkStderr(raw string) string {

@@ -68,14 +68,21 @@ func (s *Server) readAppAccount(ctx context.Context, p pluginApp, id string, now
 		return appIdentity{}, appQuota{}, err
 	}
 	defer release()
+	// One adapter for the whole reading: for an account with an egress
+	// node, a copy started in its network for both calls.
+	adapter, done, err := s.accountAdapter(ctx, p, id)
+	if err != nil {
+		return appIdentity{}, appQuota{}, err
+	}
+	defer done()
 	var identity appIdentity
-	if err := s.callAccountRole(ctx, p, accounts.ToolIdentity, id, &identity); err != nil {
+	if err := s.callAdapterRole(ctx, adapter, p, accounts.ToolIdentity, id, &identity); err != nil {
 		return appIdentity{}, appQuota{}, err
 	}
 	identity = checkIdentity(identity)
 	reading := appQuota{Status: accounts.StatusNotApplicable}
 	if p.app.Quota != nil && identity.LoggedIn {
-		if err := s.callAccountRole(ctx, p, accounts.ToolQuota, id, &reading); err != nil {
+		if err := s.callAdapterRole(ctx, adapter, p, accounts.ToolQuota, id, &reading); err != nil {
 			reading = appQuota{Status: accounts.StatusError}
 		} else {
 			reading = checkQuota(reading, p.app.Quota.Kinds, now)
@@ -85,7 +92,8 @@ func (s *Server) readAppAccount(ctx context.Context, p pluginApp, id string, now
 }
 
 // refreshAppAccounts reads one account (id) or all, each at most once a
-// minute, and records the readings.
+// minute, and records the readings. The default window is read with them,
+// or alone (id "default", or the ID of the account it joined as).
 func (s *Server) refreshAppAccounts(ctx context.Context, p pluginApp, id string, _ bool) error {
 	if p.problem != "" {
 		return errors.New(p.problem)
@@ -96,16 +104,26 @@ func (s *Server) refreshAppAccounts(ctx context.Context, p pluginApp, id string,
 	if err != nil {
 		return err
 	}
+	now := time.Now()
+	if joined := list.defaultAccount(); id == "" || id == appDefaultID || joined != nil && joined.ID == id {
+		if s.takeRefresh(p.app.App, appDefaultID, now) {
+			if err := s.refreshAppDefault(ctx, p, now); err != nil {
+				return err
+			}
+		}
+		if id != "" {
+			return nil
+		}
+	}
 	var ids []string
 	for _, a := range list.Accounts {
-		if id == "" || a.ID == id {
+		if (id == "" || a.ID == id) && !a.isDefault() {
 			ids = append(ids, a.ID)
 		}
 	}
 	if id != "" && len(ids) == 0 {
 		return errors.New("账号不存在，请刷新后重试")
 	}
-	now := time.Now()
 	for _, account := range ids {
 		if !s.takeRefresh(p.app.App, account, now) {
 			continue
@@ -120,6 +138,89 @@ func (s *Server) refreshAppAccounts(ctx context.Context, p pluginApp, id string,
 		}
 	}
 	return nil
+}
+
+// refreshAppDefault reads the sign-in of the app's default window, the
+// instance with the real home, and keeps it for the panel. A failed
+// reading keeps the last one, with why it failed.
+// When the default window has joined the list, its account takes the
+// reading too, as any account's.
+func (s *Server) refreshAppDefault(ctx context.Context, p pluginApp, now time.Time) error {
+	identity, reading, err := s.readAppAccount(ctx, p, "", now)
+	s.noteDefaultReading(p.app.App, identity, reading, err, now)
+	if err != nil {
+		return nil
+	}
+	s.appAccounts.mu.Lock()
+	list, err := s.loadAppAccounts(p.app.App)
+	s.appAccounts.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if joined := list.defaultAccount(); joined != nil {
+		return s.noteAppReading(p.app.App, joined.ID, identity, reading, now)
+	}
+	return nil
+}
+
+func (s *Server) noteDefaultReading(app string, identity appIdentity, reading appQuota, err error, now time.Time) {
+	m := &s.appAccounts
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.defaults == nil {
+		m.defaults = map[string]appDefaultView{}
+	}
+	view, seen := m.defaults[app]
+	if err != nil {
+		diagnostics.Log("warn", "app-accounts", app+" default: "+err.Error())
+		if !seen {
+			view.Status = "unknown"
+		}
+		view.Error = err.Error()
+		m.defaults[app] = view
+		return
+	}
+	view.Error, view.CheckedAt = "", now.Unix()
+	if !identity.LoggedIn {
+		m.defaults[app] = appDefaultView{Status: "signed_out", CheckedAt: now.Unix()}
+		return
+	}
+	// Another sign-in than the last one: the old readings are not its own.
+	if subject := accounts.Subject(identity.Email, identity.Organization); subject != view.subject {
+		view = appDefaultView{subject: subject, CheckedAt: now.Unix()}
+	}
+	view.Status, view.Email, view.Organization, view.Plan = "ready", identity.Email, identity.Organization, identity.Plan
+	// noteQuota merges into the windows in place: work on a copy, so a
+	// snapshot taken before never sees it change.
+	record := appAccountRecord{Windows: slices.Clone(view.Windows), Scope: view.Scope}
+	record.noteQuota(reading, now.Unix())
+	view.Windows, view.Scope, view.UsageStatus, view.UsageCheckedAt = record.Windows, record.Scope, record.UsageStatus, record.UsageCheckedAt
+	m.defaults[app] = view
+}
+
+// joinAppDefault adds the default window's sign-in to the list, as Claude
+// joins its default login: an account that keeps the real home and the
+// default window, and takes part in picks. expected is the address the
+// user saw, so a sign-in that changed since is not joined in its place.
+func (s *Server) joinAppDefault(p pluginApp, expected string) error {
+	if p.problem != "" {
+		return errors.New(p.problem)
+	}
+	s.appAccounts.mu.Lock()
+	view, read := s.appAccounts.defaults[p.app.App]
+	s.appAccounts.mu.Unlock()
+	if !read || view.Status != "ready" || view.Error != "" || expected == "" || accounts.NormalizeEmail(expected) != view.Email {
+		return errors.New("默认窗口的登录已变化，请刷新后重试")
+	}
+	return s.changeAppAccounts(p.app.App, func(list *appAccountList) error {
+		if list.bySubject(view.subject) != nil || list.defaultAccount() != nil {
+			return errors.New("账号已在列表中")
+		}
+		list.Accounts = append(list.Accounts, appAccountRecord{ID: newAppAccountID(*list), Source: appDefaultID, Status: "ready", Enabled: true,
+			Email: view.Email, Organization: view.Organization, Plan: view.Plan, Subject: view.subject,
+			Windows: slices.Clone(view.Windows), Scope: view.Scope, CheckedAt: view.CheckedAt, UsageStatus: view.UsageStatus, UsageCheckedAt: view.UsageCheckedAt})
+		return nil
+	})
 }
 
 func (s *Server) noteAppReading(app, id string, identity appIdentity, reading appQuota, now time.Time) error {
@@ -199,7 +300,7 @@ func (s *Server) activeAppInstances(ctx context.Context, p pluginApp, list appAc
 	}
 	active := map[string]bool{}
 	for _, a := range list.Accounts {
-		active[a.ID] = units["desktop-"+appAccountInstance(p.desktop.plugin, p.desktop.app.ID, a.ID)+".service"]
+		active[a.ID] = units["desktop-"+appAccountInstanceOf(p, a)+".service"]
 	}
 	return active, nil
 }
@@ -286,7 +387,7 @@ func (s *Server) checkAppContinuation(ctx context.Context, p pluginApp, now time
 			var answer struct {
 				Events []appEvent `json:"events"`
 			}
-			if s.callAccountRole(ctx, p, accounts.ToolEvents, a.ID, &answer) != nil {
+			if s.callAccountRole(ctx, p, accounts.ToolEvents, a.roleAccount(), &answer) != nil {
 				continue
 			}
 			events = answer.Events
@@ -296,12 +397,19 @@ func (s *Server) checkAppContinuation(ctx context.Context, p pluginApp, now time
 		}
 		// Confirm with a reading taken now, as Claude confirms before it
 		// switches. Without events this reading is the trigger itself.
-		if !s.takeRefresh(p.app.App, a.ID, now) {
+		key := a.ID
+		if a.isDefault() {
+			key = appDefaultID
+		}
+		if !s.takeRefresh(p.app.App, key, now) {
 			continue
 		}
-		identity, reading, err := s.readAppAccount(ctx, p, a.ID, now)
+		identity, reading, err := s.readAppAccount(ctx, p, a.roleAccount(), now)
 		if err != nil {
 			continue
+		}
+		if a.isDefault() {
+			s.noteDefaultReading(p.app.App, identity, reading, nil, now)
 		}
 		_ = s.noteAppReading(p.app.App, a.ID, identity, reading, now)
 		s.appAccounts.mu.Lock()
@@ -321,7 +429,7 @@ func (s *Server) checkAppContinuation(ctx context.Context, p pluginApp, now time
 
 // continueAppAccount opens the target account's instance and, when the
 // user chose so, stops the used-up one. With the ask policy it only tells
-// the user. The default instance is never stopped: it is not an account.
+// the user. The default window is never stopped, even joined as an account.
 func (s *Server) continueAppAccount(ctx context.Context, p pluginApp, list appAccountList, d continuation, active map[string]bool) {
 	from, to := list.find(d.source), list.find(d.target)
 	if from == nil || to == nil {
@@ -354,7 +462,7 @@ func (s *Server) continueAppAccount(ctx context.Context, p pluginApp, list appAc
 		l.LastSwitch = &appAccountSwitch{From: d.source, To: d.target, At: time.Now().Unix(), Reason: "quota"}
 		return nil
 	})
-	if list.Scheduling.CloseExhausted {
+	if list.Scheduling.CloseExhausted && !from.isDefault() {
 		if source, err := s.appAccountDesktopTarget(p, d.source); err == nil {
 			_, _, _ = s.desktopAppOps.start(s, source, "stop", func(ctx context.Context) error {
 				return s.runDesktopAppSession(ctx, source, "stop")

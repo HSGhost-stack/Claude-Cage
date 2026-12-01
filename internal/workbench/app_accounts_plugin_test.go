@@ -19,7 +19,8 @@ import (
 
 // fakeAdapter answers the accounts role from a state file the test writes:
 // {"<account id>": {"identity": {...}, "quota": {...}, "events": [...]}}.
-// Every call is appended to calls.log.
+// Every call is appended to calls.log, with the account network a copy
+// started for one runs in (ADAPTER_ROUTE).
 const fakeAdapter = `import json, os, sys
 state, log = os.environ["ADAPTER_STATE"], os.environ["ADAPTER_LOG"]
 tools = [{"name": n, "inputSchema": {"type": "object"}} for n in ("account_identity", "account_quota")]
@@ -39,7 +40,7 @@ for line in sys.stdin:
     elif method == "tools/call":
         account = (params.get("arguments") or {}).get("account") or {}
         with open(log, "a") as f:
-            f.write(json.dumps({"tool": params["name"], "account": account}) + "\n")
+            f.write(json.dumps({"tool": params["name"], "account": account, "route": os.environ.get("ADAPTER_ROUTE", "")}) + "\n")
         answers = json.load(open(state)).get(account.get("id"), {})
         key = {"account_identity": "identity", "account_quota": "quota", "account_events": "events"}.get(params["name"])
         payload = answers.get(key, {"logged_in": False} if key == "identity" else {"status": "unavailable"})
@@ -621,5 +622,332 @@ func TestDeclaredSearchClientsReachEveryHome(t *testing.T) {
 	// The input without clients, as earlier callers make it, leaves them.
 	if strings.Contains(hostToolsConfigInputWith(json.RawMessage(`{}`), nil, "", nil), "CLIENTS =") {
 		t.Fatal("CLIENTS given by the earlier form")
+	}
+}
+
+// The default window's sign-in is read with the accounts and listed apart
+// from them: it is never an account, so it is not stored or counted.
+func TestPluginAppDefaultWindowReading(t *testing.T) {
+	f := newAppAccountsFixture(t, false)
+	s := f.s
+	if d := f.list(t)["example"].Default; d != nil {
+		t.Fatalf("read before any refresh: %+v", d)
+	}
+	now := time.Now().Unix()
+	f.answer(t, map[string]any{appDefaultID: map[string]any{
+		"identity": map[string]any{"logged_in": true, "email": "Me@Example.com", "plan": "pro"},
+		"quota": map[string]any{"status": "reported", "scope": "model-a", "windows": []any{
+			map[string]any{"key": "model-a", "kind": "model", "remaining_percent": 60, "observed_at": now},
+		}},
+	}})
+	f.post(t, `{"app":"example","action":"refresh"}`, 200)
+	call := f.calls(t)[0]["account"].(map[string]any)
+	if call["id"] != appDefaultID || call["default"] != true {
+		t.Fatalf("default role call: %+v", call)
+	}
+	entry := f.list(t)["example"]
+	d := entry.Default
+	if d == nil || d.Status != "ready" || d.Email != "me@example.com" || d.Plan != "pro" || d.Scope != "model-a" || len(d.Windows) != 1 || d.Windows[0].Remaining != 60 || len(entry.Accounts) != 0 {
+		t.Fatalf("default reading: %+v %+v", d, entry.Accounts)
+	}
+	if data, err := os.ReadFile(s.appAccountsPath("example")); err == nil && strings.Contains(string(data), "me@example.com") {
+		t.Fatalf("the default window was stored: %s", data)
+	}
+	// Once a minute, as an account; the refresh action names it "default".
+	f.post(t, `{"app":"example","action":"refresh","id":"default"}`, 200)
+	if n := len(f.calls(t)); n != 2 {
+		t.Fatalf("calls within a minute: %d", n)
+	}
+	// Another sign-in drops the old readings; signing out clears it.
+	f.answer(t, map[string]any{appDefaultID: map[string]any{"identity": map[string]any{"logged_in": true, "email": "other@example.com"}}})
+	s.appAccounts.refreshed = nil
+	f.post(t, `{"app":"example","action":"refresh","id":"default"}`, 200)
+	if d := f.list(t)["example"].Default; d.Email != "other@example.com" || len(d.Windows) != 0 || d.Scope != "" {
+		t.Fatalf("another sign-in: %+v", d)
+	}
+	f.answer(t, map[string]any{})
+	s.appAccounts.refreshed = nil
+	f.post(t, `{"app":"example","action":"refresh","id":"default"}`, 200)
+	if d := f.list(t)["example"].Default; d.Status != "signed_out" || d.Email != "" {
+		t.Fatalf("signed out: %+v", d)
+	}
+}
+
+// As Claude's default login, the default window's sign-in joins the list
+// when the user asks: an account that opens the default window, reads the
+// real home and takes part in picks, and leaves the list without its window
+// or home being touched.
+func TestPluginAppDefaultWindowJoins(t *testing.T) {
+	f := newAppAccountsFixture(t, false)
+	s := f.s
+	now := time.Now().Unix()
+	f.answer(t, map[string]any{appDefaultID: map[string]any{
+		"identity": map[string]any{"logged_in": true, "email": "me@example.com"},
+		"quota": map[string]any{"status": "reported", "scope": "model-a", "windows": []any{
+			map[string]any{"key": "model-a", "kind": "model", "remaining_percent": 60, "observed_at": now},
+		}},
+	}})
+	f.post(t, `{"app":"example","action":"refresh"}`, 200)
+	if d := f.list(t)["example"].Default; d == nil || d.Listed {
+		t.Fatalf("detected: %+v", d)
+	}
+	// Only the sign-in the user saw is joined.
+	f.post(t, `{"app":"example","action":"join","identity":"other@example.com"}`, 400)
+	f.post(t, `{"app":"example","action":"join","identity":"Me@Example.com"}`, 200)
+	f.post(t, `{"app":"example","action":"join","identity":"me@example.com"}`, 400)
+	entry := f.list(t)["example"]
+	if len(entry.Accounts) != 1 || !entry.Default.Listed {
+		t.Fatalf("joined: %+v", entry)
+	}
+	joined := entry.Accounts[0]
+	defaultInstance := desktopAppInstance("example-app", "example")
+	if joined.Source != "default" || joined.Status != "ready" || !joined.Enabled || joined.Number != 1 || joined.Email != "me@example.com" ||
+		len(joined.Windows) != 1 || joined.DesktopInstanceID != defaultInstance {
+		t.Fatalf("joined account: %+v", joined)
+	}
+	// It opens the default window, and is picked as any account.
+	p, _ := s.pluginApp("example")
+	if target, err := s.appAccountDesktopTarget(p, joined.ID); err != nil || target.account != nil || target.id != defaultInstance {
+		t.Fatalf("target: %+v %v", target, err)
+	}
+	s.appAccounts.mu.Lock()
+	list, _ := s.loadAppAccounts("example")
+	s.appAccounts.mu.Unlock()
+	if got := pickAppAccount(list, "", time.Now()); got != joined.ID {
+		t.Fatalf("pick: %q", got)
+	}
+	// Refreshing it reads the default instance once, for both views.
+	s.appAccounts.refreshed = nil
+	before := len(f.calls(t))
+	f.post(t, `{"app":"example","action":"refresh","id":"`+joined.ID+`"}`, 200)
+	calls := f.calls(t)[before:]
+	if len(calls) != 2 || calls[0]["account"].(map[string]any)["default"] != true {
+		t.Fatalf("refresh calls: %+v", calls)
+	}
+	// Another sign-in in the default window: the account no longer matches,
+	// and, one account per window, the new one is not offered.
+	f.answer(t, map[string]any{appDefaultID: map[string]any{"identity": map[string]any{"logged_in": true, "email": "new@example.com"}}})
+	s.appAccounts.refreshed = nil
+	f.post(t, `{"app":"example","action":"refresh"}`, 200)
+	entry = f.list(t)["example"]
+	if entry.Accounts[0].Status != "changed" || !entry.Default.Listed || entry.Default.Email != "new@example.com" {
+		t.Fatalf("changed: %+v %+v", entry.Accounts[0], entry.Default)
+	}
+	// Deleting it neither stops the default window nor removes a home.
+	s.appAccounts.helper = func(context.Context, string, []byte) ([]byte, error) {
+		t.Fatal("the helper ran for the default window")
+		return nil, nil
+	}
+	f.post(t, `{"app":"example","action":"delete","id":"`+joined.ID+`"}`, 200)
+	if entry := f.list(t)["example"]; len(entry.Accounts) != 0 || len(f.ran) != 0 || entry.Default.Listed {
+		t.Fatalf("after delete: %+v, %d runs", entry, len(f.ran))
+	}
+}
+
+// An account's egress node works as a Claude account's: it is checked, it
+// changes only while the window is closed, the default window has none, and
+// the window it opens starts in the account's network.
+func TestPluginAppAccountEgress(t *testing.T) {
+	f := newAppAccountsFixture(t, false)
+	s := f.s
+	if !f.list(t)["example"].Egress {
+		t.Fatal("egress not offered")
+	}
+	id := f.post(t, `{"app":"example","action":"add"}`, 200)["id"].(string)
+	<-f.ran
+	f.post(t, `{"app":"example","action":"update","id":"`+id+`","proxy_node_id":"not a node"}`, 400)
+	if got := f.list(t)["example"].Accounts[0]; got.ProxyNodeID != "" {
+		t.Fatalf("an invalid node was kept: %+v", got)
+	}
+	// Following the environment again is no change, and other fields save.
+	f.post(t, `{"app":"example","action":"update","id":"`+id+`","proxy_node_id":"","label":"Work"}`, 200)
+	if got := f.list(t)["example"].Accounts[0]; got.Label != "Work" {
+		t.Fatalf("update with an unchanged node: %+v", got)
+	}
+	node := strings.Repeat("d", 24)
+	_ = s.changeAppAccounts("example", func(l *appAccountList) error { l.find(id).ProxyNodeID = node; return nil })
+	// While the window runs, the node stays.
+	p, _ := s.pluginApp("example")
+	instance := appAccountInstance("example-app", "example", id)
+	s.appAccounts.units = func(context.Context) (map[string]bool, error) {
+		return map[string]bool{"desktop-" + instance + ".service": true}, nil
+	}
+	if err := s.setAppAccountNode(context.Background(), p, id, ""); err == nil || !strings.Contains(err.Error(), "关闭该账号的窗口") {
+		t.Fatalf("changed while the window runs: %v", err)
+	}
+	s.appAccounts.units = func(context.Context) (map[string]bool, error) { return map[string]bool{}, nil }
+	// The window starts in net-<account>, with no network for the others.
+	target, err := s.appAccountDesktopTarget(p, id)
+	if err != nil || target.account.node != node {
+		t.Fatalf("target: %+v %v", target.account, err)
+	}
+	if env := s.appAccountNetworkEnv(target, "start"); !strings.Contains(env, "CAGE_APP_NETWORK="+id) {
+		t.Fatalf("network env: %q", env)
+	}
+	if env := s.appAccountNetworkEnv(target, "stop"); env != "" {
+		t.Fatalf("stop env: %q", env)
+	}
+	if env := s.appAccountNetworkEnv(*p.desktop, "start"); env != "" {
+		t.Fatalf("default window env: %q", env)
+	}
+	if got := f.list(t)["example"].Accounts[0]; got.ProxyNodeID != node {
+		t.Fatalf("view: %+v", got)
+	}
+	// The default window's sign-in, joined, follows the environment.
+	f.answer(t, map[string]any{appDefaultID: map[string]any{"identity": map[string]any{"logged_in": true, "email": "me@example.com"}}})
+	s.appAccounts.refreshed = nil
+	f.post(t, `{"app":"example","action":"refresh","id":"default"}`, 200)
+	f.post(t, `{"app":"example","action":"join","identity":"me@example.com"}`, 200)
+	var joined string
+	for _, a := range f.list(t)["example"].Accounts {
+		if a.Source == "default" {
+			joined = a.ID
+		}
+	}
+	if err := s.setAppAccountNode(context.Background(), p, joined, node); err == nil {
+		t.Fatal("the default window got a node")
+	}
+	if script, err := s.routeAppAccountScript(context.Background(), appAccountRecord{ID: joined, Source: "default", ProxyNodeID: node}, "exec true"); err != nil || script != "exec true" {
+		t.Fatalf("default window routed: %q %v", script, err)
+	}
+}
+
+// In account mode with a network, the desktop script checks the account it
+// names against the home and refuses to start without the network, never
+// falling back to the environment's egress.
+func TestAppDesktopScriptNeedsTheAccountNetwork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("bash script runs in Linux guest")
+	}
+	if _, err := os.Stat("/usr/bin/flock"); err != nil {
+		if _, err := os.Stat("/bin/flock"); err != nil {
+			t.Skip("flock unavailable: the script runs in the Linux guest")
+		}
+	}
+	home := t.TempDir()
+	id, installed, account := strings.Repeat("a", 24), strings.Repeat("b", 24), strings.Repeat("c", 24)
+	good := filepath.Join(home, ".local/share/cage/apps/example/accounts", account, "home")
+	if err := os.MkdirAll(good, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(route string, args ...string) string {
+		cmd := exec.Command("bash", append([]string{"-c", linuxAppDesktop, "--", id, "start"}, args...)...)
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "CAGE_APP_NETWORK=" + route}
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+	for _, c := range []struct{ route, home string }{
+		{strings.Repeat("e", 24), good}, // another account's network
+		{"net-" + account, good},
+		{account, ""}, // the default window has no network
+	} {
+		args := []string{installed, c.home, "e30="}
+		if c.home == "" {
+			args = nil
+		}
+		if out := run(c.route, args...); strings.Contains(out, "应用尚未安装") || strings.Contains(out, "专属网络") {
+			t.Fatalf("%+v was accepted: %s", c, out)
+		}
+	}
+	// The right account without its network up stops before starting.
+	if _, err := os.Stat("/run/netns/net-" + account); err == nil {
+		t.Skip("a namespace of that name exists here")
+	}
+	if out := run(account, installed, good, "e30="); !strings.Contains(out, "专属网络尚未就绪") {
+		t.Fatalf("started without the network: %s", out)
+	}
+}
+
+// The readings of an account with an egress node are taken by a copy of
+// the adapter started in the account's network, one copy per reading, and
+// never by the plugin's own program, whose traffic leaves from the
+// environment's egress.
+func TestPluginAppReadingsUseTheAccountNetwork(t *testing.T) {
+	f := newAppAccountsFixture(t, false)
+	s := f.s
+	routed := f.post(t, `{"app":"example","action":"add"}`, 200)["id"].(string)
+	<-f.ran
+	plain := f.post(t, `{"app":"example","action":"add"}`, 200)["id"].(string)
+	<-f.ran
+	node := strings.Repeat("d", 24)
+	_ = s.changeAppAccounts("example", func(l *appAccountList) error { l.find(routed).ProxyNodeID = node; return nil })
+	now := time.Now().Unix()
+	signedIn := func(email string) map[string]any {
+		return map[string]any{"identity": map[string]any{"logged_in": true, "email": email},
+			"quota": map[string]any{"status": "reported", "scope": "m", "windows": []any{map[string]any{"key": "m", "kind": "model", "remaining_percent": 50, "observed_at": now}}}}
+	}
+	f.answer(t, map[string]any{routed: signedIn("r@example.com"), plain: signedIn("p@example.com")})
+	var spawns []string
+	s.appAccounts.routedSpawn = func(ctx context.Context, p pluginApp, account, n string) (*exec.Cmd, error) {
+		if n != node {
+			t.Errorf("node %q", n)
+		}
+		spawns = append(spawns, account)
+		cmd := exec.Command("python3", filepath.Join(s.hostPluginDir(), "example-accounts", "adapter.py"))
+		cmd.Env = append(os.Environ(), "ADAPTER_STATE="+f.state, "ADAPTER_LOG="+f.log, "ADAPTER_ROUTE="+account)
+		return cmd, nil
+	}
+	f.post(t, `{"app":"example","action":"refresh"}`, 200)
+	if len(spawns) != 1 || spawns[0] != routed {
+		t.Fatalf("copies started: %v", spawns)
+	}
+	for _, call := range f.calls(t) {
+		id := call["account"].(map[string]any)["id"]
+		if (id == routed) != (call["route"] == routed) {
+			t.Fatalf("call outside its account's network: %+v", call)
+		}
+	}
+	got := f.list(t)["example"].Accounts
+	if got[0].Email != "r@example.com" || len(got[0].Windows) != 1 || got[1].Email != "p@example.com" {
+		t.Fatalf("readings: %+v", got)
+	}
+	// A copy that cannot start fails the reading; the plugin's own program
+	// is not asked instead.
+	s.appAccounts.routedSpawn = func(context.Context, pluginApp, string, string) (*exec.Cmd, error) {
+		return nil, errUnsupportedAccountNetwork
+	}
+	before := len(f.calls(t))
+	s.appAccounts.refreshed = nil
+	f.post(t, `{"app":"example","action":"refresh","id":"`+routed+`"}`, 200)
+	if calls := f.calls(t)[before:]; len(calls) != 0 {
+		t.Fatalf("fell back to the environment's egress: %+v", calls)
+	}
+}
+
+// The route script runs the program from the plugin's folder with the
+// settings written for this copy, then removes them, and leaves the pid
+// note of the plugin's own program alone, so that program keeps running.
+func TestGuestPluginRouteScript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the script runs in the Linux guest")
+	}
+	home := t.TempDir()
+	folder := ".local/share/plugins/example"
+	if err := os.MkdirAll(filepath.Join(home, folder), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	program := "#!/bin/sh\nprintf '%s|%s' \"$EXAMPLE_KEY\" \"$(pwd)\"\n"
+	if err := os.WriteFile(filepath.Join(home, folder, "server.sh"), []byte(program), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	note := filepath.Join(home, folder+".pid")
+	if err := os.WriteFile(note, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings := folder + ".route-abc"
+	if err := os.WriteFile(filepath.Join(home, settings+".env"), []byte(guestPluginSettingsFile([]string{"EXAMPLE_KEY=v 1"})), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", guestPluginRouteScript, "sh", folder, settings, "server.sh")
+	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	out, err := cmd.CombinedOutput()
+	if err != nil || string(out) != "v 1|"+filepath.Join(home, folder) {
+		t.Fatalf("run: %q %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, settings+".env")); err == nil {
+		t.Fatal("the copy's settings were left behind")
+	}
+	if data, _ := os.ReadFile(note); string(data) != "1\n" {
+		t.Fatalf("pid note changed: %q", data)
 	}
 }

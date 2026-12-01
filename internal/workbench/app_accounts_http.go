@@ -35,6 +35,11 @@ type appAccountInput struct {
 	Order        []string              `json:"order,omitempty"`
 	Scheduling   *appAccountScheduling `json:"scheduling,omitempty"`
 	Workspace    string                `json:"workspace,omitempty"`
+	// Identity is the address the user saw when joining the default window.
+	Identity string `json:"identity,omitempty"`
+	// ProxyNodeID changes the account's egress node; "" follows the
+	// environment's.
+	ProxyNodeID *string `json:"proxy_node_id,omitempty"`
 }
 
 // POST /api/app-accounts changes the accounts of an app a plugin
@@ -56,9 +61,17 @@ func (s *Server) mutateAppAccounts(w http.ResponseWriter, r *http.Request) {
 	case "add":
 		reply, err = s.addAppAccount(r.Context(), p, input.Workspace)
 	case "update", "scheduling":
+		if input.Action == "update" && input.ProxyNodeID != nil {
+			err = s.setAppAccountNode(r.Context(), p, input.ID, *input.ProxyNodeID)
+			if err != nil {
+				break
+			}
+		}
 		err = s.changeAppAccounts(p.app.App, func(list *appAccountList) error { return input.apply(list) })
 	case "refresh":
 		err = s.refreshAppAccounts(r.Context(), p, input.ID, true)
+	case "join":
+		err = s.joinAppDefault(p, input.Identity)
 	case "delete":
 		err = s.deleteAppAccount(r.Context(), p, input.ID)
 	case "open", "stop":
@@ -199,8 +212,8 @@ func (s *Server) addAppAccount(ctx context.Context, p pluginApp, workspace strin
 }
 
 // deleteAppAccount stops the account's instance, sets its home aside in
-// the environment and forgets it. The default instance is not an account
-// and cannot be deleted here.
+// the environment and forgets it. The default window's sign-in only leaves
+// the list: its window, home and sign-in stay as they are.
 func (s *Server) deleteAppAccount(ctx context.Context, p pluginApp, id string) error {
 	s.appAccounts.mu.Lock()
 	list, err := s.loadAppAccounts(p.app.App)
@@ -208,8 +221,12 @@ func (s *Server) deleteAppAccount(ctx context.Context, p pluginApp, id string) e
 	if err != nil {
 		return err
 	}
-	if list.find(id) == nil {
+	a := list.find(id)
+	if a == nil {
 		return errors.New("账号不存在，请刷新后重试")
+	}
+	if a.isDefault() {
+		return s.forgetAppAccount(p, id)
 	}
 	if p.desktop != nil {
 		target, err := s.appAccountDesktopTarget(p, id)
@@ -228,6 +245,11 @@ func (s *Server) deleteAppAccount(ctx context.Context, p pluginApp, id string) e
 			return err
 		}
 	}
+	return s.forgetAppAccount(p, id)
+}
+
+func (s *Server) forgetAppAccount(p pluginApp, id string) error {
+	s.stopAccountNetworkLink(id)
 	return s.changeAppAccounts(p.app.App, func(list *appAccountList) error {
 		list.Accounts = slices.DeleteFunc(list.Accounts, func(a appAccountRecord) bool { return a.ID == id })
 		if list.LastPick == id {
@@ -238,7 +260,7 @@ func (s *Server) deleteAppAccount(ctx context.Context, p pluginApp, id string) e
 }
 
 // appAccountDesktopTarget is an account's own instance of the app's
-// desktop application.
+// desktop application, or the default one for the default window's sign-in.
 func (s *Server) appAccountDesktopTarget(p pluginApp, id string) (desktopAppTarget, error) {
 	if p.desktop == nil {
 		return desktopAppTarget{}, errors.New(p.app.Title + " 没有桌面应用")
@@ -249,15 +271,20 @@ func (s *Server) appAccountDesktopTarget(p pluginApp, id string) (desktopAppTarg
 	if err != nil {
 		return desktopAppTarget{}, err
 	}
-	if !validClaudeID(id) || list.find(id) == nil {
+	a := list.find(id)
+	if !validClaudeID(id) || a == nil {
 		return desktopAppTarget{}, errors.New("账号不存在，请刷新后重试")
+	}
+	// The default window's sign-in opens the default window itself.
+	if a.isDefault() {
+		return *p.desktop, nil
 	}
 	home, err := s.linuxTemplate(appAccountHome(p.app.App, id))
 	if err != nil {
 		return desktopAppTarget{}, err
 	}
 	target := *p.desktop
-	target.account = &appAccountLaunch{app: p.app.App, id: id, record: p.desktop.id, home: home, spec: p}
+	target.account = &appAccountLaunch{app: p.app.App, id: id, record: p.desktop.id, home: home, spec: p, node: a.ProxyNodeID}
 	target.id = appAccountInstance(p.desktop.plugin, p.desktop.app.ID, id)
 	target.account.args, target.account.env = appAccountLaunchValues(p.app.Launch, home)
 	return target, nil
@@ -391,6 +418,19 @@ func appAccountTerminalScript(p pluginApp, home, workspace string, command []str
 	return "exec /bin/bash -lc " + shellescape.Quote(run)
 }
 
+// appAccountTerminalHome prepares an account's home and names it as the
+// environment writes it. The default window's sign-in keeps the real home,
+// which is never prepared: it is the user's own.
+func (s *Server) appAccountTerminalHome(ctx context.Context, p pluginApp, a appAccountRecord) (string, error) {
+	if a.isDefault() {
+		return s.linuxTemplate("/home/cage")
+	}
+	if err := s.prepareAppAccountHome(ctx, p, a.ID); err != nil {
+		return "", err
+	}
+	return s.linuxTemplate(appAccountHome(p.app.App, a.ID))
+}
+
 // startAppAccountTerminal opens a workbench terminal running the app's
 // terminal program, or command, for an account.
 func (s *Server) startAppAccountTerminal(ctx context.Context, p pluginApp, id, workspace string, command []string) (map[string]any, error) {
@@ -406,7 +446,8 @@ func (s *Server) startAppAccountTerminal(ctx context.Context, p pluginApp, id, w
 	if err != nil {
 		return nil, err
 	}
-	if list.find(id) == nil {
+	a := list.find(id)
+	if a == nil {
 		return nil, errors.New("账号不存在，请刷新后重试")
 	}
 	if !s.op.TryLock() {
@@ -423,10 +464,7 @@ func (s *Server) startAppAccountTerminal(ctx context.Context, p pluginApp, id, w
 	if err != nil {
 		return nil, err
 	}
-	if err := s.prepareAppAccountHome(ctx, p, id); err != nil {
-		return nil, err
-	}
-	home, err := s.linuxTemplate(appAccountHome(p.app.App, id))
+	home, err := s.appAccountTerminalHome(ctx, p, *a)
 	if err != nil {
 		return nil, err
 	}
@@ -434,7 +472,11 @@ func (s *Server) startAppAccountTerminal(ctx context.Context, p pluginApp, id, w
 	if folder != "" {
 		cwd = guestPath(folder)
 	}
-	cmd := s.sshCommand(s.lifetimeContext(), "-tt", s.sshTarget(), "--", appAccountTerminalScript(p, home, cwd, command))
+	script, err := s.routeAppAccountScript(ctx, *a, appAccountTerminalScript(p, home, cwd, command))
+	if err != nil {
+		return nil, err
+	}
+	cmd := s.sshCommand(s.lifetimeContext(), "-tt", s.sshTarget(), "--", script)
 	session, err := s.terminals.startReplacing(terminalRequest{}, cmd, folder, "shell", claudeSelection{}, nil, func() (terminalPTY, error) { return startTerminal(cmd, 100, 30) })
 	if err != nil {
 		return nil, err

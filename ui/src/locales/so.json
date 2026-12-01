@@ -3812,5 +3812,9 @@
   "这个值曾经交给插件「{0}」，在服务商处作废之前仍然有效。": "Qiimahan hore ayaa loo dhiibay plugin-ka “{0}”, wuuna shaqaynayaa ilaa aad ka burisid bixiyaha adeegga.",
   "更换前请注意": "Ka hor intaadan beddelin",
   "仍然更换": "Haddana beddel",
-  "请到服务商处作废旧值：{0}": "Fadlan qiimaha hore ka buri bixiyaha adeegga: {0}"
+  "请到服务商处作废旧值：{0}": "Fadlan qiimaha hore ka buri bixiyaha adeegga: {0}",
+  "默认窗口 · 已发现，未加入": "Daaqadda caadiga ah · Waa la helay, lama darin",
+  "默认窗口的登录已变化，请刷新后重试": "Gelitaanka daaqadda caadiga ah wuu isbeddelay; cusboonaysii oo isku day mar kale",
+  "{0} 邮箱": "Iimaylka {0}",
+  "展开全部 {0} 项额度": "Muuji dhammaan {0} kootada"
 }

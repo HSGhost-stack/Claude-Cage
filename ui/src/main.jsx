@@ -39,7 +39,7 @@ import { PluginView, FloatingPluginView } from "./plugin-view";
 import { PluginDesktopApp, desktopAppPath } from "./plugin-desktop-app";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { AppAccountsPanel, AppAccountWindow, useAppAccounts, waitAppAccountDesktop } from "./app-accounts";
-import { accountTitle, appAccountDesktopPath } from "./app-accounts-state.mjs";
+import { accountTitle, appAccountDesktopPath, appDesktopGroups } from "./app-accounts-state.mjs";
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
 import { SessionAccount } from "./session-account";
 import { TerminalMenu } from "./terminal-menu";
@@ -2126,8 +2126,9 @@ function App() {
                   onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
                   onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }} />
                   : <p role="status">{appAccounts.apps === null ? tr("正在读取账号…") : localizeBackendMessage("账号不存在，请刷新后重试", tr)}</p>
-                : managementPage === "app-accounts" ? <AppAccountsPanel appId={appAccountsApp} store={appAccounts} running={status.vm_running} onConfirm={confirm}
-                  onTerminal={showTerminal} onDesktop={openAppDesktop} visible={!settingsOpen && windowVisible} />
+                : managementPage === "app-accounts" ? <AppAccountsPanel appId={appAccountsApp} store={appAccounts} running={status.vm_running} proxySources={proxy?.sources || []} onConfirm={confirm}
+                  onTerminal={showTerminal} onDesktop={openAppDesktop} visible={!settingsOpen && windowVisible}
+                  onDefaultDesktop={(id) => { const group = appDesktopGroups(appAccounts.apps, pages).find((g) => g.app.app === id); if (group) openPluginView(group.page); }} />
                 : managementPage === "plugins" ? pluginPage && <HostPluginsPanel model={hostPlugins} page={pluginPage} onPage={openPluginPage} status={status} onConfirm={confirm} /> : managementPage === "tailscale" ? <TailscalePanel status={status}
                   onOpenBrowser={async url => Boolean(await openBrowserPage(url, false))}
                   onOpenLogin={async (value) => {

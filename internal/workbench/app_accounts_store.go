@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -21,7 +22,7 @@ import (
 // a file of its own, <profile>/app-accounts/<app>.json, written only here.
 // Unlike Claude's registry it has a version; members this version does not
 // know are kept as they are, and a file from a newer version is shown but
-// never rewritten. There are no egress fields: egress is Claude's alone.
+// never rewritten. An account's egress node works as a Claude account's.
 
 const appAccountsVersion = 1
 
@@ -44,12 +45,20 @@ type appAccountRecord struct {
 	// Status is pending (signing in), ready, signed_out, changed (another
 	// sign-in than the one recorded) or duplicate (signed in as another
 	// account already is).
-	Status       string `json:"status"`
+	Status string `json:"status"`
+	// Source is "default" for the default window's sign-in, joined to the
+	// list as Claude's default login is: it keeps the real home and the
+	// default instance, and has no home or window of its own.
+	Source       string `json:"source,omitempty"`
 	Email        string `json:"email,omitempty"`
 	Organization string `json:"organization,omitempty"`
 	Plan         string `json:"plan,omitempty"`
 	Subject      string `json:"subject,omitempty"`
 	HandoffGroup string `json:"handoff_group,omitempty"`
+	// ProxyNodeID is the account's egress node, as a Claude account's: its
+	// window and terminals run in net-<id>, bound to that node, and never
+	// fall back to the environment's egress. Empty follows the environment.
+	ProxyNodeID string `json:"proxy_node_id,omitempty"`
 	// Windows are the last readings, kept until a newer reading replaces
 	// them; Scope is the model in use when they were taken.
 	Windows        []accounts.Window  `json:"windows,omitempty"`
@@ -131,6 +140,38 @@ func (l appAccountList) unknownFields() []string {
 	return out
 }
 
+// isDefault reports whether the account is the default window's sign-in.
+func (r appAccountRecord) isDefault() bool { return r.Source == appDefaultID }
+
+// roleAccount is the account as the role tools know it: "" is the default
+// instance, with the real home.
+func (r appAccountRecord) roleAccount() string {
+	if r.isDefault() {
+		return ""
+	}
+	return r.ID
+}
+
+// bySubject finds the account signed in as subject.
+func (l *appAccountList) bySubject(subject string) *appAccountRecord {
+	for i := range l.Accounts {
+		if subject != "" && l.Accounts[i].Subject == subject {
+			return &l.Accounts[i]
+		}
+	}
+	return nil
+}
+
+// defaultAccount is the joined default window, if there is one.
+func (l *appAccountList) defaultAccount() *appAccountRecord {
+	for i := range l.Accounts {
+		if l.Accounts[i].isDefault() {
+			return &l.Accounts[i]
+		}
+	}
+	return nil
+}
+
 func (l *appAccountList) find(id string) *appAccountRecord {
 	for i := range l.Accounts {
 		if l.Accounts[i].ID == id {
@@ -147,9 +188,14 @@ type appAccountsState struct {
 	// of one reading a minute; refreshing bounds readings to two at once.
 	refreshed  map[string]int64
 	refreshing chan struct{}
-	monitor    sync.Once
+	// defaults are the readings of each app's default window, by app.
+	defaults map[string]appDefaultView
+	monitor  sync.Once
 	// helper, in tests, runs app-account.py instead of the environment.
 	helper func(ctx context.Context, command string, spec []byte) ([]byte, error)
+	// routedSpawn, in tests, starts the adapter's copy for an account's
+	// network instead of the environment.
+	routedSpawn func(ctx context.Context, p pluginApp, account, node string) (*exec.Cmd, error)
 	// units, in tests, lists the running desktop units instead of the
 	// environment.
 	units func(ctx context.Context) (map[string]bool, error)
@@ -243,6 +289,15 @@ func newAppAccountID(list appAccountList) string {
 func appAccountInstance(plugin, desktopApp, account string) string {
 	sum := sha256.Sum256([]byte("desktop-app\x00" + plugin + "\x00" + desktopApp + "\x00" + account))
 	return hex.EncodeToString(sum[:12])
+}
+
+// appAccountInstanceOf is the instance an account opens: the default one
+// for the default window's sign-in. The app must have a desktop app.
+func appAccountInstanceOf(p pluginApp, a appAccountRecord) string {
+	if a.isDefault() {
+		return p.desktop.id
+	}
+	return appAccountInstance(p.desktop.plugin, p.desktop.app.ID, a.ID)
 }
 
 // appAccountHome is an account's home folder in the environment, in the

@@ -3812,5 +3812,9 @@
   "这个值曾经交给插件「{0}」，在服务商处作废之前仍然有效。": "Cette valeur a déjà été remise au plugin « {0} » ; elle reste valide tant que vous ne l’avez pas révoquée auprès du fournisseur.",
   "更换前请注意": "Avant de remplacer",
   "仍然更换": "Remplacer quand même",
-  "请到服务商处作废旧值：{0}": "Révoquez l’ancienne valeur auprès du fournisseur : {0}"
+  "请到服务商处作废旧值：{0}": "Révoquez l’ancienne valeur auprès du fournisseur : {0}",
+  "默认窗口 · 已发现，未加入": "Fenêtre par défaut · Détectée, non ajoutée",
+  "默认窗口的登录已变化，请刷新后重试": "La connexion de la fenêtre par défaut a changé ; actualisez puis réessayez",
+  "{0} 邮箱": "E-mail {0}",
+  "展开全部 {0} 项额度": "Afficher les {0} quotas"
 }

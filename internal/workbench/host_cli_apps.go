@@ -161,15 +161,15 @@ func (s *Server) hostCLIStartApp(ctx context.Context, c *hostCLIConn, in hostCLI
 			return nil, false, err
 		}
 	}
-	if err := s.prepareAppAccountHome(ctx, p, account.ID); err != nil {
-		return nil, false, err
-	}
-	home, err := s.linuxTemplate(appAccountHome(p.app.App, account.ID))
+	home, err := s.appAccountTerminalHome(ctx, p, account)
 	if err != nil {
 		return nil, false, err
 	}
 	command := append(append([]string{}, p.app.CLI.Command...), args...)
-	script := appAccountTerminalScript(p, home, cwd, command)
+	script, err := s.routeAppAccountScript(ctx, account, appAccountTerminalScript(p, home, cwd, command))
+	if err != nil {
+		return nil, false, err
+	}
 	if !in.TTY {
 		script = "exec " + shellescape.QuoteCommand([]string{"/usr/bin/python3", "-I", "-c", mobileSupervisor, "/", "/bin/sh", "-c", script})
 	}
