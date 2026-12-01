@@ -921,6 +921,14 @@ button.large {
 }
 .status-spacer {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.status-spacer > .status-feedback {
+  min-width: 0;
 }
 .status-latency {
   flex-shrink: 0;
