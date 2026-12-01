@@ -234,7 +234,7 @@ Windows 主机只选择带可用 IPv4 和默认路由的硬件网卡；VPN、TUN
 | `node.handshake.timeout` | 握手发出后没有应答 | Hysteria2、TUIC 需要 UDP 可达；TLS 或 gRPC 节点见下文“TLS 节点无 client-fingerprint 时握手超时”。 |
 | `node.handshake.closed` | 节点在握手完成前关闭了连接 | 协议、传输方式（ws 或 gRPC 的路径）、密码或 UUID；代理链中则可能是中转到不了这个节点。 |
 | `node.handshake.tls` | 与节点的 TLS 握手失败 | `servername`、`alpn`、`client-fingerprint`。 |
-| `node.forward.closed` | 节点接受了连接，却没有转发数据 | 密码、UUID、加密方式或传输设置是否与服务端一致；订阅是否到期；节点出口是否提供 IPv4。 |
+| `node.forward.closed` | 节点接受了连接，却没有转发数据 | 密码、UUID、加密方式或传输设置是否与服务端一致；REALITY 节点是否缺少 `client-fingerprint`，或 `client-fingerprint`、`public-key`、`short-id` 与服务端不一致；订阅是否到期；节点出口是否提供 IPv4。 |
 
 使用代理链时，提示还会说明是中转节点还是最终出口节点。除最后一项外，这些判断来自内置核心自己的日志。节点接受连接后不转发数据时核心不会记录，最后一项是由“核心没有记录连接失败、请求却都被关闭”推断的；其余情况仍按出口检测的结果提示，不带代码。
 

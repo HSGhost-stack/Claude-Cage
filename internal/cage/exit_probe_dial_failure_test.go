@@ -338,12 +338,14 @@ func TestExitProbeReadsACoreSilentAboutAClosedStream(t *testing.T) {
 	if !errors.Is(err, ErrProxyConnectFailed) || usererror.Code(err) != "node.forward.closed" {
 		t.Fatalf("got %v", err)
 	}
-	for _, want := range []string{"经代理节点转发请求失败", "没有记录到连接节点失败", "密码、UUID", "公网 IPv4", "外网保持关闭。（代码 node.forward.closed）"} {
+	// A REALITY node without a matching uTLS fingerprint is accepted and then
+	// carries nothing, with nothing in the core's log either (#1260).
+	for _, want := range []string{"经代理节点转发请求失败", "没有记录到连接节点失败", "密码、UUID", "REALITY 节点缺少 client-fingerprint", "public-key、short-id", "公网 IPv4", "外网保持关闭。（代码 node.forward.closed）"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing %q: %v", want, err)
 		}
 	}
-	if strings.Contains(err.Error(), "client-fingerprint") || strings.Contains(err.Error(), "分段传输") {
+	if strings.Contains(err.Error(), "分段传输") || strings.Contains(err.Error(), "client-fingerprint: safari") {
 		t.Fatalf("advice for another failure: %v", err)
 	}
 }
