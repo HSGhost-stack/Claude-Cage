@@ -109,3 +109,8 @@
   .token-filters label { flex: 1 1 118px; }
   .token-trend .token-section-heading { align-items: flex-start; }
 }
+/* While loading, hold roughly the height of the loaded totals, calendar and
+   trend (954px and 933px in 1280px and 960px windows, without records), so the
+   account sections below do not jump down when the data arrives. Not while an
+   error is shown. */
+.token-usage:has(> .token-loading):not(:has(> .token-error)) { min-height: 940px; }
