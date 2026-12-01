@@ -202,7 +202,7 @@ func TestCoreLogNamesTheStepADialStoppedAt(t *testing.T) {
 			if nodes[i] == s.Selected {
 				hop = RouteHopSingle
 			}
-			want := DialFailure{Stage: c.stage, Cause: c.cause, Hop: hop}
+			want := DialFailure{Stage: c.stage, Cause: c.cause, Hop: hop, DomainServer: c.stage == DialStageResolve}
 			if len(failures) == 0 {
 				t.Fatalf("the core logged nothing that reads as %+v", want)
 			}
