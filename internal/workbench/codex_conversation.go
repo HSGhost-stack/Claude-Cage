@@ -29,9 +29,11 @@ type codexConversation struct {
 	seq            int
 	thread         string
 	turn           string
-	approve        func(codexAppRequest) bool
-	approveNetwork func(codexNetworkRequest) bool
-	commandNotice  string
+	approve             func(codexAppRequest) bool
+	approveNetwork      func(codexNetworkRequest) codexNetworkDecision
+	networkCwdAllowed   func(string) bool
+	allowNetworkSession bool
+	commandNotice       string
 }
 
 func localCodex() string {
@@ -152,7 +154,11 @@ func startCodexConversationMode(ctx context.Context, bin, project string, comput
 	c.lines.Buffer(make([]byte, 64<<10), 8<<20)
 	if computerUse {
 		c.approve = func(r codexAppRequest) bool { return confirmCodexApp(life, project, r) }
-		c.approveNetwork = func(r codexNetworkRequest) bool {
+		c.networkCwdAllowed = func(cwd string) bool {
+			_, ok := codexNetworkAllowedCwd(project, dir, cwd)
+			return ok
+		}
+		c.approveNetwork = func(r codexNetworkRequest) codexNetworkDecision {
 			return confirmCodexNetwork(life, project, dir, r)
 		}
 	}
