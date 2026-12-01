@@ -135,7 +135,9 @@ function Invoke-InIsolatedTestTemp {
     param([Parameter(Mandatory)][scriptblock]$Checks)
     # Windows' default temp is inside AppData, which must remain protected
     # against project sharing. Put test projects in the runner's own temp.
-    $directory = Join-Path (Get-WindowsWorkbenchTestBase) ('cage-go-tests-' + [guid]::NewGuid().ToString('N'))
+    # Keep the name short: Lima's socket paths under a test's temp directory
+    # must fit in 107 characters, as they do under /tmp on Linux and macOS.
+    $directory = Join-Path (Get-WindowsWorkbenchTestBase) ('gt-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $directory | Out-Null
     $savedTemp = $env:TEMP; $savedTmp = $env:TMP
     try {

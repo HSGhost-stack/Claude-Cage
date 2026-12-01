@@ -14,7 +14,22 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
+
+// writeRecord writes a log file the way the store keeps its own: private to
+// the user. Windows grants inherited access to a plain os.WriteFile, which
+// the store rightly refuses to read.
+func writeRecord(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.ProtectFile(path); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func readEvents(t *testing.T, s *Store) []Event {
 	t.Helper()
@@ -306,9 +321,7 @@ func TestRotatedBirthCacheFollowsFileChanges(t *testing.T) {
 	line := func(at time.Time) []byte {
 		return []byte(fmt.Sprintf("{\"time\":%q,\"level\":\"info\",\"source\":\"t\",\"message\":\"m\",\"pid\":1}\n", at.Format(time.RFC3339Nano)))
 	}
-	if err := os.WriteFile(rotated, line(now.Add(-time.Hour)), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeRecord(t, rotated, line(now.Add(-time.Hour)))
 	if err := s.Record("info", "test", "cached"); err != nil {
 		t.Fatal(err)
 	}
@@ -316,9 +329,7 @@ func TestRotatedBirthCacheFollowsFileChanges(t *testing.T) {
 		t.Fatal("recent rotated log removed")
 	}
 	// A replaced file with an expired first record must not keep its cached age.
-	if err := os.WriteFile(rotated, append(line(now.Add(-15*24*time.Hour)), line(now)...), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeRecord(t, rotated, append(line(now.Add(-15*24*time.Hour)), line(now)...))
 	if err := s.Record("info", "test", "changed"); err != nil {
 		t.Fatal(err)
 	}

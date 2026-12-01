@@ -117,7 +117,15 @@ try {
     Invoke-InIsolatedTestTemp {
         # Every package, as on Linux and macOS, so a new package runs here by
         # default. A test that cannot apply on Windows skips itself with a reason.
-        Invoke-BuildTool 'go' @('test', './cmd/...', './internal/...')
+        # Linux CI installs QEMU from apt; here the start checks find the QEMU
+        # this build bundled, the way cage.exe puts its runtime on PATH.
+        $testPath = $env:PATH
+        $env:PATH = (Join-Path $repository '_output/windows-amd64/app/resources/runtime/qemu') + [IO.Path]::PathSeparator + $env:PATH
+        try {
+            Invoke-BuildTool 'go' @('test', './cmd/...', './internal/...')
+        } finally {
+            $env:PATH = $testPath
+        }
         Invoke-BuildTool 'node' @('scripts/test-proxy-core.mjs', (Join-Path $repository '_output/windows-amd64/app/resources/mihomo.exe'))
         Invoke-BuildTool 'go' @('test', 'github.com/lima-vm/lima/v2/pkg/driver/qemu', '-run', 'Test(WindowsFirmwareArgument|WindowsPackagedFirmwareBeatsOldUserCopy|WHPXQEMU64Features|WindowsCPUResolution|QemuExecutionErrorWindows)$')
         Invoke-BuildTool 'go' @('test', 'github.com/lima-vm/lima/v2/pkg/hostagent', '-run', '^TestResourceProbeCommand$')
