@@ -43,6 +43,38 @@ class DownloadSaveTests(unittest.TestCase):
         self.assertTrue((destination / 'report (1).txt').is_symlink())
         self.assertFalse(list(destination.glob('.cage-download-*')))
 
+    def test_name_without_extension_gets_one_from_file_header(self):
+        samples = {
+            'clock_neon_ink_banana': (b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR', 'clock_neon_ink_banana.png'),
+            'Gemini_Generated_Image_pmgu': (b'\xff\xd8\xff\xe0\x00\x10JFIF', 'Gemini_Generated_Image_pmgu.jpg'),
+            'sticker': (b'RIFF\x24\x00\x00\x00WEBPVP8 ', 'sticker.webp'),
+            'melody': (b'MThd\x00\x00\x00\x06', 'melody.mid'),
+            'logo': (b'\xef\xbb\xbf<?xml version="1.0"?>\n<!-- export -->\n<svg xmlns="http://www.w3.org/2000/svg"/>', 'logo.svg'),
+            'notes': (b'plain text without a signature', 'notes'),
+        }
+        for name, (data, expected) in samples.items():
+            with self.subTest(name=name):
+                self.source.write_bytes(data)
+                result = self.copy(name)
+                self.assertEqual(result['name'], expected)
+                self.assertEqual(Path(result['path']), self.workspace / 'Downloads' / expected)
+                self.assertEqual(Path(result['path']).read_bytes(), data)
+
+    def test_existing_extension_is_kept_even_when_header_differs(self):
+        self.source.write_bytes(b'\x89PNG\r\n\x1a\n')
+        for name in ('photo.jpeg', 'Report v1.2'):
+            with self.subTest(name=name):
+                self.assertEqual(self.copy(name)['name'], name)
+
+    def test_added_extension_takes_part_in_duplicate_numbering(self):
+        destination = self.workspace / 'Downloads'
+        destination.mkdir()
+        (destination / 'image.png').write_text('original')
+        self.source.write_bytes(b'\x89PNG\r\n\x1a\n')
+        result = self.copy('image')
+        self.assertEqual(result['name'], 'image (1).png')
+        self.assertEqual((destination / 'image.png').read_text(), 'original')
+
     def test_write_failure_keeps_source_and_publishes_no_partial_file(self):
         with mock.patch.object(helper.os, 'fsync', side_effect=OSError(errno.ENOSPC, 'full')):
             with self.assertRaises(OSError):

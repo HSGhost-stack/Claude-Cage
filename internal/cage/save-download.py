@@ -17,6 +17,29 @@ def checked_download(source_name, name):
         raise ValueError('下载文件名无效')
 
 
+# Pages often name downloads without a suffix (e.g. AI image exports); hosts
+# then cannot open them. Only such names get a suffix, from the file header.
+SIGNATURES = (
+    (rb'\x89PNG\r\n\x1a\n', '.png'),
+    (rb'\xff\xd8\xff', '.jpg'),
+    (rb'GIF8[79]a', '.gif'),
+    (rb'RIFF.{4}WEBP', '.webp'),
+    (rb'%PDF-', '.pdf'),
+    (rb'PK\x03\x04', '.zip'),
+    (rb'MThd', '.mid'),
+    (rb'(?:\xef\xbb\xbf)?\s*(?:<\?xml[^>]*>\s*)?(?:<!--.*?-->\s*|<!DOCTYPE[^>]*>\s*)*<svg[\s>]', '.svg'),
+)
+
+
+def with_extension(name, head):
+    if os.path.splitext(name)[1]:
+        return name
+    for pattern, extension in SIGNATURES:
+        if re.match(pattern, head, re.S):
+            return name + extension
+    return name
+
+
 def copy_to_workspace(source, size, workspace, name):
     """Run as the coding user; final names only become visible after fsync."""
     parent = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -32,10 +55,13 @@ def copy_to_workspace(source, size, workspace, name):
         output = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=destination)
         with os.fdopen(output, 'wb') as dst:
             remaining = size
+            head = b''
             while remaining:
                 chunk = os.read(source, min(remaining, 1024 * 1024))
                 if not chunk:
                     raise OSError(errno.EIO, '下载源文件在保存过程中发生变化')
+                if len(head) < 512:
+                    head += chunk[:512 - len(head)]
                 dst.write(chunk)
                 remaining -= len(chunk)
             dst.flush()
@@ -43,6 +69,7 @@ def copy_to_workspace(source, size, workspace, name):
                 raise OSError(errno.EIO, '下载源文件在保存过程中发生变化')
             os.fchmod(dst.fileno(), 0o644)
             os.fsync(dst.fileno())
+            name = with_extension(name, head)
             root, extension = os.path.splitext(name)
             for number in range(1000):
                 candidate = name if number == 0 else f'{root} ({number}){extension}'
