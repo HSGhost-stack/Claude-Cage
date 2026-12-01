@@ -59,6 +59,26 @@ func TestRunEnvironmentDirKeepsProcessDirectory(t *testing.T) {
 	}
 }
 
+func TestRunEnvironmentDirKeepsDiskSpelling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps the entered path")
+	}
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "MixedCase"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(root, "mixedcase")
+	if _, err := os.Stat(alias); os.IsNotExist(err) {
+		t.Skip("case-sensitive test filesystem")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	want := oldEnvironmentDir(t, alias)
+	if got, err := runEnvironmentDir(alias); err != nil || got != want {
+		t.Fatalf("VM directory = %q, %v; want original VM identity %q", got, err, want)
+	}
+}
+
 func TestRunEnvironmentDirMissing(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if _, err := runEnvironmentDir(filepath.Join(t.TempDir(), "missing")); err == nil {

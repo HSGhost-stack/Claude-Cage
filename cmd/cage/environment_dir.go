@@ -1,9 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 )
@@ -20,11 +23,15 @@ func runEnvironmentDir(directory string) (string, error) {
 				return vmname.AbsDir(pwd)
 			}
 		}
-		physical, err := filepath.EvalSymlinks(directory)
+		// Ask the OS for the physical directory, including its on-disk case.
+		// Only the child enters it, so terminal tools still see the caller.
+		pwd := exec.Command("/bin/pwd", "-P")
+		pwd.Dir = directory
+		physical, err := pwd.Output()
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("resolve VM directory %q: %w", directory, err)
 		}
-		directory = physical
+		directory = strings.TrimSuffix(string(physical), "\n")
 	}
 	return vmname.AbsDir(directory)
 }
