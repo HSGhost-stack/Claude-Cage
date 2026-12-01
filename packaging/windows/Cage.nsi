@@ -183,6 +183,8 @@ FunctionEnd
   ${If} $0 == 0
   ${AndIf} $1 != "FullLanguage"
     SetErrorLevel 2
+    ; The status line shows one line and cuts this text short.
+    MessageBox MB_ICONSTOP "$(CageSetupPowerShellPolicy)" /SD IDOK
     Abort "$(CageSetupPowerShellPolicy)"
   ${EndIf}
 !macroend
