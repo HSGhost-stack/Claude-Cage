@@ -147,26 +147,36 @@ func TestDeletedStorageDirectoryCanBeReplaced(t *testing.T) {
 	if err := os.RemoveAll(target); err != nil {
 		t.Fatal(err)
 	}
-	statusBody := func() string {
+	statusBody := func() (struct {
+		Missing   bool   `json:"storage_missing"`
+		Directory string `json:"storage_directory"`
+	}, string) {
 		t.Helper()
 		r := request(s, "GET", "/api/status", s.origin, "", true)
 		if r.Code != http.StatusOK {
 			t.Fatalf("status %d %s", r.Code, r.Body.String())
 		}
-		return r.Body.String()
+		var status struct {
+			Missing   bool   `json:"storage_missing"`
+			Directory string `json:"storage_directory"`
+		}
+		if err := json.Unmarshal(r.Body.Bytes(), &status); err != nil {
+			t.Fatalf("decode status: %v (%s)", err, r.Body.String())
+		}
+		return status, r.Body.String()
 	}
 	// A status poll must not take the storage lock or discover the deletion itself.
-	if strings.Contains(statusBody(), `"storage_missing":true`) {
-		t.Fatal("status polled the disk for a deleted environment folder")
+	if st, body := statusBody(); st.Missing {
+		t.Fatal("status polled the disk for a deleted environment folder", body)
 	}
 	s.cacheDeletedStorage()
-	if body := statusBody(); !strings.Contains(body, `"storage_missing":true`) || !strings.Contains(body, moved.Directory) {
+	if st, body := statusBody(); !st.Missing || st.Directory != moved.Directory {
 		t.Fatal("startup cache hid the deleted environment folder", body)
 	}
 	if err := s.startEnvironment(false); !errors.Is(err, cage.ErrStorageMissing) {
 		t.Fatalf("start did not fail because the folder is gone: %v", err)
 	}
-	if body := statusBody(); !strings.Contains(body, `"storage_missing":true`) || !strings.Contains(body, moved.Directory) {
+	if st, body := statusBody(); !st.Missing || st.Directory != moved.Directory {
 		t.Fatal("start failure did not keep the deleted folder visible", body)
 	}
 	code, gone, raw := query()
@@ -200,8 +210,8 @@ func TestDeletedStorageDirectoryCanBeReplaced(t *testing.T) {
 	if code != http.StatusOK || err != nil || replaced.Directory != real || replaced.Missing || replaced.Backup != "" {
 		t.Fatal("replacement location", code, raw, err)
 	}
-	if strings.Contains(statusBody(), `"storage_missing":true`) {
-		t.Fatal("replaced folder still reported missing")
+	if st, body := statusBody(); st.Missing {
+		t.Fatal("replaced folder still reported missing", body)
 	}
 	if err := s.prepareEnvironment(); err != nil {
 		t.Fatal(err)
