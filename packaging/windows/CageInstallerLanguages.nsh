@@ -50,6 +50,7 @@ LangString CageSetupDetail12 ${LANG_SIMPCHINESE} "安装仍有待恢复的文件
 LangString CageSetupDetail13 ${LANG_SIMPCHINESE} "安装回执未能完成，记录保留在 $TransactionRecord。"
 LangString CageSetupDetail14 ${LANG_SIMPCHINESE} "存在待恢复的安装事务，请先处理 $INSTDIR.cage-installation.json 中记录的目录。"
 LangString CageSetupDetail15 ${LANG_SIMPCHINESE} "部分程序文件正在使用或无法读取，卸载未完成。个人文件已保留，请关闭占用程序后重试。"
+LangString CageSetupPowerShellPolicy ${LANG_SIMPCHINESE} "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），Cage 的安装脚本无法运行。请联系设备管理员调整策略后重试。"
 
 LangString CageDirectoryHelp ${LANG_TRADCHINESE} "請選擇 Cage 程式的安裝位置。首次開啟 Cage 後，可以在啟動環境前另外選擇用來存放 Linux 映像、下載快取和虛擬磁碟的磁碟機。"
 LangString CageShortcutsTitle ${LANG_TRADCHINESE} "捷徑"
@@ -85,6 +86,7 @@ LangString CageSetupDetail12 ${LANG_TRADCHINESE} "安裝仍有待還原的檔案
 LangString CageSetupDetail13 ${LANG_TRADCHINESE} "安裝回執未能完成，記錄保留在 $TransactionRecord。"
 LangString CageSetupDetail14 ${LANG_TRADCHINESE} "存在待還原的安裝交易，請先處理 $INSTDIR.cage-installation.json 中記錄的目錄。"
 LangString CageSetupDetail15 ${LANG_TRADCHINESE} "部分程式檔案正在使用中或無法讀取，解除安裝未完成。個人檔案已保留，請關閉佔用檔案的程式後重試。"
+LangString CageSetupPowerShellPolicy ${LANG_TRADCHINESE} "系統的 WDAC 或 AppLocker 原則將 Windows PowerShell 限制為受限語言模式（ConstrainedLanguage），Cage 的安裝指令碼無法執行。請聯絡裝置管理員調整原則後重試。"
 
 LangString CageDirectoryHelp ${LANG_RUSSIAN} "Выберите папку для установки программы Cage. При первом запуске Cage, до запуска среды, можно отдельно выбрать диск для образа Linux, кеша загрузок и виртуальных дисков."
 LangString CageShortcutsTitle ${LANG_RUSSIAN} "Ярлыки"
@@ -120,6 +122,7 @@ LangString CageSetupDetail12 ${LANG_RUSSIAN} "Остались файлы уст
 LangString CageSetupDetail13 ${LANG_RUSSIAN} "Не удалось завершить журнал установки; данные сохранены в $TransactionRecord."
 LangString CageSetupDetail14 ${LANG_RUSSIAN} "Есть операция установки, ожидающая восстановления. Сначала обработайте каталоги, указанные в $INSTDIR.cage-installation.json."
 LangString CageSetupDetail15 ${LANG_RUSSIAN} "Некоторые файлы программы используются или недоступны для чтения, поэтому удаление не завершено. Личные файлы сохранены. Закройте программы, которые их используют, и повторите попытку."
+LangString CageSetupPowerShellPolicy ${LANG_RUSSIAN} "Политика WDAC или AppLocker ограничивает Windows PowerShell режимом ConstrainedLanguage, поэтому сценарии установки Cage не могут выполняться. Обратитесь к администратору устройства, чтобы изменить политику, и повторите попытку."
 
 LangString CageDirectoryHelp ${LANG_ARABIC} "اختر مجلد تثبيت برنامج Cage. بعد فتح Cage لأول مرة، يمكنك قبل بدء البيئة اختيار قرص منفصل لتخزين صورة Linux وذاكرة التنزيل المؤقتة والأقراص الافتراضية."
 LangString CageShortcutsTitle ${LANG_ARABIC} "الاختصارات"
@@ -155,6 +158,7 @@ LangString CageSetupDetail12 ${LANG_ARABIC} "لا تزال هناك ملفات �
 LangString CageSetupDetail13 ${LANG_ARABIC} "تعذّر إكمال إيصال التثبيت؛ السجل محفوظ في $TransactionRecord."
 LangString CageSetupDetail14 ${LANG_ARABIC} "توجد عملية تثبيت بانتظار الاستعادة. يرجى أولًا معالجة المجلدات المسجلة في $INSTDIR.cage-installation.json."
 LangString CageSetupDetail15 ${LANG_ARABIC} "بعض ملفات البرنامج قيد الاستخدام أو تتعذّر قراءتها، ولم يكتمل إلغاء التثبيت. تم الاحتفاظ بالملفات الشخصية؛ يرجى إغلاق البرامج التي تستخدمها ثم إعادة المحاولة."
+LangString CageSetupPowerShellPolicy ${LANG_ARABIC} "تقيّد سياسة WDAC أو AppLocker في النظام Windows PowerShell بوضع اللغة المقيّدة (ConstrainedLanguage)، لذا لا يمكن تشغيل البرامج النصية لتثبيت Cage. يرجى التواصل مع مسؤول الجهاز لتعديل السياسة ثم إعادة المحاولة."
 
 LangString CageDirectoryHelp ${LANG_FARSI} "پوشه نصب برنامه Cage را انتخاب کنید. پس از نخستین اجرای Cage، می‌توانید پیش از راه‌اندازی محیط، دیسک جداگانه‌ای برای نگهداری ایمیج Linux، حافظه نهان دانلود و دیسک‌های مجازی انتخاب کنید."
 LangString CageShortcutsTitle ${LANG_FARSI} "میان‌برها"
@@ -190,6 +194,7 @@ LangString CageSetupDetail12 ${LANG_FARSI} "نصب هنوز فایل‌هایی 
 LangString CageSetupDetail13 ${LANG_FARSI} "رسید نصب تکمیل نشد؛ سابقه در $TransactionRecord نگهداری شده است."
 LangString CageSetupDetail14 ${LANG_FARSI} "تراکنش نصبی در انتظار بازیابی وجود دارد؛ لطفاً ابتدا به پوشه‌های ثبت‌شده در $INSTDIR.cage-installation.json رسیدگی کنید."
 LangString CageSetupDetail15 ${LANG_FARSI} "برخی فایل‌های برنامه در حال استفاده‌اند یا خواندنی نیستند و حذف نصب کامل نشد. فایل‌های شخصی حفظ شده‌اند؛ لطفاً برنامه‌هایی را که از آن‌ها استفاده می‌کنند ببندید و دوباره تلاش کنید."
+LangString CageSetupPowerShellPolicy ${LANG_FARSI} "سیاست WDAC یا AppLocker سیستم، Windows PowerShell را به حالت زبان محدود (ConstrainedLanguage) محدود کرده است و اسکریپت‌های نصب Cage اجرا نمی‌شوند. لطفاً از مدیر دستگاه بخواهید سیاست را تغییر دهد و دوباره تلاش کنید."
 
 LangString CageDirectoryHelp ${LANG_KOREAN} "Cage 프로그램을 설치할 폴더를 선택하세요. Cage를 처음 열면 환경을 시작하기 전에 Linux 이미지, 다운로드 캐시, 가상 디스크를 저장할 디스크를 따로 선택할 수 있습니다."
 LangString CageShortcutsTitle ${LANG_KOREAN} "바로 가기"
@@ -225,6 +230,7 @@ LangString CageSetupDetail12 ${LANG_KOREAN} "아직 복구해야 할 설치 파�
 LangString CageSetupDetail13 ${LANG_KOREAN} "설치 기록을 완료하지 못했습니다. 기록은 $TransactionRecord에 보관되어 있습니다."
 LangString CageSetupDetail14 ${LANG_KOREAN} "복구 대기 중인 설치 트랜잭션이 있습니다. 먼저 $INSTDIR.cage-installation.json에 기록된 디렉터리를 처리하세요."
 LangString CageSetupDetail15 ${LANG_KOREAN} "일부 프로그램 파일이 사용 중이거나 읽을 수 없어 제거를 완료하지 못했습니다. 개인 파일은 보존되었습니다. 해당 파일을 사용 중인 프로그램을 닫고 다시 시도하세요."
+LangString CageSetupPowerShellPolicy ${LANG_KOREAN} "시스템의 WDAC 또는 AppLocker 정책이 Windows PowerShell을 제한된 언어 모드(ConstrainedLanguage)로 제한하여 Cage 설치 스크립트를 실행할 수 없습니다. 장치 관리자에게 정책 조정을 요청한 후 다시 시도하세요."
 
 LangString CageDirectoryHelp ${LANG_SPANISH} "Elija dónde instalar el programa Cage. La primera vez que abra Cage, antes de iniciar el entorno, podrá elegir por separado el disco donde se guardarán la imagen de Linux, la caché de descargas y los discos virtuales."
 LangString CageShortcutsTitle ${LANG_SPANISH} "Accesos directos"
@@ -260,6 +266,7 @@ LangString CageSetupDetail12 ${LANG_SPANISH} "La instalación aún tiene archivo
 LangString CageSetupDetail13 ${LANG_SPANISH} "No se pudo completar el registro de instalación; los datos se conservan en $TransactionRecord."
 LangString CageSetupDetail14 ${LANG_SPANISH} "Hay una operación de instalación pendiente de recuperar. Procese primero los directorios registrados en $INSTDIR.cage-installation.json."
 LangString CageSetupDetail15 ${LANG_SPANISH} "Algunos archivos del programa están en uso o no se pueden leer, por lo que la desinstalación no se completó. Sus archivos personales se han conservado. Cierre los programas que los estén usando y vuelva a intentarlo."
+LangString CageSetupPowerShellPolicy ${LANG_SPANISH} "Una directiva WDAC o AppLocker del sistema limita Windows PowerShell al modo de lenguaje restringido (ConstrainedLanguage), por lo que los scripts de instalación de Cage no pueden ejecutarse. Pida al administrador del dispositivo que ajuste la directiva y vuelva a intentarlo."
 
 LangString CageDirectoryHelp ${LANG_BURMESE} "Cage ပရိုဂရမ်ကို တပ်ဆင်မည့် ဖိုင်တွဲကို ရွေးပါ။ Cage ကို ပထမဆုံးဖွင့်ပြီးနောက် ပတ်ဝန်းကျင်ကို မစတင်မီ Linux image၊ ဒေါင်းလုဒ် cache နှင့် virtual disk များ သိမ်းမည့် drive ကို သီးခြား ရွေးနိုင်သည်။"
 LangString CageShortcutsTitle ${LANG_BURMESE} "ဖြတ်လမ်းများ"
@@ -295,6 +302,7 @@ LangString CageSetupDetail12 ${LANG_BURMESE} "တပ်ဆင်မှုတွ�
 LangString CageSetupDetail13 ${LANG_BURMESE} "တပ်ဆင်မှု မှတ်တမ်းကို အပြီးသတ်၍ မရပါ၊ မှတ်တမ်းကို $TransactionRecord တွင် ထားရှိသည်။"
 LangString CageSetupDetail14 ${LANG_BURMESE} "ပြန်ထားရန် လိုသော တပ်ဆင်မှုလုပ်ငန်း ရှိသည်၊ $INSTDIR.cage-installation.json တွင် မှတ်တမ်းတင်ထားသော ဖိုင်တွဲများကို အရင်ကိုင်တွယ်ပါ။"
 LangString CageSetupDetail15 ${LANG_BURMESE} "ပရိုဂရမ်ဖိုင် အချို့ကို အသုံးပြုနေသည် သို့မဟုတ် ဖတ်၍ မရသဖြင့် ဖြုတ်ခြင်း မပြီးဆုံးပါ။ ကိုယ်ပိုင်ဖိုင်များကို ထိန်းထားသည်၊ ဖိုင်များကို အသုံးပြုနေသော ပရိုဂရမ်များကို ပိတ်ပြီး ထပ်ကြိုးစားပါ။"
+LangString CageSetupPowerShellPolicy ${LANG_BURMESE} "စနစ်၏ WDAC သို့မဟုတ် AppLocker မူဝါဒက Windows PowerShell ကို ConstrainedLanguage မုဒ်သို့ ကန့်သတ်ထားသဖြင့် Cage တပ်ဆင်မှု script များကို လုပ်ဆောင်၍ မရပါ။ မူဝါဒကို ပြင်ဆင်ရန် စက်ပစ္စည်းစီမံသူကို ဆက်သွယ်ပြီး ထပ်ကြိုးစားပါ။"
 
 LangString CageDirectoryHelp ${LANG_BELARUSIAN} "Выберыце тэчку для ўсталявання праграмы Cage. Пры першым запуску Cage, да запуску асяроддзя, можна асобна выбраць дыск для вобраза Linux, кэша спамповак і віртуальных дыскаў."
 LangString CageShortcutsTitle ${LANG_BELARUSIAN} "Ярлыкі"
@@ -330,6 +338,7 @@ LangString CageSetupDetail12 ${LANG_BELARUSIAN} "Засталіся файлы �
 LangString CageSetupDetail13 ${LANG_BELARUSIAN} "Не ўдалося завяршыць журнал усталявання; даныя захаваны ў $TransactionRecord."
 LangString CageSetupDetail14 ${LANG_BELARUSIAN} "Ёсць аперацыя ўсталявання, якая чакае аднаўлення. Спачатку апрацуйце каталогі, запісаныя ў $INSTDIR.cage-installation.json."
 LangString CageSetupDetail15 ${LANG_BELARUSIAN} "Некаторыя файлы праграмы выкарыстоўваюцца або недаступныя для чытання, таму выдаленне не завершана. Асабістыя файлы захаваны. Закрыйце праграмы, якія іх выкарыстоўваюць, і паўтарыце спробу."
+LangString CageSetupPowerShellPolicy ${LANG_BELARUSIAN} "Палітыка WDAC або AppLocker абмяжоўвае Windows PowerShell рэжымам ConstrainedLanguage, таму сцэнарыі ўсталявання Cage не могуць выконвацца. Звярніцеся да адміністратара прылады, каб змяніць палітыку, і паўтарыце спробу."
 
 LangString CageDirectoryHelp ${LANG_PASHTO} "د Cage د پروګرام د نصب فولډر وټاکئ. د Cage له لومړي پرانیستلو وروسته، د چاپیریال له پیل دمخه کولی شئ د Linux امېج، د ډاونلوډ cache او مجازي ډیسک لپاره جلا ډیسک وټاکئ."
 LangString CageShortcutsTitle ${LANG_PASHTO} "شارټ کټونه"
@@ -365,6 +374,7 @@ LangString CageSetupDetail12 ${LANG_PASHTO} "د نصب ځینې فایلونه �
 LangString CageSetupDetail13 ${LANG_PASHTO} "د نصب رسید بشپړ نه شو؛ ریکارډ په $TransactionRecord کې ساتل شوی."
 LangString CageSetupDetail14 ${LANG_PASHTO} "د بیا رغونې ته پاتې د نصب لېږد شته؛ مهرباني وکړئ لومړی په $INSTDIR.cage-installation.json کې ثبت شوي فولډرونه پروسس کړئ."
 LangString CageSetupDetail15 ${LANG_PASHTO} "ځینې پروګرام فایلونه کارېږي یا نه شي لوستل کېدای، لرې کول بشپړ نه شول. شخصي فایلونه ساتل شوي؛ مهرباني وکړئ هغه پروګرام وتړئ چې یې کاروي او بیا هڅه وکړئ."
+LangString CageSetupPowerShellPolicy ${LANG_PASHTO} "د سیسټم WDAC یا AppLocker پالیسي Windows PowerShell محدود ژبې حالت (ConstrainedLanguage) ته محدود کړی، نو د Cage د نصب سکریپټونه نه شي چلېدای. مهرباني وکړئ د وسیلې له مدیر څخه وغواړئ چې پالیسي سمه کړي، بیا هڅه وکړئ."
 
 LangString CageDirectoryHelp ${LANG_DARI} "پوشهٔ نصب برنامهٔ Cage را انتخاب کنید. پس از اولین باز کردن Cage، می‌توانید پیش از آغاز محیط، دیسک جداگانه‌ای برای ایمیج Linux، کش دانلود و دیسک مجازی انتخاب کنید."
 LangString CageShortcutsTitle ${LANG_DARI} "میانبرها"
@@ -400,6 +410,7 @@ LangString CageSetupDetail12 ${LANG_DARI} "نصب هنوز فایل‌هایی �
 LangString CageSetupDetail13 ${LANG_DARI} "رسید نصب تکمیل نشد؛ سابقه در $TransactionRecord نگه داشته شده است."
 LangString CageSetupDetail14 ${LANG_DARI} "تراکنش نصبی برای بازیابی وجود دارد؛ لطفاً نخست دایرکتوری‌های ثبت‌شده در $INSTDIR.cage-installation.json را رسیدگی کنید."
 LangString CageSetupDetail15 ${LANG_DARI} "برخی فایل‌های برنامه در حال استفاده‌اند یا قابل خواندن نیستند و حذف نصب تکمیل نشد. فایل‌های شخصی حفظ شده‌اند؛ لطفاً برنامه‌های استفاده‌کننده را ببندید و دوباره تلاش کنید."
+LangString CageSetupPowerShellPolicy ${LANG_DARI} "پالیسی WDAC یا AppLocker سیستم، Windows PowerShell را به حالت زبان محدود (ConstrainedLanguage) محدود کرده است و اسکریپت‌های نصب Cage اجرا نمی‌شوند. لطفاً از مدیر دستگاه بخواهید پالیسی را تنظیم کند و سپس دوباره تلاش کنید."
 
 LangString CageDirectoryHelp ${LANG_AMHARIC} "የCage ፕሮግራም የሚጫንበትን አቃፊ ይምረጡ። Cageን ለመጀመሪያ ጊዜ ከከፈቱ በኋላ፣ አካባቢውን ከማስጀመርዎ በፊት የLinux ምስል፣ የውርድ መሸጎጫ እና ምናባዊ ዲስኮች የሚቀመጡበትን ዲስክ ለብቻው መምረጥ ይችላሉ።"
 LangString CageShortcutsTitle ${LANG_AMHARIC} "አቋራጮች"
@@ -435,6 +446,7 @@ LangString CageSetupDetail12 ${LANG_AMHARIC} "ጭነቱ አሁንም መመለ�
 LangString CageSetupDetail13 ${LANG_AMHARIC} "የጭነት ሂደት መዝገቡን ማጠናቀቅ አልተቻለም፤ መዝገቡ በ$TransactionRecord ውስጥ ተቀምጧል።"
 LangString CageSetupDetail14 ${LANG_AMHARIC} "መመለስ ያለበት የጭነት ሂደት አለ፤ እባክዎ መጀመሪያ በ$INSTDIR.cage-installation.json ውስጥ የተመዘገቡትን ማውጫዎች ያስተናግዱ።"
 LangString CageSetupDetail15 ${LANG_AMHARIC} "አንዳንድ የፕሮግራም ፋይሎች በጥቅም ላይ ናቸው ወይም ሊነበቡ አይችሉም፤ ማራገፉ አልተጠናቀቀም። የግል ፋይሎች ተጠብቀዋል፤ እባክዎ ፋይሎቹን የያዙ ፕሮግራሞችን ዘግተው እንደገና ይሞክሩ።"
+LangString CageSetupPowerShellPolicy ${LANG_AMHARIC} "የሥርዓቱ WDAC ወይም AppLocker መመሪያ Windows PowerShellን ወደ ConstrainedLanguage ሁነታ ስለገደበው የCage የመጫኛ ስክሪፕቶች መሥራት አይችሉም። መመሪያውን እንዲያስተካክሉ የመሣሪያውን አስተዳዳሪ ያነጋግሩ፣ ከዚያ እንደገና ይሞክሩ።"
 
 LangString CageDirectoryHelp ${LANG_SOMALI} "Dooro galka lagu rakibayo barnaamijka Cage. Marka ugu horreysa ee aad furto Cage, ka hor intaadan bilaabin deegaanka, waxaad si gaar ah u dooran kartaa diskiga lagu kaydinayo image-ka Linux, kaydka soo dejinta iyo diskiyada farsamada (virtual)."
 LangString CageShortcutsTitle ${LANG_SOMALI} "Jid-gaabyo"
@@ -470,6 +482,7 @@ LangString CageSetupDetail12 ${LANG_SOMALI} "Rakibaadda weli waxaa jira faylal u
 LangString CageSetupDetail13 ${LANG_SOMALI} "Diiwaanka rakibaadda lama dhammaystiri karin; diiwaanka waxaa lagu hayaa $TransactionRecord."
 LangString CageSetupDetail14 ${LANG_SOMALI} "Waxaa jira hawlgal rakibaad oo u baahan soo celin; fadlan marka hore wax ka qabo galalka lagu diiwaangeliyay $INSTDIR.cage-installation.json."
 LangString CageSetupDetail15 ${LANG_SOMALI} "Qaar ka mid ah faylasha barnaamijka waa la isticmaalayaa ama lama akhrin karo, ka saaridda rakibaadduna ma dhammaan. Faylasha shakhsiga ah waa la ilaaliyay; fadlan xir barnaamijyada isticmaalaya faylasha kadibna isku day mar kale."
+LangString CageSetupPowerShellPolicy ${LANG_SOMALI} "Siyaasadda WDAC ama AppLocker ee nidaamku waxay Windows PowerShell ku xaddidday habka luqadda xaddidan (ConstrainedLanguage), sidaas darteed qoraallada rakibidda Cage ma shaqayn karaan. Fadlan ka codso maamulaha qalabka inuu beddelo siyaasadda, kadibna isku day mar kale."
 
 LangString CageDirectoryHelp ${LANG_TIGRINYA} "ፕሮግራም Cage ዝትከለሉ ማህደር ምረጹ። Cage ንመጀመርታ ግዜ ምስ ከፈትኩም፡ ቅድሚ ከባቢ ምጅማርኩም ንምስሊ Linux፡ ካሽ ምውራድን ቨርቹዋል ዲስክታትን ዝዕቀበሉ ዲስክ በይኑ ክትመርጹ ትኽእሉ።"
 LangString CageShortcutsTitle ${LANG_TIGRINYA} "መቋረጺታት"
@@ -505,6 +518,7 @@ LangString CageSetupDetail12 ${LANG_TIGRINYA} "ምትካል ገና ክምለሱ 
 LangString CageSetupDetail13 ${LANG_TIGRINYA} "መዝገብ ምትካል ክዛዘም ኣይከኣለን፤ እቲ መዝገብ ኣብ $TransactionRecord ተዓቂቡ ኣሎ።"
 LangString CageSetupDetail14 ${LANG_TIGRINYA} "ክምለስ ዘለዎ ስርሒት ምትካል ኣሎ፤ በጃኹም መጀመርታ ጉዳይ እቶም ኣብ $INSTDIR.cage-installation.json ዝተመዝገቡ ማህደራት ፍትሑ።"
 LangString CageSetupDetail15 ${LANG_TIGRINYA} "ገለ ፋይላት ፕሮግራም ኣብ ጥቕሚ ስለዘለዉ ወይ ክንበቡ ስለዘይከኣሉ ምእላይ ኣይተዛዘመን። ውልቃዊ ፋይላት ተዓቂቦም ኣለዉ፤ በጃኹም ነቶም ፋይላት ዝጥቀሙ ፕሮግራማት ዕጸውዎም እሞ ደጊምኩም ፈትኑ።"
+LangString CageSetupPowerShellPolicy ${LANG_TIGRINYA} "ፖሊሲ WDAC ወይ AppLocker ናይቲ ስርዓት Windows PowerShell ናብ ConstrainedLanguage ሁነታ ስለ ዝደረቶ፡ ስክሪፕታት ምትካል Cage ክሰርሑ ኣይክእሉን። በጃኹም ነቲ ፖሊሲ ንኸመዓራርዮ ንኣመሓዳሪ መሳርሒ ተወከሱ፡ ድሕሪኡ ደጊምኩም ፈትኑ።"
 
 LangString CageDirectoryHelp ${LANG_FRENCH} "Choisissez où installer le programme Cage. Au premier lancement de Cage, avant de démarrer l'environnement, vous pourrez choisir séparément le disque qui contiendra l'image Linux, le cache de téléchargement et les disques virtuels."
 LangString CageShortcutsTitle ${LANG_FRENCH} "Raccourcis"
@@ -540,6 +554,7 @@ LangString CageSetupDetail12 ${LANG_FRENCH} "L'installation comporte encore des 
 LangString CageSetupDetail13 ${LANG_FRENCH} "Le journal d'installation n'a pas pu être finalisé ; les données sont conservées dans $TransactionRecord."
 LangString CageSetupDetail14 ${LANG_FRENCH} "Une opération d'installation est en attente de récupération. Traitez d'abord les répertoires enregistrés dans $INSTDIR.cage-installation.json."
 LangString CageSetupDetail15 ${LANG_FRENCH} "Certains fichiers du programme sont utilisés ou illisibles ; la désinstallation n'est pas terminée. Vos fichiers personnels ont été conservés. Fermez les programmes qui les utilisent, puis réessayez."
+LangString CageSetupPowerShellPolicy ${LANG_FRENCH} "Une stratégie WDAC ou AppLocker du système limite Windows PowerShell au mode de langage restreint (ConstrainedLanguage) ; les scripts d'installation de Cage ne peuvent donc pas s'exécuter. Demandez à l'administrateur de l'appareil d'ajuster la stratégie, puis réessayez."
 
 LangString CageInstallerLanguage ${LANG_SIMPCHINESE} "安装语言"
 LangString CageInstallerLanguage ${LANG_TRADCHINESE} "安裝語言"

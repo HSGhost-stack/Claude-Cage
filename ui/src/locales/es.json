@@ -3838,5 +3838,6 @@
   "请输入 1–15 个字符，以字母开头，可包含字母、数字和连字符，末尾须为字母或数字。": "Introduce de 1 a 15 caracteres. Empieza con una letra, usa letras, números y guiones, y termina con una letra o un número.",
   "保存会重启 Cage 环境并中断运行中的终端和任务。项目文件和浏览器资料会保留。": "Al guardar, se reiniciará el entorno de Cage y se interrumpirán las terminales y tareas activas. Los archivos de proyectos y los datos del navegador se conservarán.",
   "恢复上次主机名修改": "Recuperar el último cambio de nombre del host",
-  "当前主机名为 {0}。": "El nombre actual del host es {0}."
+  "当前主机名为 {0}。": "El nombre actual del host es {0}.",
+  "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。": "Una directiva WDAC o AppLocker del sistema limita Windows PowerShell al modo de lenguaje restringido (ConstrainedLanguage), por lo que no se puede instalar la actualización. Se ha conservado la aplicación actual. Pida al administrador del dispositivo que ajuste la directiva y vuelva a intentarlo."
 }

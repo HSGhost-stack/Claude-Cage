@@ -113,6 +113,26 @@ function Test-InstallerTransaction {
         } finally { $process.Dispose() }
     }
     try {
+        # WDAC or AppLocker can lock PowerShell to ConstrainedLanguage, which
+        # stops installation-files.ps1 before it runs (#1266). PowerShell reads
+        # the __PSLockdownPolicy debug hook from the machine environment.
+        $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+        if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            $locked = Join-Path $scenario 'locked target'
+            $lockedReport = "$report.locked.json"
+            $previous = [Environment]::GetEnvironmentVariable('__PSLockdownPolicy', 'Machine')
+            [Environment]::SetEnvironmentVariable('__PSLockdownPolicy', '4', 'Machine')
+            try {
+                $process = Start-Process -FilePath $setup -ArgumentList @('/S','/DESKTOPSHORTCUT=0','/STARTMENUSHORTCUT=0',"/DIAGNOSTICS=`"$lockedReport`"","/D=$locked") -WorkingDirectory $scenario -PassThru
+                try {
+                    if (!$process.WaitForExit(120000)) { $process.Kill($true); throw 'The locked-down NSIS fixture exceeded two minutes.' }
+                    $lockedExit = $process.ExitCode
+                } finally { $process.Dispose() }
+            } finally { [Environment]::SetEnvironmentVariable('__PSLockdownPolicy', $previous, 'Machine') }
+            $diagnostic = Get-Content -LiteralPath $lockedReport -Raw | ConvertFrom-Json
+            Check ($lockedExit -eq 2 -and $diagnostic.phase -eq 'checking_powershell_language' -and $diagnostic.status -eq 'failed') ("NSIS did not report the PowerShell language policy before its helpers: exit $lockedExit, " + ($diagnostic | ConvertTo-Json -Compress))
+            Check (!(Test-Path -LiteralPath $locked) -and !(Test-Path $key)) 'The locked-down installer changed the destination or registration.'
+        } else { Write-Output 'SKIP: the ConstrainedLanguage installer check needs an elevated runner.' }
         [IO.Directory]::CreateDirectory($target) | Out-Null
         # Hold the pre-created empty target as another process's working directory
         # so RMDir leaves it in place and NSIS must attach into it (#652).

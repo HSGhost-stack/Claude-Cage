@@ -173,6 +173,20 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+!macro RequireFullLanguagePowerShell
+  ; installation-files.ps1 needs .NET calls and Add-Type. A WDAC or AppLocker
+  ; policy that locks PowerShell to ConstrainedLanguage stops it before it runs.
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ExecutionContext.SessionState.LanguageMode"'
+  Pop $0
+  Pop $1
+  StrCpy $1 $1 12
+  ${If} $0 == 0
+  ${AndIf} $1 != "FullLanguage"
+    SetErrorLevel 2
+    Abort "$(CageSetupPowerShellPolicy)"
+  ${EndIf}
+!macroend
+
 !macro AcquireFolderInstallationMutex
   ; Cage's launch guard checks this lock for its own folder only, so an
   ; installer another account runs for its folder does not keep Cage closed.
@@ -466,6 +480,8 @@ FunctionEnd
 Section "Cage" Main
   !insertmacro InstallPhase "acquiring_installation_lock"
   !insertmacro AcquireInstallationMutex
+  !insertmacro InstallPhase "checking_powershell_language"
+  !insertmacro RequireFullLanguagePowerShell
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File /oname=installation-files.ps1 "installation-files.ps1"
@@ -787,6 +803,8 @@ Section "Uninstall"
   ; PowerShell 5.1 Add-Type must not resolve NSIS's native System.dll as a
   ; managed compiler reference from the plugin working directory.
   SetOutPath "$TEMP"
+  !insertmacro UninstallPhase "checking_powershell_language"
+  !insertmacro RequireFullLanguagePowerShell
   !insertmacro AcquireFolderInstallationMutex
   ; Remove the egress protection's filters while cage.exe is still there.
   ; They only ever match programs Cage started, so if the user declines they

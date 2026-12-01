@@ -37,6 +37,24 @@ internal static class UpdateInstaller
         }
     }
 
+    private static string PowerShell => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+
+    // installation-files.ps1, which NSIS and recovery both run, needs .NET calls
+    // and Add-Type. A WDAC or AppLocker policy that locks PowerShell to
+    // ConstrainedLanguage stops it before it runs. Check before the environment stops.
+    internal static async Task RequireFullLanguagePowerShell(CancellationToken cancellation)
+    {
+        using var process = new Process { StartInfo = Backend.StartInfo(PowerShell, "-NoProfile", "-NonInteractive", "-Command", "$ExecutionContext.SessionState.LanguageMode") };
+        if (!process.Start()) throw new IOException("无法启动 Windows PowerShell");
+        using var abort = cancellation.Register(() => { try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { } });
+        var errors = Backend.Drain(process.StandardError, cancellation);
+        var mode = await Backend.ReadLimited(process.StandardOutput, 4096, cancellation);
+        await process.WaitForExitAsync(cancellation);
+        await errors;
+        if (process.ExitCode == 0 && mode.Trim() != "FullLanguage")
+            throw new IOException("系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。");
+    }
+
     internal static async Task RecoverPendingTransaction(string target, CancellationToken cancellation)
     {
         var receipt = target + ".cage-installation.json";
@@ -329,11 +347,10 @@ internal static class UpdateInstaller
             await using (var output = File.Create(Path.Combine(directory, "verified-file-deletion.cs"))) { await resource.CopyToAsync(output); }
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             deadline.CancelAfter(TimeSpan.FromMinutes(10));
-            var executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
             var arguments = new List<string> { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
                 "-Operation", operation, "-Source", source, "-Target", target, "-Receipt", receipt, "-LegacyTarget", "-KeepInPlace", "CageData" };
             if (backupPath != null) { arguments.Add("-Backup"); arguments.Add(backupPath); }
-            using var process = new Process { StartInfo = Backend.StartInfo(executable, arguments.ToArray()) };
+            using var process = new Process { StartInfo = Backend.StartInfo(PowerShell, arguments.ToArray()) };
             if (!process.Start()) throw new IOException("无法启动安装文件保留组件");
             using var abort = deadline.Token.Register(() => { try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { } });
             var outputText = Backend.ReadLimited(process.StandardOutput, 65536, deadline.Token);
