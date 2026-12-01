@@ -469,6 +469,17 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			}
 			script = managedClaudeTerminalScript(guestPath(workspace), launchCommand, selection.GuestID, selection.Subject, login)
 			if login {
+				if selection.ID != "" {
+					a, err := s.accountForRoute(selection.ID)
+					if err != nil {
+						return nil, err
+					}
+					if a.BrowserProfile {
+						if err := s.changeAccountDesktop(s.operationContext(), a.DesktopInstanceID, a, "browser"); err != nil {
+							return nil, err
+						}
+					}
+				}
 				if input.loginDraft == nil {
 					finished = func() {
 						ctx, cancel := context.WithTimeout(s.lifetimeContext(), 12*time.Second)

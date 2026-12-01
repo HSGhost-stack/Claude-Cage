@@ -22,6 +22,7 @@ done
 # Bash 3.2 treats an empty array as unset under nounset.
 [[ -n ${pids[0]-} ]] || exit 0
 for _ in {1..160}; do
+  (( ${#pids[@]} > 0 )) || break
   alive=()
   for app in "${pids[@]}"; do
     if [[ -d /proc/$app ]]; then alive+=("$app"); fi

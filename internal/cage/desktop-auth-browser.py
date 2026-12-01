@@ -189,10 +189,19 @@ def serve_account_browser(browser_only):
             save_language_prefs(profile, lang)
         elif not address and browser_only:
             return
-        children.append(subprocess.Popen(
+        child = subprocess.Popen(
             [browser, *flags, address or "about:blank"], env=env,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        ))
+        )
+        # Chromium normally forwards a new tab to its profile's existing
+        # process and exits. Report an immediate startup or forwarding error.
+        try:
+            code = child.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            children.append(child)
+        else:
+            if code:
+                raise OSError("browser could not open the page")
 
     def stop(_signum, _frame):
         raise SystemExit(0)

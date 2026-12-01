@@ -1181,7 +1181,16 @@ function App() {
           const focus = next.host_cli_browser;
           if (focus?.id && focus.id !== lastHostCLIFocus.current) {
             const tab = b.tabs.find(item => focus.tab ? item.id === focus.tab : item.id === b.active && item.login);
-            if (tab) {
+            if (focus.desktop_instance_id) {
+              const desktops = notificationViewRef.current.accountDesktops;
+              const catalog = await desktops.refresh(true);
+              const entry = catalog?.instances?.find(item => item.id === focus.desktop_instance_id);
+              if (live && entry?.running && await desktops.act(entry, "focus")) {
+                lastHostCLIFocus.current = focus.id;
+                accountBrowserLogin.current = enrollment?.id || "";
+                setSettingsOpen(false);
+              }
+            } else if (tab) {
               lastHostCLIFocus.current = focus.id;
               browserDismissed.current = false;
               setSettingsOpen(false);

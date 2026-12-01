@@ -59,6 +59,11 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.op.TryLock() {
+		requestError(w, errTerminalBusy)
+		return
+	}
+	defer s.op.Unlock()
 	a, err := s.accountForRoute(terminal.accountID())
 	if err != nil {
 		requestError(w, err)
@@ -69,20 +74,8 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 		// Match the official CLI helper's private browser and cleanup key.
 		login = terminal.loginGuestID
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-	defer cancel()
 	if a.BrowserProfile {
-		if a.ProxyNodeID != "" {
-			if err := s.ensureAccountNetwork(ctx, a.ID, a.ProxyNodeID); err != nil {
-				requestError(w, err)
-				return
-			}
-			if err := s.checkAccountBrowserNode(ctx, a.ProxyNodeID); err != nil {
-				requestError(w, err)
-				return
-			}
-		}
-		if err := s.sendAccountBrowser(ctx, a, input.URL); err != nil {
+		if err := s.openAccountBrowserPage(r.Context(), a, input.URL); err != nil {
 			requestError(w, err)
 			return
 		}
@@ -93,6 +86,8 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, map[string]string{"desktop_instance_id": a.DesktopInstanceID, "account_id": a.ID})
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
 	s.mu.Lock()
 	reuse := s.preferences.ReuseClaudeLogin
 	s.mu.Unlock()

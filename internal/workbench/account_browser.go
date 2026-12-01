@@ -117,6 +117,18 @@ func (s *Server) checkAccountBrowserNode(parent context.Context, node string) er
 	return nil
 }
 
+// Start the registered profile and send the address under the same operation
+// lock used to change its route or delete it.
+func (s *Server) openAccountBrowserPage(ctx context.Context, a claudeAccount, address string) error {
+	if !a.BrowserProfile {
+		return errors.New("此账号没有独立浏览器配置")
+	}
+	if err := s.changeAccountDesktop(ctx, a.DesktopInstanceID, a, "browser"); err != nil {
+		return err
+	}
+	return s.sendAccountBrowser(ctx, a, address)
+}
+
 // Send the URL on stdin so SSH command arguments and sudo logs do not carry
 // official authorization links. The guest opens it in the account display.
 func (s *Server) sendAccountBrowser(parent context.Context, a claudeAccount, address string) error {

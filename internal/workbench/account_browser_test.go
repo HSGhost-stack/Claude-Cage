@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAccountBrowserCanBeCreatedBeforeLogin(t *testing.T) {
@@ -65,6 +66,19 @@ func TestAccountBrowserBindingPreservesExitAndProfile(t *testing.T) {
 	snapshot := claudeGuestSnapshot{LoggedIn: true, Email: "work@example.org", Organization: "example"}
 	if changed, dest, restart := list.bindDesktop(id, snapshot); !changed || dest != id || restart {
 		t.Fatal("Desktop login did not bind the existing profile in place")
+	}
+	if err := s.archiveDefaultIfAvailable(t.Context(), &list, snapshot, time.Now(), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil || list.find(id) == nil || !list.find(id).CodeUnlinked || list.find(id).guestID() != id {
+		t.Fatalf("default login discovery displaced the independent Code profile: %v", err)
+	}
+	if _, err := s.archiveCodeReading(t.Context(), &list, otherID, snapshot); err == nil {
+		t.Fatal("another guest's Code login took over the independent profile")
 	}
 	selected, err := s.archiveCodeReading(context.Background(), &list, id, snapshot)
 	if err != nil || selected.ID != id || selected.GuestID != id {

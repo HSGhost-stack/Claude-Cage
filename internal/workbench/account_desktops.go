@@ -145,19 +145,13 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx := s.operationContext()
 		if browser {
-			if !owner.BrowserProfile {
-				return errors.New("此账号没有独立浏览器配置")
-			}
-			if err := s.changeAccountDesktop(ctx, id, owner, "browser"); err != nil {
-				return err
-			}
 			page := ""
 			if action == "browser-ip" {
 				page = accountBrowserIPPage
 			} else if action == "browser-claude" {
 				page = accountBrowserClaudePage
 			}
-			return s.sendAccountBrowser(ctx, owner, page)
+			return s.openAccountBrowserPage(ctx, owner, page)
 		}
 		return s.changeAccountDesktop(ctx, id, owner, action)
 	})

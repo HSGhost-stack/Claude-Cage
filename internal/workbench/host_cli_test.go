@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -491,6 +492,40 @@ func TestHostCLILoginUsesGuestBrowserAndSelectsVerifiedAccount(t *testing.T) {
 	}
 	if projects, err := s.projectPaths(); err != nil || len(projects) > 0 {
 		t.Fatalf("global action created projects: %v %v", projects, err)
+	}
+}
+
+func TestHostCLILoginDoesNotFallBackWhenAccountBrowserFails(t *testing.T) {
+	s := agentTestController(t)
+	s.ready = true
+	id := strings.Repeat("a", 24)
+	reading := claudeGuestSnapshot{LoggedIn: true, Email: "work@example.test", Organization: "example"}
+	a := claudeAccount{ID: id, Source: "managed", Email: reading.Email, Organization: reading.Organization,
+		Status: "ready", BrowserProfile: true, DesktopInstanceID: id}
+	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{a}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	s.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) { return reading, nil }
+	s.desktopAction = func(_ context.Context, instance string, account claudeAccount, action string) error {
+		if instance != id || account.ID != id || action != "browser" {
+			return errors.New("wrong profile")
+		}
+		return errors.New("test profile unavailable")
+	}
+	client, err := agentConnect(ctx, s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.close()
+	var out, stderr bytes.Buffer
+	if n, err := cliExchange(ctx, client, hostCLIRequest{Action: "use-account", Account: "#1"}, strings.NewReader(""), &out, &stderr, nil); n != 0 || err != nil {
+		t.Fatalf("pin test account: %d %v %s", n, err, stderr.String())
+	}
+	n, err := cliExchange(ctx, client, hostCLIRequest{Action: "login"}, strings.NewReader(""), &out, &stderr, nil)
+	if n == 0 || !strings.Contains(stderr.String()+fmt.Sprint(err), "test profile unavailable") {
+		t.Fatalf("login bypassed the selected browser: %d %v %s", n, err, stderr.String())
 	}
 }
 
