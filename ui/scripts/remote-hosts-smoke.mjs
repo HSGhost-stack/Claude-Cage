@@ -64,6 +64,8 @@ try {
   const keyField = page.getByLabel("本机私钥文件", { exact: true });
   // Opening the floating list keeps both the dialog and its fields in place.
   const gap = async () => (await keyField.boundingBox()).y - (await auth.boundingBox()).y;
+  // The opening dialog scales its contents. Compare positions after its entrance.
+  await page.getByRole("dialog").evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
   const before = await gap();
   await auth.click();
   await page.getByRole("option", { name: "本机 SSH agent" }).waitFor();
@@ -99,6 +101,27 @@ try {
   assert.equal(await page.getByRole("complementary", { name: "SSH 主机", exact: true }).count(), 1, "failed remote connection must retain host management");
   assert.equal(await page.getByRole("button", { name: "创建本地账户" }).count(), 0, "failure must not fall back to a local account");
   await page.screenshot({ path: join(artifacts, "remote-host-error.png"), fullPage: true });
+  const passphrase = sidebar.getByLabel("密钥口令（如果已设置）");
+  await passphrase.fill("unsent-test-value");
+  const record = saved.hosts[0];
+  const changed = await page.request.put(origin + "/api/client/hosts/" + record.id, {
+    headers: { Origin: origin }, data: { ...record, name: "外部更新的主机", port: 10 },
+  });
+  assert.ok(changed.ok(), "another window can edit a saved host after its connection failed");
+  const connections = [];
+  const watch = request => {
+    if (request.method() === "POST" && /\/api\/client\/(?:connect|disconnect|candidate|commit)$/.test(new URL(request.url()).pathname))
+      connections.push(request.url());
+  };
+  page.on("request", watch);
+  await sidebar.getByRole("button", { name: "刷新", exact: true }).click();
+  const selected = sidebar.getByRole("button", { name: /外部更新的主机/ });
+  await selected.waitFor();
+  assert.equal(await selected.getAttribute("aria-pressed"), "true");
+  assert.equal(await passphrase.inputValue(), "");
+  await sidebar.getByText("SSH 密钥不存在或文件权限不安全", { exact: true }).waitFor({state:"hidden"});
+  assert.deepEqual(connections, []);
+  page.off("request", watch);
   await page.getByRole("button", { name: "编辑", exact: true }).click();
   await page.getByLabel("主机名称", { exact: true }).fill("修改后的测试主机");
   await page.getByRole("button", { name: "保存主机", exact: true }).click();
@@ -111,7 +134,7 @@ try {
   await page.getByText("还没有远程主机", { exact: true }).waitFor();
   assert.deepEqual(JSON.parse(await readFile(join(profile, "remote-hosts.json"), "utf8")).hosts, []);
   assert.deepEqual(errors, []);
-  const result = { ok: true, scope: "真实本地 cage-client 服务和 Chromium；独立临时配置；连接失败路径", checks: ["refresh-after-external-agent-create", "thin-client-no-local-account", "host-crud-and-persistence", "inline-dropdown-layout", "keyboard-choice", "mobile-layout", "connection-error-no-local-fallback", "remove-cancel-and-confirm"], notTested: ["真实云端服务器连接与容器工作负载", "macOS、Windows、Linux 原生窗口交互"], pageErrors: errors };
+  const result = { ok: true, scope: "真实本地 cage-client 服务和 Chromium；独立临时配置；连接失败路径", checks: ["refresh-after-external-agent-create", "refresh-after-external-host-edit", "thin-client-no-local-account", "host-crud-and-persistence", "inline-dropdown-layout", "keyboard-choice", "mobile-layout", "connection-error-no-local-fallback", "remove-cancel-and-confirm"], notTested: ["真实云端服务器连接与容器工作负载", "macOS、Windows、Linux 原生窗口交互"], pageErrors: errors };
   await writeFile(join(artifacts, "result.json"), JSON.stringify(result, null, 2));
   console.log(JSON.stringify({ ...result, artifacts }));
 } catch (error) {
