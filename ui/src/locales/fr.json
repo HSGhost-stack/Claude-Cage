@@ -2164,7 +2164,7 @@
   "默认 Desktop": "Desktop par défaut",
   "默认使用 24 小时制。保存后更新工作台底部时钟，无需重启环境；12 小时制使用 AM/PM 区分上午和下午。": "Format 24 heures par défaut. Après enregistrement, l'horloge en bas de l'espace de travail est mise à jour sans redémarrer l'environnement ; le format 12 heures distingue le matin et l'après-midi par AM/PM.",
   "默认使用 cage，也可填写云端程序的绝对路径。": "cage est utilisé par défaut ; vous pouvez aussi indiquer le chemin absolu du programme dans le cloud.",
-  "环境启动时确定自动内存上限，Windows 会为主机预留可用内存。内存按需使用，持续空闲后逐步归还主机。CPU 按实际任务使用。": "La limite de mémoire automatique est déterminée au démarrage de l’environnement. Sous Windows, une partie de la mémoire disponible est réservée au système hôte. La mémoire est utilisée à la demande et progressivement rendue à l'hôte après une inactivité prolongée. Le CPU est utilisé selon les tâches réelles.",
+  "环境启动时确定自动内存上限，Windows 会为主机预留可用内存。日常保持完整可用上限以应对突发负载，仅在主机内存紧张时保守回收。CPU 按实际任务使用。": "La limite de mémoire automatique est déterminée au démarrage de l’environnement. Sous Windows, une partie de la mémoire disponible est réservée au système hôte. La limite complète reste disponible pour absorber les pics soudains et la mémoire n’est récupérée avec retenue que lorsque l’hôte manque de mémoire. Le CPU est utilisé selon les tâches réelles.",
   "默认使用云端账户的 ~/.claude-cage/config.json": "Par défaut : ~/.claude-cage/config.json du compte cloud",
   "默认文件夹用于关联会话历史，需保留": "Le dossier par défaut sert à associer l'historique des sessions et doit être conservé",
   "默认文件夹用于关联会话历史，需保留。解绑前请关闭项目的终端、运行中会话和编辑器。": "Le dossier par défaut sert à associer l'historique des sessions et doit être conservé. Avant de délier, fermez les terminaux, sessions en cours et l'éditeur du projet.",

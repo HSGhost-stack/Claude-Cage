@@ -91,43 +91,58 @@ func TestResourceFailuresKeepDiagnosticCausePrivate(t *testing.T) {
 	}
 }
 
-func TestMemoryPolicyBurstIdleAndHostPressure(t *testing.T) {
+func TestMemoryPolicyKeepsMaximumWhenHostIsCalmAndReclaimsUnderHostPressure(t *testing.T) {
 	now := time.Now()
 	gib := uint64(1 << 30)
-	p := memoryPolicy{maximum: 12 * gib, target: 4 * gib}
-	busy := ResourceSample{Total: 4*gib - 128<<20, Available: 128 << 20}
-	if got := p.next(now, busy, false); got != 12*gib {
-		t.Fatalf("burst gets %d", got)
-	}
-	if got := p.next(now, busy, true); got != 4*gib {
-		t.Fatalf("host pressure grows to %d", got)
-	}
-	p.target = p.maximum
+	p := memoryPolicy{maximum: 12 * gib, target: 12 * gib}
 	idle := ResourceSample{Total: 12*gib - 128<<20, Available: 10 * gib}
-	if got := p.next(now, idle, false); got != p.maximum {
-		t.Fatal("immediate shrink", got)
+
+	// Regression: an idle guest must never be shrunk when the host is not under
+	// memory pressure, so sudden bursts (e.g. launching multiple Chrome windows)
+	// immediately use the full VM budget instead of hitting a balloon wall.
+	for _, elapsed := range []time.Duration{0, 30 * time.Second, 5 * time.Minute, time.Hour} {
+		if got := p.next(now.Add(elapsed), idle, false); got != p.maximum {
+			t.Fatalf("idle guest shrunk to %d after %v without host pressure", got, elapsed)
+		}
 	}
-	if got := p.next(now.Add(29*time.Second), idle, false); got != p.maximum {
-		t.Fatal("premature shrink", got)
+
+	// Sustained host memory pressure reclaims excess guest headroom after the
+	// grace window, gated on guest balloon acknowledgement.
+	pressureStart := now.Add(time.Hour)
+	if got := p.next(pressureStart, idle, true); got != p.maximum {
+		t.Fatalf("immediate shrink under host pressure: %d", got)
 	}
-	next := p.next(now.Add(31*time.Second), idle, false)
+	if got := p.next(pressureStart.Add(hostPressureReclaimDelay-time.Second), idle, true); got != p.maximum {
+		t.Fatalf("premature shrink under host pressure: %d", got)
+	}
+	next := p.next(pressureStart.Add(hostPressureReclaimDelay), idle, true)
 	if next >= p.maximum-256<<20 || next < 2*gib {
-		t.Fatalf("reclamation step %d", next)
+		t.Fatalf("unexpected reclamation step under host pressure: %d", next)
 	}
 	p.target = next
-	if got := p.next(now.Add(33*time.Second), idle, false); got != next {
-		t.Fatal("repeated shrink before guest acknowledgement", got)
+	if got := p.next(pressureStart.Add(hostPressureReclaimDelay+2*time.Second), idle, true); got != next {
+		t.Fatalf("repeated shrink before guest acknowledgement: %d", got)
 	}
 	idle.Total -= p.maximum - next
 	idle.Available -= p.maximum - next
 	idle.Balloon = p.maximum - next
-	if got := p.next(now.Add(35*time.Second), idle, false); got >= next {
-		t.Fatal("no reclamation after acknowledgement", got)
+	further := p.next(pressureStart.Add(hostPressureReclaimDelay+4*time.Second), idle, true)
+	if further >= next {
+		t.Fatalf("no further reclamation after acknowledgement: %d >= %d", further, next)
 	}
-	// Repeated active workloads must reset the idle interval.
-	p.next(now.Add(36*time.Second), busy, false)
-	if got := p.next(now.Add(37*time.Second), idle, false); got != p.target {
-		t.Fatal("shrunk after burst", got)
+	p.target = further
+
+	// While the host remains under pressure, a busy guest must neither grow nor
+	// shrink further, and guest pressure resets the host-pressure shrink timer.
+	busy := ResourceSample{Total: p.target - 128<<20, Available: 128 << 20, Balloon: p.maximum - p.target}
+	if got := p.next(pressureStart.Add(hostPressureReclaimDelay+6*time.Second), busy, true); got != p.target {
+		t.Fatalf("busy guest changed target under host pressure: got %d want %d", got, p.target)
+	}
+	idle.Total = p.target - 128<<20
+	idle.Available = p.target - 2*gib
+	idle.Balloon = p.maximum - p.target
+	if got := p.next(pressureStart.Add(hostPressureReclaimDelay+8*time.Second), idle, true); got != p.target {
+		t.Fatalf("shrunk immediately after guest burst subsided: got %d want %d", got, p.target)
 	}
 }
 
@@ -224,34 +239,60 @@ func TestWindowsStartMemoryAt16VCPUs(t *testing.T) {
 	}
 }
 
-func TestMemoryPolicyGrowsGraduallyAndReclaimsQuickly(t *testing.T) {
+func TestMemoryPolicyRestoresMaximumInOneStepAfterHostPressureClears(t *testing.T) {
 	now := time.Now()
 	gib := uint64(1 << 30)
-	maximum := 32 * gib
-	p := memoryPolicy{maximum: maximum, target: 3 * gib}
-	// A short stall is not an out-of-memory emergency: it must not buy the whole budget.
-	brief := ResourceSample{Total: 3*gib - 128<<20, Available: 600 << 20, Stall: 1.5}
-	if got := p.next(now, brief, false); got <= p.target || got >= maximum/2 {
-		t.Fatalf("brief stall changed the target to %d", got)
+	maximum := 16 * gib
+
+	// Once host pressure clears, any guest pressure or growing usage restores the
+	// full maximum immediately in one step instead of ramping across multiple probes.
+	for _, tc := range []struct {
+		name   string
+		sample ResourceSample
+	}{
+		{"mild stall", ResourceSample{Total: 4*gib - 128<<20, Available: 600 << 20, Stall: 1.5, Balloon: 12 * gib}},
+		{"low available", ResourceSample{Total: 4*gib - 128<<20, Available: 400 << 20, Balloon: 12 * gib}},
+		{"growing demand", ResourceSample{Total: 4*gib - 128<<20, Available: 900 << 20, Balloon: 12 * gib}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := memoryPolicy{maximum: maximum, target: 4 * gib}
+			if got := p.next(now, tc.sample, false); got != maximum {
+				t.Fatalf("got %d, want full maximum %d in one step", got, maximum)
+			}
+		})
 	}
-	// Sustained pressure still reaches the maximum within a few probes.
-	probes := 0
-	for p.target < maximum && probes < 20 {
-		p.target = p.next(now, ResourceSample{Total: p.target - 128<<20, Available: 600 << 20, Stall: 1.5}, false)
-		probes++
+
+	// Even when the guest stays idle after host pressure clears, the policy waits
+	// out the calm hysteresis window and then restores the full maximum automatically.
+	p := memoryPolicy{maximum: maximum, target: 4 * gib}
+	idle := ResourceSample{Total: 4*gib - 128<<20, Available: 2500 << 20, Balloon: 12 * gib}
+	if got := p.next(now, idle, false); got != 4*gib {
+		t.Fatalf("restored before calm hysteresis: %d", got)
 	}
-	if p.target != maximum || probes > 8 {
-		t.Fatalf("sustained pressure reached %d after %d probes", p.target, probes)
+	if got := p.next(now.Add(hostCalmRestoreDelay-time.Second), idle, false); got != 4*gib {
+		t.Fatalf("restored prematurely during calm hysteresis: %d", got)
 	}
-	// An idle guest that booted at the maximum returns its memory within about a minute
-	// (30 s idle window plus 2 s probes), assuming the guest acknowledges each step.
+	// A transient return of host pressure resets the calm hysteresis timer.
+	if got := p.next(now.Add(hostCalmRestoreDelay-time.Second), idle, true); got != 4*gib {
+		t.Fatalf("changed target on brief host pressure return: %d", got)
+	}
+	calmAgain := now.Add(hostCalmRestoreDelay)
+	if got := p.next(calmAgain, idle, false); got != 4*gib {
+		t.Fatalf("restored immediately after host pressure flickered: %d", got)
+	}
+	if got := p.next(calmAgain.Add(hostCalmRestoreDelay), idle, false); got != maximum {
+		t.Fatalf("did not restore maximum after sustained calm: got %d want %d", got, maximum)
+	}
+
+	// Sustained host pressure still reclaims idle memory steadily toward desired.
+	p = memoryPolicy{maximum: maximum, target: maximum}
 	balloon, elapsed := uint64(0), 0
-	for ; elapsed <= 120 && p.target > 3*gib; elapsed += 2 {
+	for ; elapsed <= 60 && p.target > 3*gib; elapsed += 2 {
 		total := maximum - balloon
-		target := p.next(now.Add(time.Duration(elapsed)*time.Second), ResourceSample{Total: total, Available: total - gib, Balloon: balloon}, false)
+		target := p.next(now.Add(time.Duration(elapsed)*time.Second), ResourceSample{Total: total, Available: total - gib, Balloon: balloon}, true)
 		p.target, balloon = target, maximum-target
 	}
-	if p.target > 3*gib || elapsed > 90 {
-		t.Fatalf("idle reclamation left %d after %d seconds", p.target, elapsed)
+	if p.target > 3*gib || elapsed > 60 {
+		t.Fatalf("host pressure reclamation left %d after %d seconds", p.target, elapsed)
 	}
 }
