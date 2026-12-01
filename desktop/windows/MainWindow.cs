@@ -685,7 +685,11 @@ internal sealed class MainWindow : Form
                     if (!Guid.TryParse(fileRequestID, out _)) throw new InvalidDataException("文件打开标识无效");
                     var connection = request.Text("connection_id");
                     var response = await Backend.Json(["desktop-file", "--json", "--connection", string.IsNullOrEmpty(connection) ? "local" : connection, fileRequestID], lifetime.Token, TimeSpan.FromMinutes(30));
-                    if (response.Exit != 0) throw new IOException(response.Data.Text("message"));
+                    if (response.Exit != 0)
+                    {
+                        var failure = response.Data.Text("message");
+                        throw new IOException(string.IsNullOrWhiteSpace(failure) ? "打开本机文件失败" : failure);
+                    }
                     result = response.Data; break;
                 }
                 case "saveBrowserDownload":

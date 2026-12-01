@@ -46,6 +46,7 @@ export function useDownloadNotifications(
         );
       if (
         item.target === "desktop" &&
+        item.autoPrompt !== false &&
         observed.current.has(item.id) &&
         previous.current.get(item.id)?.state !== item.state
       ) {
@@ -55,10 +56,11 @@ export function useDownloadNotifications(
           onStatus(translate("“{0}”已保存到下载暂存目录", item.name));
       }
       if (item.openError && previous.current.get(item.id)?.openError !== item.openError)
-        onStatus(`“${item.name}”${item.openError}`);
+        onStatus(`“${item.name}”${item.openError}`, "error");
       if (
         nativeAvailable() &&
         !uploading &&
+        item.autoPrompt !== false &&
         observed.current.has(item.id) &&
         !prompted.current.has(item.id) &&
         (item.state === "saved" ||
@@ -69,7 +71,7 @@ export function useDownloadNotifications(
         prompted.current.add(item.id);
         queue.current = queue.current
           .then(() => saveDownload(item))
-          .catch((error) => onStatus(error.message));
+          .catch((error) => onStatus(error.message, "error"));
       }
     }
     previous.current = new Map(downloads.map((item) => [item.id, { state: item.state, openError: item.openError }]));
@@ -155,7 +157,7 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
             }
             await native("desktopFileAction", { id: request.id });
           } catch (error) {
-            if (!disposed) status.current?.(error.message);
+            if (!disposed) status.current?.(error.message, "error");
           }
         }
       } catch (error) {

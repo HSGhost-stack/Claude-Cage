@@ -120,12 +120,22 @@ class Broker:
                 return {'handled': True}
             request['busy'] = True
             path = request['path']
-            if self.downloads:
-                try:
-                    path = self.downloads.host_visible_path(path)
-                except ValueError as error:
-                    return {'error': str(error)}
-            return {'id': key, 'path': path, 'action': request['action']}
+            action = request['action']
+        resolved = {'path': path}
+        if self.downloads:
+            try:
+                if hasattr(self.downloads, 'resolve_open'):
+                    resolved = self.downloads.resolve_open(path)
+                else:
+                    resolved = {'path': self.downloads.host_visible_path(path)}
+            except ValueError as error:
+                return {'error': str(error)}
+        reply = {'id': key, 'path': resolved['path'], 'action': action}
+        if resolved.get('download_id'):
+            reply['download_id'] = resolved['download_id']
+        if resolved.get('directory'):
+            reply['directory'] = True
+        return reply
 
     def complete_open(self, key, error=''):
         with self.lock:

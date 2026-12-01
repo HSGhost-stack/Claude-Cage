@@ -122,6 +122,23 @@ class FileBrokerTests(unittest.TestCase):
             with self.assertRaises((ValueError, OSError)):
                 self.broker.open_path(path)
 
+    def test_claim_open_forwards_download_metadata(self):
+        document = Path(self.temp.name) / '汇报.pptx'
+        document.write_bytes(b'ppt')
+        class StubDownloads:
+            def resolve_open(self, path):
+                return {'path': '/shared/Downloads/汇报.pptx', 'download_id': '11111111-1111-1111-1111-111111111111', 'directory': True}
+        broker = files.Broker(Path(self.temp.name) / 'with-dl', downloads=StubDownloads())
+        key = broker.open_path(str(document), 'reveal')['id']
+        claimed = broker.claim_open(key)
+        self.assertEqual(claimed, {
+            'id': key,
+            'path': '/shared/Downloads/汇报.pptx',
+            'action': 'reveal',
+            'download_id': '11111111-1111-1111-1111-111111111111',
+            'directory': True,
+        })
+
     def test_portal_failure_timeout_and_close_release_requests(self):
         chooser = self.broker.start('chooser')['id']
         self.broker.complete_open(chooser)
