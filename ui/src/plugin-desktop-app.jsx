@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Download, Monitor, PanelLeftOpen, RefreshCw, Trash2 } from "lucide-react";
+import { Download, Monitor, RefreshCw, Trash2 } from "lucide-react";
 import { api, nativeAvailable } from "./api";
 import { DesktopPane } from "./account-desktops";
 import { BrowserUploads } from "./browser-uploads";
@@ -17,7 +17,7 @@ export const desktopAppPath = (plugin, app) =>
 // PluginDesktopApp is a vendor's application that a plugin runs in the
 // environment: installed from the vendor's source at its latest release,
 // updated from here, and shown in a display of its own.
-export function PluginDesktopApp({ plugin, app, titleId, sidebarCollapsed = false, onExpand, autoStart = true, refreshSignal = 0, onRunningChange, status, uploads = [], visible = true, keyboard, systemClipboard = true,
+export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refreshSignal = 0, onRunningChange, status, uploads = [], visible = true, keyboard, systemClipboard = true,
   onStatus, onFallback, onConfirm, onDetails, onProjectOpened }) {
   const tr = useTranslation();
   const path = desktopAppPath(plugin, app.id);
@@ -164,18 +164,6 @@ export function PluginDesktopApp({ plugin, app, titleId, sidebarCollapsed = fals
   return (
     <section className="claude-desktop-view plugin-desktop-app" aria-label={app.title}>
       <h1 id={titleId} className="sr-only" tabIndex={-1}>{app.title}</h1>
-      {sidebarCollapsed && onExpand && (
-        <div className="desktop-sidebar-reveal">
-          <button
-            className="icon-button"
-            aria-label={tr("展开侧栏")}
-            title={tr("展开侧栏")}
-            onClick={onExpand}
-          >
-            <PanelLeftOpen size={15} />
-          </button>
-        </div>
-      )}
       {!nativeAvailable() && <BrowserUploads requests={appUploads} onStatus={onStatus} />}
       {directoryRequest && status && <ProjectDialog
         key={directoryRequest.id}
