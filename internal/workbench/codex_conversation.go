@@ -133,7 +133,7 @@ func startCodexConversationMode(ctx context.Context, bin, project string, comput
 	args = append(args, codexAppServerArgs(dir, computerUse)...)
 	cmd := exec.CommandContext(life, bin, args...)
 	cmd.Dir = dir
-	cmd.Env = hostbridge.WithoutAppEnv(os.Environ())
+	cmd.Env = codexEnv(os.Environ())
 	cmd.WaitDelay = 2 * time.Second
 	w, err := cmd.StdinPipe()
 	var r io.ReadCloser
@@ -329,4 +329,59 @@ func codexAppServerArgs(dir string, computerUse bool) []string {
 	return append(args,
 		"-c", "features.hooks=false", "-c", "features.plugins="+strconv.FormatBool(computerUse), "-c", "features.memories=false", "-c", "features.apps=false",
 		"-c", `web_search="disabled"`, "app-server", "--listen", "stdio://")
+}
+
+var loopbackNoProxyHosts = []string{"127.0.0.1", "localhost", "::1"}
+
+// Desktop applications launched by the OS often inherit no NO_PROXY variable.
+// Without it, Codex's HTTP client can send a user's local loopback
+// openai_base_url through the system proxy instead of connecting directly.
+func codexEnv(env []string) []string {
+	return codexEnvForOS(env, runtime.GOOS)
+}
+
+func codexEnvForOS(env []string, goos string) []string {
+	base := hostbridge.WithoutAppEnv(env)
+	kept := make([]string, 0, len(base)+2)
+	var entries []string
+	seen := map[string]bool{}
+	wildcard := false
+	add := func(raw string) {
+		for _, part := range strings.Split(raw, ",") {
+			token := strings.TrimSpace(part)
+			if token == "" {
+				continue
+			}
+			if token == "*" {
+				wildcard = true
+			}
+			key := strings.ToLower(token)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			entries = append(entries, token)
+		}
+	}
+	for _, entry := range base {
+		key, val, ok := strings.Cut(entry, "=")
+		if ok && key != "" && strings.EqualFold(key, "NO_PROXY") {
+			add(val)
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	if !wildcard {
+		for _, host := range loopbackNoProxyHosts {
+			if !seen[host] {
+				seen[host] = true
+				entries = append(entries, host)
+			}
+		}
+	}
+	value := strings.Join(entries, ",")
+	if goos == "windows" {
+		return append(kept, "NO_PROXY="+value)
+	}
+	return append(kept, "NO_PROXY="+value, "no_proxy="+value)
 }
