@@ -223,8 +223,8 @@ Windows 主机只选择带可用 IPv4 和默认路由的硬件网卡；VPN、TUN
 | `node.resolve.not-found` | 节点域名没有解析到地址 | 域名是否仍有效，先更新订阅；服务商指定了解析用的 DNS 时填写节点 DNS。 |
 | `node.resolve.unavailable` | 解析节点域名的 DNS 都没有应答 | 本机能否访问“节点域名解析”里的 DoH 地址。 |
 | `node.connect.refused` | 节点端口没有开放 | 节点地址和端口，节点是否已下线。 |
-| `node.connect.timeout` | 节点端口没有应答 | 本机到节点的网络，节点是否已下线。 |
-| `node.connect.unreachable` | 本机没有到节点的路由 | 本机网络；内网或 Tailscale 节点对应的网络是否接通。 |
+| `node.connect.timeout` | 节点端口没有应答 | 本机到节点的网络，节点是否已下线。节点服务器是域名时，提示会说明域名已解析成功、解析到的地址经本机网卡不可达，可在“节点域名解析”中改用能返回可达地址的 DoH。 |
+| `node.connect.unreachable` | 本机没有到节点的路由 | 本机网络；内网或 Tailscale 节点对应的网络是否接通。节点服务器是域名时同上。 |
 | `node.connect.reset` | 连接被对方或途中的设备中断 | 稍后重试或切换节点。 |
 | `node.handshake.reality` | REALITY 认证未通过 | 见下文“VLESS REALITY 握手失败”。 |
 | `node.handshake.ech` | 节点的 ECH 配置不可用或被服务端拒绝 | 向服务商获取有效的 `ech-opts.config`，或关闭该节点的 `ech-opts`。导入时已跳过显式配置中没有任何可用条目（如 `public_name` 为空）的节点。 |

@@ -78,9 +78,11 @@ func TestClassifyDialFailure(t *testing.T) {
 func TestDialFailureRecordSurvivesRedaction(t *testing.T) {
 	for _, rule := range dialFailureRules {
 		for _, hop := range []string{"", RouteHopSingle, RouteHopRelay, RouteHopExit} {
-			want := DialFailure{Stage: rule.stage, Cause: rule.cause, Hop: hop}
-			if got, ok := ParseDialFailure(diagnostics.Redact(want.marker())); !ok || got != want {
-				t.Errorf("%+v was stored as %q", want, diagnostics.Redact(want.marker()))
+			for _, domain := range []bool{false, true} {
+				want := DialFailure{Stage: rule.stage, Cause: rule.cause, Hop: hop, DomainServer: domain}
+				if got, ok := ParseDialFailure(diagnostics.Redact(want.marker())); !ok || got != want {
+					t.Errorf("%+v was stored as %q", want, diagnostics.Redact(want.marker()))
+				}
 			}
 		}
 	}
@@ -100,24 +102,26 @@ func TestCoreLogStreamNamesOnlyTheConfirmedHop(t *testing.T) {
 		want               DialFailure
 	}{
 		{"relay", chain, "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: exit.example.com:8443 connect error: 198.51.100.1:443 connect error: REALITY authentication failed",
-			DialFailure{DialStageHandshake, "reality", RouteHopRelay}},
+			DialFailure{DialStageHandshake, "reality", RouteHopRelay, false}},
 		{"exit", chain, "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: EXIT.example.com:8443 connect error: REALITY authentication failed",
-			DialFailure{DialStageHandshake, "reality", RouteHopExit}},
+			DialFailure{DialStageHandshake, "reality", RouteHopExit, true}},
 		{"relay refused", chain, "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: exit.example.com:8443 connect error: 198.51.100.1:443 connect error: dial tcp 198.51.100.1:443: connect: connection refused",
-			DialFailure{DialStageConnect, "refused", RouteHopRelay}},
+			DialFailure{DialStageConnect, "refused", RouteHopRelay, false}},
 		{"exit closed behind the relay", chain, "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: exit.example.com:8443 connect error: EOF",
-			DialFailure{DialStageHandshake, "closed", RouteHopExit}},
+			DialFailure{DialStageHandshake, "closed", RouteHopExit, true}},
 		{"single", single(`"2001:db8::1"`), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: [2001:db8::1]:443 connect error: REALITY authentication failed",
-			DialFailure{DialStageHandshake, "reality", RouteHopSingle}},
+			DialFailure{DialStageHandshake, "reality", RouteHopSingle, false}},
 		{"single unbound", single("198.51.100.1"), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: 198.51.100.1:443 connect error: dial tcp 198.51.100.1:443: connect: can't assign requested address",
-			DialFailure{DialStageBind, "address-unavailable", RouteHopSingle}},
+			DialFailure{DialStageBind, "address-unavailable", RouteHopSingle, false}},
 		{"shared endpoint", "proxies: [{name: " + relay + ", type: vless, server: 198.51.100.1, port: 443}, {name: " + exit + ", type: vless, server: 198.51.100.1, port: 443, dialer-proxy: " + relay + "}]\nproxy-groups: [{name: CAGE, type: select, proxies: [" + exit + "]}]\n",
 			"[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: 198.51.100.1:443 connect error: 198.51.100.1:443 connect error: REALITY authentication failed",
-			DialFailure{DialStageHandshake, "reality", ""}},
+			DialFailure{DialStageHandshake, "reality", "", false}},
 		{"endpoint outside route", single("198.51.100.1"), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: 192.0.2.9:443 connect error: REALITY authentication failed",
-			DialFailure{DialStageHandshake, "reality", ""}},
+			DialFailure{DialStageHandshake, "reality", "", false}},
+		{"single domain timed out", single("node.example.com"), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: node.example.com:443 connect error: dial tcp 203.0.113.5:443: i/o timeout",
+			DialFailure{DialStageConnect, "timeout", RouteHopSingle, true}},
 		{"no endpoint", single("198.51.100.1"), "REALITY authentication failed",
-			DialFailure{DialStageHandshake, "reality", ""}},
+			DialFailure{DialStageHandshake, "reality", "", false}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			profile := t.TempDir()
@@ -138,7 +142,7 @@ func TestCoreLogStreamNamesOnlyTheConfirmedHop(t *testing.T) {
 			}
 			var failures []DialFailure
 			for _, event := range events {
-				for _, private := range []string{"198.51.100.1", "exit.example.com", "2001:db8::1", "192.0.2.9", relay, exit} {
+				for _, private := range []string{"198.51.100.1", "exit.example.com", "node.example.com", "203.0.113.5", "2001:db8::1", "192.0.2.9", relay, exit} {
 					if strings.Contains(strings.ToLower(event.Message), private) {
 						t.Fatalf("stored core log kept %q: %s", private, event.Message)
 					}
