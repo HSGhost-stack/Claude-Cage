@@ -35,11 +35,67 @@ Issue 按涉及的主机系统带有三个标签：`macOS 主机`、`Windows 主
 
 1. 接受邀请后，将本地基线更新到仓库最新的 `main`。
 2. 为本次贡献创建独立分支，命名为“开始日期-GitHub用户名-工作内容”，例如 `261112-alice-fix-startup`。保留无关的在途改动，提交范围与审核通过的方案保持一致；扩大范围时先在原 Issue 中讨论。
-3. 完成实现并运行与改动相关的检查。涉及共享功能时核对 macOS、Windows 和 Linux；说明实际验证的平台、结果及未验证范围。
+3. 完成实现并运行与改动相关的检查。按[开发约定](#开发约定三平台对齐与防回归)对齐 macOS、Windows 和 Linux，三个平台分别说明是实测、仅 CI 还是未验证。
 4. 推送分支并按 [PR 模板](PULL_REQUEST_TEMPLATE.md) 创建指向 `main` 的 PR，在正文中关联贡献 Issue（例如 `Closes #123`），说明用户可见的变化、验证结果、未验证范围和已知限制。
 5. 根据评审意见更新 PR。通过审查与所需检查后由维护者合入，随后删除已合入的分支并关闭对应 Issue。
 
 源代码、配置、日志和附件中均不得包含密码、令牌、订阅链接等敏感信息。引用第三方代码时注明来源并保留所需许可。
+
+## 开发约定：三平台对齐与防回归
+
+这一节对人和编码 Agent 同样适用。
+
+### 三平台对齐
+
+一个功能在 macOS（Apple Silicon 与 Intel）、Windows、Linux 上的操作方式、结果和性能预期都一致，才算做完。先在 macOS 做完、其他平台以后再补，不算完成。
+
+- **动手前先列落点**：按下面的对应表找出这个功能在三个平台各落在哪些文件，在同一个 PR 里改齐。某个平台确实不适用时，在代码或 `desktop/native-actions.json` 里写明理由；不留空分支，也不让它落进 `default`。
+- **策略放共用层，平台层只做系统调用**：判据、阈值、超时、重试、文案和状态机写在共用的 Go 或 JS 里，平台文件只负责取数和调用系统接口。同一个判断不在 Swift、C#、C 里各写一份。
+- **依赖和运行方式也要对齐**：某个平台用了更旧的依赖版本、多一层脚本宿主或另一种系统接口时，它就是那个平台专属故障的来源，优先消除差异；暂时消除不了的记进下面的「已知差异」。
+- **验证按平台分别如实写**：PR 里三个平台各写一行，取值为实测、仅 CI 或未验证。在一个平台实测通过不能写成已验证。改动落在 Windows 专属路径（安装与更新事务、WHPX 与 QEMU 参数、ConPTY、WebView2 壳、网卡绑定）时，要么上 Windows 真机，要么写明未验证并给出真机步骤。
+- **性能同样要对齐**：改动启动、显示、输入延迟或虚拟机资源时，给出 Windows 上的数字，或写明未测。
+
+自动检查只有两项：三个壳的原生桥动作与清单一致（`node scripts/check-native-actions.mjs`）；三个平台的 CI 都跑全量 Go 测试，平台不适用的测试用 `t.Skip` 写明理由。
+
+#### 三平台对应表
+
+| 功能面 | 共用 | macOS | Windows | Linux |
+| --- | --- | --- | --- | --- |
+| 原生桥动作 | `ui/src/api.js`、`desktop/native-actions.json` | `desktop/Cage.swift` | `desktop/windows/MainWindow.cs` | `desktop/linux/cage-desktop.c` |
+| 菜单与快捷键 | `ui/src/workbench-shortcuts.mjs` | `desktop/Cage.swift` 菜单 | `MainWindow.cs`、`TrayMenu.cs` | `cage-desktop.c` 菜单 |
+| 窗口位置与外观 | — | `desktop/Cage.swift` | `WindowLayout.cs`、`WindowChrome.cs` | `cage-desktop.c` |
+| 输入法与按键转发 | `ui/src/remote-input.js` | `desktop/NativeInput.swift`、`MacKeyboard.swift` | `desktop/windows/NativeInput.cs` | `desktop/linux/native-input.h` |
+| 剪贴板 | `internal/workbench/shared_clipboard.go` | `desktop/Cage.swift` | `desktop/windows/SharedClipboard.cs` | `cage-desktop.c` |
+| 应用更新 | `internal/appupdate`、`cmd/cage/update_native.go` | `desktop/Updates.swift`、`UpdateInstaller.swift` | `AppUpdater.cs`、`UpdateInstaller.cs`、`UpdateRecovery.cs` | `internal/appupdate/package_linux.go` |
+| 安装、卸载与打包 | — | `scripts/build-app.sh`、`package-macos.sh` | `packaging/windows/Cage.nsi`、`installation-files.ps1` | `scripts/build-linux.sh`、`package-linux.sh`、`packaging/linux` |
+| 终端 | `internal/workbench/terminal*.go` | `terminal_unix.go` | `terminal_windows.go`（ConPTY） | `terminal_unix.go` |
+| 打开本机文件、通知与询问 | `internal/workbench/desktop_file_open.go`、`internal/desktop` | `desktop_file_open_unix.go` | `desktop_file_open_windows.go` | `desktop_file_open_unix.go` |
+| 宿主资源度量 | `internal/cage/resources.go` | `internal/host/memory_darwin.go` | `memory_windows.go` | `memory_linux.go` |
+| 代理核心的网卡与路由 | `internal/managedproxy/interface.go` | `platform_other.go` | `platform_windows.go`、`physical_interface_windows.go` | `platform_linux.go`、`interface_linux.go` |
+| 虚拟机驱动 | `internal/vm`、`third_party/lima/pkg/driver/qemu` | vz（Apple Silicon）、QEMU + HVF（Intel） | QEMU + WHPX（`cpu_windows_amd64.go`） | QEMU + KVM |
+| CI | `.github/workflows/ci.yml` | `macos-build.yml` | `windows-build.yml`、`scripts/ci-windows-build.ps1` | `linux-build.yml` |
+
+新增一个按平台分叉的功能面时，在表里加一行。
+
+#### 已知差异
+
+这些差异目前还在，改动相关代码时要按差异分别验证；消除一项就删掉一行。
+
+- Windows 的安装与更新事务由 PowerShell 脚本执行，macOS 由 Swift 更新器完成，Linux 交给包管理器。只有 Windows 有持久的安装回执。
+- Windows 随包的 QEMU 版本低于 `host` CPU 型号的要求，客机 CPU 用 `qemu64` 加手工特性白名单；Intel Mac 与 Linux 直接透传宿主 CPU。
+- 主机到客机的 SSH，macOS（vz）走 vsock，Windows 与 Linux 走 QEMU 的用户态网络。
+- 代理核心绑定网卡时，三个平台用的系统接口不同（`IP_BOUND_IF`、`IP_UNICAST_IF`、`SO_BINDTODEVICE`），同一份 `interface-name` 配置的行为不完全相同。
+- Windows 的终端经系统 ConPTY 转一层，macOS 与 Linux 的 PTY 原样透传字节。
+
+### 防回归与防漂移
+
+- **修 bug 带一条测试**：修复前失败、修复后通过，断言用户能看到的行为，不断言实现细节。
+- **跨模块的约定写成代码**：一方依赖另一方返回的错误类型或数据形状时，用双方共用的判定函数表达，并有一条用真实产出值的交界测试；两端各自打桩不算。在已有判断之前新增提前返回时，先看后面的分支依赖什么。
+- **一个概念一份实现**：发现同一件事有第二份实现时合并它，不抄第三份。新增导入格式、重试、独占、清理等逻辑前，先找已有的那一份。
+- **收尾路径和正路径一起写**：新增常驻进程、锁、回执或其他会留下的状态时，写清被中断后由谁清理，并测试「被打断后它消失或能自愈」。
+- **测试不把缺口当规格**：断言已知限制时注明限制和 Issue 号，后人才知道它可以改。
+- **改共用的常量、超时和默认值前查全部调用方。**
+- **不过度防御**：不为没有观察到的失败加重试、看门狗、开关或兜底分支。联网门禁的规则只有一条：确定性失败立即关闸，暂时性失败在现有许可内重试，分类只在一处定义。
 
 ## 工作台构建
 
