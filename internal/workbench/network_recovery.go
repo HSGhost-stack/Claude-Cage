@@ -18,7 +18,15 @@ type networkRecovery struct {
 	Next                 time.Time
 	Attempts             int
 	pressureLogged       bool
+	// pressureSince is when memory pressure first postponed this attempt.
+	pressureSince time.Time
 }
+
+// networkRecoveryPressureLimit bounds how long memory pressure postpones one
+// recheck attempt: no longer than the longest regular retry interval. A host
+// signal that stays set for hours, as the Windows free-memory ratio does with
+// a running VM, then delays the recheck instead of preventing it.
+const networkRecoveryPressureLimit = 5 * time.Minute
 
 // Called with s.mu held. Reuse the ordinary network status text on every
 // platform; no independent timer or cached permission is introduced.
@@ -98,17 +106,27 @@ func (s *Server) recoverNetwork() {
 	resources, err := cage.ReadResourceStatus(s.instanceDir())
 	guestPressure := resources.Pressure && time.Since(resources.ObservedAt) <= 10*time.Second
 	if err == nil && (guestPressure || resources.HostPressure) {
-		timing.result = "memory_pressure"
 		s.mu.Lock()
-		logWait := s.recovery == r && !r.pressureLogged
-		if logWait {
+		current := s.recovery == r
+		logWait, waited := false, time.Duration(0)
+		if current {
+			logWait = !r.pressureLogged
 			s.recovery.pressureLogged = true
+			if r.pressureSince.IsZero() {
+				s.recovery.pressureSince = time.Now()
+			}
+			waited = time.Since(s.recovery.pressureSince)
+			r = s.recovery
 		}
 		s.mu.Unlock()
-		if logWait {
-			diagnostics.Log("info", "network", fmt.Sprintf("automatic recheck waiting for memory pressure to subside (guest=%t, host=%t)", guestPressure, resources.HostPressure))
+		if !current || waited < networkRecoveryPressureLimit {
+			timing.result = "memory_pressure"
+			if logWait {
+				diagnostics.Log("info", "network", fmt.Sprintf("automatic recheck waiting for memory pressure to subside (guest=%t, host=%t)", guestPressure, resources.HostPressure))
+			}
+			return
 		}
-		return
+		diagnostics.Log("info", "network", fmt.Sprintf("automatic recheck no longer waits for memory pressure after %s (guest=%t, host=%t)", waited.Round(time.Second), guestPressure, resources.HostPressure))
 	}
 	_, _ = s.submitJob("network-recovery", func() error { return s.runNetworkRecovery(r, s.runSafetyCheck) })
 }
@@ -187,6 +205,7 @@ func (s *Server) finishNetworkRecovery(expected networkRecovery, err error) erro
 	delay := time.Duration(min(300, 15<<min(s.recovery.Attempts, 5))) * time.Second
 	s.recovery.Next = time.Now().Add(delay)
 	s.recovery.pressureLogged = false
+	s.recovery.pressureSince = time.Time{}
 	// Show the latest full-check failure rather than the initial monitoring
 	// error, which may describe a different missing sample by this point.
 	s.safety.monitorError = diagnostics.Redact(usererror.Display("自动完整重检", err, "等待下一次重检；仍失败时导出诊断包。").Error())

@@ -167,6 +167,42 @@ func TestNetworkRecoveryAdmissionRequiresObservedPressureToDefer(t *testing.T) {
 	}
 }
 
+// A pressure signal that never clears, as the Windows free-memory ratio does
+// with a running VM, postpones a recheck for a bounded time only.
+func TestNetworkRecoveryPressureDeferralIsBounded(t *testing.T) {
+	s, gate := failedMonitoringServer(t)
+	s.recovery.Next = time.Now().Add(-time.Second)
+	status := cage.ResourceStatus{Version: 1, UpdatedAt: time.Now(), HostPressure: true}
+	if err := writePrivate(filepath.Join(s.instanceDir(), "cage-resources.json"), status); err != nil {
+		t.Fatal(err)
+	}
+	admitted := func() bool {
+		s.op.Lock()
+		defer s.op.Unlock()
+		s.recoverNetwork()
+		job := s.jobs.snapshot()
+		if job.Running {
+			s.jobs.cancelRunning()
+		}
+		return job.Running && job.Kind == "network-recovery"
+	}
+	if admitted() || s.recovery.pressureSince.IsZero() {
+		t.Fatalf("fresh pressure must postpone the recheck: %+v", s.recovery)
+	}
+	// Later ticks keep the first postponement time.
+	first := s.recovery.pressureSince
+	if admitted() || !s.recovery.pressureSince.Equal(first) {
+		t.Fatalf("pressure within the limit must keep postponing from the first tick: %+v", s.recovery)
+	}
+	s.mu.Lock()
+	s.recovery.pressureSince = time.Now().Add(-networkRecoveryPressureLimit)
+	s.mu.Unlock()
+	if !admitted() || gate.Status().Mode != cage.GateClosed {
+		t.Fatal("pressure past the limit must no longer postpone the recheck, and admission alone must not open the gate")
+	}
+	s.jobs.close()
+}
+
 func failedMonitoringServer(t *testing.T) (*Server, *cage.EgressGate) {
 	s, gate := grantedToolUpdateServer(t)
 	s.setJobForTest(Job{})
