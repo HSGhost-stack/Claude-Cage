@@ -171,6 +171,9 @@ func TestExitProbeReportsTheStepTheCoreStoppedAt(t *testing.T) {
 				t.Fatalf("got ip=%q err=%v", ip, err)
 			}
 			code := "node." + tc.stage + "." + tc.cause
+			if retry := errors.Is(err, context.DeadlineExceeded); retry != (tc.cause == "timeout") {
+				t.Fatalf("%s: monitor timeout retry = %t", code, retry)
+			}
 			if usererror.Code(err) != code {
 				t.Fatalf("code = %q, want %q", usererror.Code(err), code)
 			}
@@ -190,6 +193,37 @@ func TestExitProbeReportsTheStepTheCoreStoppedAt(t *testing.T) {
 			}
 			if reason := diagnosticProbeReason(err); reason != tc.reason {
 				t.Fatalf("diagnostic reason = %q", reason)
+			}
+		})
+	}
+}
+
+func TestExitProbeDoesNotDeferAfterAConnectionClosedOrTheCoreLoggedARejection(t *testing.T) {
+	for _, mixedLogs := range []bool{false, true} {
+		name := "one probe closed"
+		if mixedLogs {
+			name = "one node rejection"
+		}
+		t.Run(name, func(t *testing.T) {
+			store := useDiagnosticStore(t)
+			var once sync.Once
+			services := stallingTLSServices(t, func() {
+				once.Do(func() {
+					timeout := dialFailureRecord(managedproxy.DialStageHandshake, "timeout", "")
+					_ = store.Record("warn", "proxy", timeout)
+					if mixedLogs {
+						_ = store.Record("warn", "proxy", dialFailureRecord(managedproxy.DialStageHandshake, "rejected", ""))
+						_ = store.Record("warn", "proxy", timeout)
+					}
+				})
+			})
+			if !mixedLogs {
+				closed, _ := closingServices(t)
+				services = append(services, closed...)
+			}
+			_, err := probeExitIPServices(context.Background(), &http.Client{Timeout: 150 * time.Millisecond}, services, time.Minute, "")
+			if usererror.Code(err) != "node.handshake.timeout" || errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expected a node timeout diagnosis with immediate gate closure, got %v", err)
 			}
 		})
 	}

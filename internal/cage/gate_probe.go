@@ -237,8 +237,8 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return "", usererror.Wrap("通过所选代理查询出口 IP", ctx.Err(), "外网保持关闭。")
 	}
-	failure, logged := coreDialFailure(probeStarted)
-	if logged && allHandshakeUnanswered {
+	failure, onlyCoreTimeouts := coreDialFailure(probeStarted)
+	if failure != nil && allHandshakeUnanswered {
 		// The core never reached the node, so the tunnel carried nothing to a
 		// target site: the timeout or EOF each service saw in its handshake is
 		// a consequence, and what they suggest would not help. The core log is
@@ -247,7 +247,7 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		if selected, _ := ctx.Value(selectedRouteProbe{}).(bool); !selected {
 			failure.Hop = ""
 		}
-		return "", dialFailureError(failure, reported, "外网保持关闭。")
+		return "", dialFailureError(failure, reported, "外网保持关闭。", allTimedOut && onlyCoreTimeouts)
 	}
 	if allSchemeMismatch {
 		// A plain HTTP answer proves the node is reachable, so the
@@ -269,7 +269,7 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		// connectivity address has a handshake problem.
 		if reachability != "" && ctx.Err() == nil {
 			if reached, _ := proxyReaches(ctx, client, reachability); !reached {
-				if diagnostics.Default() != nil && !logged {
+				if diagnostics.Default() != nil && failure == nil {
 					// The core logs every node it cannot reach, and it logged
 					// none during this probe: the node most likely took the
 					// connection and closed it without carrying anything.
@@ -313,24 +313,29 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 // coreDialFailure returns why the managed proxy core could not reach a node
 // since the probe started: the failure it logged most often, the earliest one
 // among equals, and its hop when every record of it names the same one.
-func coreDialFailure(since time.Time) (managedproxy.DialFailure, bool) {
+// onlyTimeouts requires every classified failure in that window to be a timeout.
+func coreDialFailure(since time.Time) (failure *managedproxy.DialFailure, onlyTimeouts bool) {
 	store := diagnostics.Default()
 	if store == nil {
-		return managedproxy.DialFailure{}, false
+		return nil, false
 	}
 	events, err := store.EventsSince(since, "proxy")
 	if err != nil {
-		return managedproxy.DialFailure{}, false
+		return nil, false
 	}
 	type kind struct{ stage, cause string }
 	counts, hops := map[kind]int{}, map[kind]map[string]bool{}
 	var most kind
+	onlyTimeouts = true
 	for _, event := range events {
 		failure, ok := managedproxy.ParseDialFailure(event.Message)
 		if !ok {
 			continue
 		}
 		k := kind{failure.Stage, failure.Cause}
+		if failure.Cause != "timeout" {
+			onlyTimeouts = false
+		}
 		if hops[k] == nil {
 			hops[k] = map[string]bool{}
 		}
@@ -341,22 +346,22 @@ func coreDialFailure(since time.Time) (managedproxy.DialFailure, bool) {
 		}
 	}
 	if counts[most] == 0 {
-		return managedproxy.DialFailure{}, false
+		return nil, false
 	}
-	failure := managedproxy.DialFailure{Stage: most.stage, Cause: most.cause}
+	failure = &managedproxy.DialFailure{Stage: most.stage, Cause: most.cause}
 	if len(hops[most]) == 1 {
 		for hop := range hops[most] {
 			failure.Hop = hop
 		}
 	}
-	return failure, true
+	return failure, onlyTimeouts
 }
 
 // dialFailureError says at which step the core was stopped, in the words of
 // that step: what to check differs for each, and none of them is helped by
 // what a failed handshake with the target site would suggest. closed ends the
 // message with what the failure means for the check that met it.
-func dialFailureError(failure managedproxy.DialFailure, reported []string, closed string) error {
+func dialFailureError(failure *managedproxy.DialFailure, reported []string, closed string, probeTimedOut bool) error {
 	node := "代理节点"
 	switch failure.Hop {
 	case managedproxy.RouteHopSingle:
@@ -440,6 +445,11 @@ func dialFailureError(failure managedproxy.DialFailure, reported []string, close
 	}
 	if len(reported) > 0 {
 		reason += "；" + strings.Join(reported, "；")
+	}
+	if probeTimedOut {
+		// The live monitor may retry within its existing lease. Keep the
+		// diagnostic code and message specific to the node.
+		cause = errors.Join(cause, context.DeadlineExceeded)
 	}
 	return usererror.Coded("node."+failure.Stage+"."+failure.Cause, action, reason, next, cause)
 }
@@ -788,10 +798,10 @@ func diagnosticProbeReason(err error) string {
 		return "tls_timeout"
 	case errors.Is(err, ErrTLSHandshakeFailed):
 		return "tls_handshake"
-	case errors.Is(err, ErrExitProbeTimeout), errors.Is(err, context.DeadlineExceeded):
-		return "timeout"
 	case errors.Is(err, ErrProxyConnectFailed):
 		return "proxy_connect"
+	case errors.Is(err, ErrExitProbeTimeout), errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
 	default:
 		return "probe_failed"
 	}
