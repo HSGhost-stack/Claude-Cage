@@ -2,13 +2,14 @@ diff --git a/pkg/driver/qemu/qemu.go b/pkg/driver/qemu/qemu.go
 index bf55ddb..2dba8c5 100644
 --- a/pkg/driver/qemu/qemu.go
 +++ b/pkg/driver/qemu/qemu.go
-@@ -525,6 +525,10 @@ func Cmdline(ctx context.Context, cfg Config) (exe string, args []string, err er
+@@ -525,6 +525,11 @@ func Cmdline(ctx context.Context, cfg Config) (exe string, args []string, err er
  	}
  	memBytes = adjustMemBytesDarwinARM64HVF(memBytes, accel)
  	args = appendArgsIfNoConflict(args, "-m", strconv.Itoa(int(memBytes>>20)))
 +	// A balloon returns guest pages to the host without restarting the VM.
++	// Free page reporting also returns the pages the guest has freed.
 +	if *y.OS == limatype.LINUX {
-+		args = append(args, "-device", "virtio-balloon")
++		args = append(args, "-device", "virtio-balloon,free-page-reporting=on")
 +	}
  
  	if *y.MountType == limatype.VIRTIOFS {

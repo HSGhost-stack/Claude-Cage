@@ -546,8 +546,9 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 	memBytes = adjustMemBytesDarwinARM64HVF(memBytes, accel)
 	args = appendArgsIfNoConflict(args, "-m", strconv.Itoa(int(memBytes>>20)))
 	// A balloon returns guest pages to the host without restarting the VM.
+	// Free page reporting also returns the pages the guest has freed.
 	if *y.OS == limatype.LINUX {
-		args = append(args, "-device", "virtio-balloon")
+		args = append(args, "-device", "virtio-balloon,free-page-reporting=on")
 	}
 
 	if *y.MountType == limatype.VIRTIOFS {
