@@ -68,13 +68,13 @@ func controllerRequestBudget(path string) time.Duration {
 func openController(profile string) (*controllerClient, error) {
 	path := filepath.Join(profile, "control.json")
 	if err := host.CheckPrivateFile(path); err != nil {
-		if os.IsNotExist(err) {
+		if os.IsNotExist(err) || controlRecordBusy(err) {
 			return nil, errControllerUnavailable
 		}
 		return nil, err
 	}
 	b, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+	if os.IsNotExist(err) || controlRecordBusy(err) {
 		return nil, errControllerUnavailable
 	}
 	if err != nil {
