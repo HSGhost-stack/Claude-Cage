@@ -1078,6 +1078,7 @@
   "无法读取头像图片": "No se puede leer la imagen de avatar",
   "无法读取或写入所选存储目录，请在当前页面选择有权限的本地文件夹后重试，已有数据已保留": "No se puede leer ni escribir en el directorio de almacenamiento seleccionado; elija en esta página una carpeta local con los permisos necesarios y vuelva a intentarlo. Los datos existentes se han conservado",
   "无法读取本地账户，请检查配置目录": "No se puede leer la cuenta local; revise el directorio de configuración",
+  "无法读取环境目录": "No se puede leer el directorio del entorno",
   "无法读取项目列表，请检查项目配置": "No se puede leer la lista de proyectos; revise la configuración de proyectos",
   "无法调整浏览器分屏。请确认环境组件已更新，两个网页属于同一浏览器配置，且客机 Chromium 为 155 或更高版本。": "No se puede ajustar la vista dividida del navegador. Confirme que los componentes del entorno están actualizados, que ambas páginas pertenecen al mismo perfil del navegador y que el Chromium del sistema invitado es la versión 155 o posterior.",
   "无痕": " de incógnito",

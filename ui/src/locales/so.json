@@ -1077,6 +1077,7 @@
   "无法读取头像图片": "Sawirka avatar-ka lama akhrin karo",
   "无法读取或写入所选存储目录，请在当前页面选择有权限的本地文件夹后重试，已有数据已保留": "Hagaha kaydinta ee la doortay lama akhrin karo ama wax laguma qori karo. Fadlan boggan ka dooro gal maxalli ah oo leh oggolaansho kadibna isku day mar kale; xogta jirta waa la hayaa",
   "无法读取本地账户，请检查配置目录": "Akoonka maxalliga ah lama akhrin karo, fadlan hubi hagaha habaynta",
+  "无法读取环境目录": "Hagaha deegaanka lama akhrin karo",
   "无法读取项目列表，请检查项目配置": "Liiska mashaariicda lama akhrin karo, fadlan hubi habaynta mashruuca",
   "无法调整浏览器分屏。请确认环境组件已更新，两个网页属于同一浏览器配置，且客机 Chromium 为 155 或更高版本。": "Kala-qaybinta shaashadda browser-ka lama hagaajin karo. Fadlan xaqiiji in qaybaha deegaanka la cusboonaysiiyay, labada bogba ay ka tirsan yihiin isla habaynta browser-ka, iyo in Chromium-ka nidaamka martida uu yahay nooca 155 ama ka sarreeya.",
   "无痕": "Qarsoodi",
