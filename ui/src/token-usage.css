@@ -60,9 +60,11 @@
 .token-trend { margin-top: 32px; }
 .token-controls-section { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line-subtle); display: grid; gap: 12px; }
 .token-controls-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 16px; }
-.token-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: start; flex: 1; min-width: 0; }
-.token-filters label { display: flex; flex-direction: column; gap: 6px; min-width: 118px; max-width: 100%; font-size: .786rem; color: var(--muted); }
-.token-filters .inline-select-trigger { min-height: 34px; height: 34px; min-width: 118px; max-width: 240px; text-align: start; font-size: .857rem; }
+.token-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: start; flex: 1 1 320px; min-width: 0; }
+/* Each filter keeps its width whatever is selected: a longer name would
+   otherwise wrap the row and push the content below down. */
+.token-filters label { display: flex; flex-direction: column; gap: 6px; flex: 1 1 118px; min-width: 0; max-width: 240px; font-size: .786rem; color: var(--muted); }
+.token-filters .inline-select-trigger { min-height: 34px; height: 34px; min-width: 0; width: 100%; max-width: none; text-align: start; font-size: .857rem; }
 .token-breakdown { margin-top: 28px; }
 .token-breakdown table { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: .929rem; font-variant-numeric: tabular-nums; }
 .token-breakdown th, .token-breakdown td { padding: 11px 0; border-bottom: 1px solid var(--line-subtle); text-align: end; vertical-align: middle; }
@@ -105,8 +107,8 @@
   .token-page-heading, .token-section-heading { flex-wrap: wrap; }
   .token-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 8px; }
   .token-totals > div:nth-child(odd)::before { display: none; }
-  .token-filters { gap: 10px; }
-  .token-filters label { flex: 1 1 118px; }
+  .token-filters { gap: 10px; flex-basis: auto; }
+  .token-filters label { max-width: none; }
   .token-trend .token-section-heading { align-items: flex-start; }
 }
 /* While loading, hold roughly the height of the loaded totals, calendar and
