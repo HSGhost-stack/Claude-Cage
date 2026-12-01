@@ -146,14 +146,17 @@ code, pre, kbd, samp {
 .safety-summary > div {
   flex: 1;
 }
+/* Shield, heading and button share the heading's line: the line is as tall as
+   the button, and the shield sits 2px low because CJK text does too. */
 .safety-summary h3 {
   color: var(--strong);
   font-size: 1.1429rem;
-  margin: 0 0 5px;
+  line-height: 29px;
+  margin: 0;
 }
 .safety-summary p {
   font-size: 0.9286rem;
-  margin: 0;
+  margin: 5px 0 0;
   line-height: 1.6;
 }
 .safety-section-heading {
