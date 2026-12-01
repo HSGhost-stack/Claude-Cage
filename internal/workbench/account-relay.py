@@ -9,7 +9,14 @@ import sys
 
 UPSTREAM = sys.argv[1]
 LOGIN_SOCKET = sys.argv[2]
-STDIN_AUTH = len(sys.argv) > 3 and sys.argv[3] == "--stdin-auth"
+FLAGS = sys.argv[3:]
+STDIN_AUTH = "--stdin-auth" in FLAGS
+# --tools-port=N: the tools' port. Programs here reach the tools at
+# 127.0.0.1:N as everywhere else; the namespace's loopback is its own, so
+# those connections go to tools.sock beside the login socket, which
+# account-tools-forward.py carries to the environment's own loopback.
+TOOLS_PORT = next((int(f.split("=", 1)[1]) for f in FLAGS if f.startswith("--tools-port=")), 0)
+TOOLS_SOCKET = os.path.join(os.path.dirname(LOGIN_SOCKET), "tools.sock")
 AUTH_HEADER = b""
 MAX_DNS = 65535
 slots = asyncio.Semaphore(96)
@@ -103,6 +110,22 @@ async def browser_connect(reader, writer):
         writer.close()
 
 
+async def tools(reader, writer):
+    remote = None
+    try:
+        if slots.locked():
+            return
+        async with slots:
+            incoming, remote = await asyncio.open_unix_connection(TOOLS_SOCKET)
+            await pipe_pair(reader, writer, incoming, remote)
+    except (OSError, ValueError, asyncio.IncompleteReadError):
+        pass
+    finally:
+        if remote:
+            remote.close()
+        writer.close()
+
+
 async def tcp(reader, writer):
     remote = None
     try:
@@ -188,6 +211,8 @@ async def main():
         await asyncio.start_server(dns_tcp, "127.0.0.1", 53),
         await asyncio.start_server(tcp, "127.0.0.1", 15301),
     ]
+    if TOOLS_PORT:
+        servers.append(await asyncio.start_server(tools, "127.0.0.1", TOOLS_PORT))
     os.chmod(LOGIN_SOCKET, 0o660)
     ended = asyncio.Event()
 
