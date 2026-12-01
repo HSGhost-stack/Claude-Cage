@@ -171,7 +171,7 @@ func TestExitProbeReportsTheStepTheCoreStoppedAt(t *testing.T) {
 				t.Fatalf("got ip=%q err=%v", ip, err)
 			}
 			code := "node." + tc.stage + "." + tc.cause
-			if retry := errors.Is(err, context.DeadlineExceeded); retry != (tc.cause == "timeout") {
+			if retry := ExitProbeTransient(err); retry != (tc.cause == "timeout") {
 				t.Fatalf("%s: monitor timeout retry = %t", code, retry)
 			}
 			if usererror.Code(err) != code {
@@ -222,7 +222,7 @@ func TestExitProbeDoesNotDeferAfterAConnectionClosedOrTheCoreLoggedARejection(t 
 				services = append(services, closed...)
 			}
 			_, err := probeExitIPServices(context.Background(), &http.Client{Timeout: 150 * time.Millisecond}, services, time.Minute, "")
-			if usererror.Code(err) != "node.handshake.timeout" || errors.Is(err, context.DeadlineExceeded) {
+			if usererror.Code(err) != "node.handshake.timeout" || ExitProbeTransient(err) {
 				t.Fatalf("expected a node timeout diagnosis with immediate gate closure, got %v", err)
 			}
 		})

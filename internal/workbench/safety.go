@@ -1173,7 +1173,7 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 		ip, err = probe(ctx, cfg)
 		timing.stage("exit_ip")
 		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && s.deferTimedOutExitProbe(ctx, client, state) {
+			if cage.ExitProbeTransient(err) && ctx.Err() == nil && s.deferTimedOutExitProbe(ctx, client, state) {
 				timing.result = "exit_timeout_retry"
 				return
 			}
