@@ -23,7 +23,7 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { _, _, _ = c.ReadMessage(); cancel() }()
-	selection, selectErr := s.cliDefaultAccount("")
+	selection, selectErr := s.cliDefaultAccount(ctx, "")
 	var loginID string
 	if errors.Is(selectErr, errClaudeNeedsLogin) {
 		id, err := s.cliPinnedAccount()

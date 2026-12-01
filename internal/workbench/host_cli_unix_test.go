@@ -376,7 +376,7 @@ func TestHostCLIOfficialExecutable(t *testing.T) {
 	if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{other, sarah}}); err != nil {
 		t.Fatal(err)
 	}
-	if next, err := s.cliDefaultAccount(project); err != nil || next.ID != other.ID {
+	if next, err := s.cliDefaultAccount(context.Background(), project); err != nil || next.ID != other.ID {
 		t.Fatalf("single-use account changed the project's automatic selection: %+v, %v", next, err)
 	}
 	s.account.lock()

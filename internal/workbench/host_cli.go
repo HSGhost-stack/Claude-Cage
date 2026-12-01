@@ -172,7 +172,7 @@ func (s *Server) hostCLIHistoryAccount(ctx context.Context, args []string, proje
 	value, resume := cliOption(args, "--resume", "-r")
 	_, cont := cliOption(args, "--continue", "-c")
 	if !resume && !cont {
-		return s.cliDefaultAccount(project)
+		return s.cliDefaultAccount(ctx, project)
 	}
 	s.claudeAccounts.mu.Lock()
 	list, err := s.loadClaudeAccounts()
@@ -236,7 +236,7 @@ func (s *Server) hostCLIHistoryAccount(ctx context.Context, args []string, proje
 	if resume && validCLIUUID(value) && len(list.Accounts) > 1 {
 		return claudeSelection{}, errors.New("未能确认原会话的账号，请使用 cage account run 指定原账号")
 	}
-	return s.cliDefaultAccount(project)
+	return s.cliDefaultAccount(ctx, project)
 }
 
 type hostCLIProcess struct {

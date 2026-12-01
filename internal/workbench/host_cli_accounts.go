@@ -209,7 +209,7 @@ func (s *Server) cliAccountCommand(ctx context.Context, c *hostCLIConn, in hostC
 	return c.event(hostCLIEvent{Type: "exit"})
 }
 
-func (s *Server) cliDefaultAccount(project string) (claudeSelection, error) {
+func (s *Server) cliDefaultAccount(ctx context.Context, project string) (claudeSelection, error) {
 	id, err := s.cliPinnedAccount()
 	if err != nil {
 		return claudeSelection{}, err
@@ -219,7 +219,8 @@ func (s *Server) cliDefaultAccount(project string) (claudeSelection, error) {
 		return selection, err
 	}
 	// A single account registered by the desktop is not automatically
-	// enrolled in scheduling. It is still the user's only CLI identity.
+	// enrolled in scheduling. It is still the user's only CLI identity, and
+	// its configuration stays where keepsDefaultConfig places it.
 	list, readErr := s.cliAccountRoster()
 	if readErr != nil {
 		return selection, readErr
@@ -227,6 +228,12 @@ func (s *Server) cliDefaultAccount(project string) (claudeSelection, error) {
 	if len(list.Accounts) == 1 {
 		a := list.Accounts[0]
 		if !a.Enabled && a.Status == "ready" && !a.CodeUnlinked {
+			if a.guestID() != "default" {
+				// An unreadable default directory leaves the account's own one.
+				if reading, _, err := s.inspectClaudeDefault(ctx, true); err == nil && a.keepsDefaultConfig(reading.subject()) {
+					return claudeSelection{ID: a.ID, GuestID: "default", Subject: a.subject()}, nil
+				}
+			}
 			return s.selectClaudeAccount(a.ID, false, project)
 		}
 	}
