@@ -626,7 +626,8 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
         return false;
       }
       if (key === "v") {
-        if (!nativeAvailable()) return true;
+        // Native paste events may be absent when the shortcut key is non-Latin.
+        if (!nativeAvailable() && event.key.toLowerCase() === "v") return true;
         event.preventDefault();
         receive(readClipboardContent());
         return false;
