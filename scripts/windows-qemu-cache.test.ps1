@@ -87,6 +87,64 @@ try {
     if ((Get-WindowsCompilerPreflightError @diagnostic -SystemZlib $true) -like '*zlib1.dll*') {
         throw 'An unrelated compiler error should not be attributed to a system DLL.'
     }
+    $environmentChecked = ''
+    if ($IsWindows -and $env:CAGE_MSYS2_ROOT) {
+        # Issue #1370: the native compiler check must receive caller CC and CXX
+        # exactly as set, whether or not MSYS2's path heuristic would rewrite them.
+        $msys = [IO.Path]::GetFullPath($env:CAGE_MSYS2_ROOT)
+        $uclib = Join-Path $msys 'ucrt64/bin'
+        $bin = ($uclib -replace '\\', '/') + '/'
+        $stage = Join-Path $root 'preflight'
+        [void][IO.Directory]::CreateDirectory($stage)
+        $recorder = Join-Path $stage 'record-compiler.py'
+        @'
+import json, os, subprocess, sys
+from pathlib import Path
+variable, *arguments = sys.argv[1:]
+seen = {name: os.environ.get(name) for name in (variable, "CAGE_TEST_KEEP", "CCACHE_DIR")}
+Path(sys.argv[0]).with_name(f"{variable}.json").write_text(json.dumps(seen), encoding="utf-8")
+compiler = Path(sys.executable).with_name("g++.exe" if variable == "CXX" else "gcc.exe")
+sys.exit(subprocess.call([str(compiler), *arguments]))
+'@ | Set-Content -LiteralPath $recorder -Encoding ascii
+        # CC: drive-qualified path with native quoting and backslashes. CXX: a valid
+        # current-drive root path (/msys64/...), which MSYS2 would otherwise
+        # rewrite into a missing file; bash therefore starts on the MSYS2 drive.
+        $expected = @{
+            CC = "`"$(Join-Path $uclib 'python.exe')`" `"$recorder`" CC -B$bin"
+            CXX = "$($bin.Substring(2))python.exe `"$($recorder -replace '\\', '/')`" CXX -B$bin"
+        }
+        $saved = @{}
+        foreach ($name in @('CC', 'CXX', 'CCACHE_DIR', 'CAGE_TEST_KEEP', 'MSYS2_ENV_CONV_EXCL', 'MSYSTEM', 'PATH')) {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
+        Push-Location -LiteralPath $msys
+        try {
+            $env:CC = $expected.CC
+            $env:CXX = $expected.CXX
+            $env:CCACHE_DIR = $env:CAGE_TEST_KEEP = '/usr'
+            $env:MSYS2_ENV_CONV_EXCL = 'CAGE_TEST_KEEP='
+            $env:MSYSTEM = 'UCRT64'
+            $env:PATH = "$uclib;$(Join-Path $msys 'usr/bin');$($saved.PATH)"
+            $preflight = & {
+                $ErrorActionPreference = 'Continue'
+                $output = & (Join-Path $msys 'usr/bin/bash.exe') --noprofile --norc (Join-Path $PSScriptRoot 'build-qemu-windows.sh') preflight $stage 2>&1 | ForEach-Object { "$_" }
+                @{ Exit = $LASTEXITCODE; Output = $output -join "`n" }
+            }
+        } finally {
+            Pop-Location
+            foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+        }
+        if ($preflight.Exit -ne 0) { throw "The QEMU compiler preflight rejected caller CC and CXX:`n$($preflight.Output)" }
+        foreach ($variable in @('CC', 'CXX')) {
+            $seen = Get-Content -LiteralPath (Join-Path $stage "$variable.json") -Raw | ConvertFrom-Json
+            if ($seen.$variable -cne $expected[$variable]) { throw "The native compiler check received a rewritten $variable`: $($seen.$variable)" }
+        }
+        if ($seen.CAGE_TEST_KEEP -cne '/usr') { throw "The caller's MSYS2_ENV_CONV_EXCL entries were dropped." }
+        if ($seen.CCACHE_DIR -ceq '/usr') { throw 'Only CC and CXX may skip MSYS2 path conversion, but CCACHE_DIR did too.' }
+        $environmentChecked = ' and environment'
+    } else {
+        Write-Warning 'Skipping the MSYS2 compiler environment check: run on Windows with CAGE_MSYS2_ROOT set.'
+    }
     $downloads = Join-Path $root 'downloads'
     $script:downloadContent = 'truncated payload'
     # Exercise the built-in download path offline: without Node on the lookup,
@@ -182,5 +240,5 @@ try {
             throw 'Get-VerifiedDependency did not fall back to Invoke-WebRequest after shared downloader failure.'
         }
     }
-    Write-Output 'PASS: QEMU cache locking, rollback, interrupted rebuild recovery, custom output ownership, compiler preflight diagnosis, dependency retry, and GitHub mirror downloads.'
+    Write-Output "PASS: QEMU cache locking, rollback, interrupted rebuild recovery, custom output ownership, compiler preflight diagnosis$environmentChecked, dependency retry, and GitHub mirror downloads."
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }
