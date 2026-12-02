@@ -310,9 +310,10 @@ func TestClaudeNativeCacheUsesGuestArchitectureAndIntegrity(t *testing.T) {
 				packageName = "claude-code-linux-x64"
 			}
 			commands := map[string]string{
-				"dpkg":   "#!/bin/sh\nif [ \"$1\" = --print-architecture ]; then echo \"$TEST_ARCH\"; else exit 1; fi\n",
-				"claude": "#!/bin/sh\necho 1.0.0\n",
-				"flock":  "#!/bin/sh\nexit 0\n",
+				"dpkg":       "#!/bin/sh\nif [ \"$1\" = --print-architecture ]; then echo \"$TEST_ARCH\"; else exit 1; fi\n",
+				"claude":     "#!/bin/sh\necho 1.0.0\n",
+				"npm-claude": "#!/bin/sh\necho '9.8.7 (Claude Code)'\n",
+				"flock":      "#!/bin/sh\nexit 0\n",
 				"curl": `#!/bin/sh
 for arg in "$@"; do [ "$arg" != --head ] || exit 0; done
 while [ "$#" -gt 0 ]; do
@@ -347,6 +348,7 @@ install)
   test -f "$HOME/cached" || exit 94
   test "$3" = --prefix && test "$4" = "$HOME/.local" && test "$5" = --global || exit 97
   test "$6" = '@anthropic-ai/claude-code@9.8.7' || exit 97
+  mkdir -p "$4/bin" && cp "$HOME/npm-claude" "$4/bin/claude" || exit 98
   printf installed > "$HOME/installed";;
 prefix)
   test "$2" = --global || exit 99
@@ -391,6 +393,18 @@ esac
 			if got, err := os.ReadFile(filepath.Join(dir, "sources")); err != nil || string(got) != want {
 				t.Fatalf("sources: %q, want %q (%v)", got, want, err)
 			}
+			t.Run("npm成功但CLI不可用", func(t *testing.T) {
+				const diagnostic = "claude native binary not installed"
+				stub := "#!/bin/sh\necho '" + diagnostic + "' >&2\nexit 1\n"
+				if err := os.WriteFile(filepath.Join(dir, "npm-claude"), []byte(stub), 0755); err != nil {
+					t.Fatal(err)
+				}
+				reinstall := exec.Command("bash", "-c", prelude+"cage_install_tool claude")
+				reinstall.Env = cmd.Env
+				if out, err := reinstall.CombinedOutput(); err == nil || !strings.Contains(string(out), diagnostic) {
+					t.Fatalf("安装应返回失败并保留 CLI 报错，实际结果：%v\n%s", err, out)
+				}
+			})
 			if arch == "amd64" {
 				if err := os.WriteFile(cpuinfo, []byte("flags\t: sse2 sse4a popcnt\n"), 0600); err != nil {
 					t.Fatal(err)

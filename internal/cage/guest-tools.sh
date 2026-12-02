@@ -224,6 +224,11 @@ cage_install_tool() (
     if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then echo "Installing Claude Code..."; fi
     npm install --registry=https://registry.npmjs.org --prefix "$HOME/.local" --global "@anthropic-ai/claude-code@$wanted" </dev/null
     cage_configure_claude_npm_prefix
+    current="$(DISABLE_AUTOUPDATER=1 "$HOME/.local/bin/claude" --version | cage_tool_version)" || current=''
+    if [ "${current#v}" != "$wanted" ]; then
+      printf 'Claude Code 安装验证失败（预期 %s，实际 %s）。请重新运行 cage update-tools。\n' "$wanted" "${current:-未能读取版本}" >&2
+      exit 1
+    fi
     exit 0
   fi
   local cache="$HOME/.cache/cage/downloads/$checksum"
