@@ -489,6 +489,7 @@ func (s *Server) agentSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if home, ok := in.Patch["browser_home_url"]; ok && !in.DryRun {
 		if len(in.Patch) != 1 {
+			w.Header().Set("X-Cage-Recovery", "browser.preferences.set")
 			http.Error(w, "Change browser_home_url through browser.preferences.set separately from environment settings", 400)
 			return
 		}

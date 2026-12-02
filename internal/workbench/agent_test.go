@@ -195,6 +195,11 @@ func TestAgentSettingsPatchPreservesOmittedFields(t *testing.T) {
 	if before != after {
 		t.Fatal("unrelated network config changed")
 	}
+	_, err = AgentCall(t.Context(), s.configPath, "settings.patch", json.RawMessage(`{"patch":{"browser_home_url":"https://example.org/","keyboard":"native"}}`))
+	var recovery *AgentError
+	if !errors.As(err, &recovery) || recovery.NextAction != "browser.preferences.set" || !strings.Contains(recovery.Message, recovery.NextAction) {
+		t.Fatalf("missing browser preferences recovery operation: %v", err)
+	}
 	for _, input := range []string{`{"patch":{"proxy_url":"socks5://127.0.0.1:1"}}`, `{"patch":{"keyboard":null}}`, `{"patch":{"keyboard":"invalid"}}`, `{"patch":{}}`} {
 		if _, err := AgentCall(context.Background(), s.configPath, "settings.patch", json.RawMessage(input)); err == nil {
 			t.Fatal("accepted invalid patch", input)

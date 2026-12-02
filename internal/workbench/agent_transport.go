@@ -136,8 +136,8 @@ func AgentRequest(ctx context.Context, configPath string, target AgentTarget, me
 		message := strings.TrimSpace(string(body))
 		// Only these controller-generated instructions use bare operation names.
 		// The same words in an upstream error can be private DNS names.
-		if (response.StatusCode == http.StatusBadRequest && result.Recovery == agentCapabilitiesRecovery) ||
-			(response.StatusCode == http.StatusConflict && result.Recovery == agentInitializationRecovery) {
+		clientError := response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusConflict
+		if clientError && result.Recovery != "" && (result.Recovery == agentCapabilitiesRecovery || agentOperationNames()[result.Recovery]) {
 			e.Message = diagnostics.RedactWithPublicNames(message, agentOperationNames())
 			e.NextAction = result.Recovery
 		} else if e.Code != "account_missing" {
