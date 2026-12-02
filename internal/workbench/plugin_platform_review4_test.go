@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
-	"github.com/sylvinus/agent-vm/internal/pluginplatform"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/pluginplatform"
 )
 
 // Review round 4, finding A: the gate never cuts a body short. Uploads are

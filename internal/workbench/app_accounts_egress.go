@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"al.essio.dev/pkg/shellescape"
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 )
 
 // An account of a plugin app has an egress node as a Claude account has:

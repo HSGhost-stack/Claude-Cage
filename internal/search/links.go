@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 )
 
 // ripgrep never follows a link (or, on Windows, a junction) inside what it

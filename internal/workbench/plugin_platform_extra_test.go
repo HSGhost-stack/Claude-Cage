@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
-	"github.com/sylvinus/agent-vm/internal/pluginplatform"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/pluginplatform"
 )
 
 // Hosts outside the declaration: listed apart, ticked one by one, kept per

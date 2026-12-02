@@ -12,13 +12,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cmdclass"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/egress"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/search"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/sylvinus/agent-vm/internal/cmdclass"
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/egress"
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
-	"github.com/sylvinus/agent-vm/internal/paths"
-	"github.com/sylvinus/agent-vm/internal/search"
 )
 
 // hostSearchPlugin is the built-in plugin that searches projects: the

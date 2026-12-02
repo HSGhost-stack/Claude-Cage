@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
+	"github.com/Lee-xeo/Claude-Cage/internal/search"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/sylvinus/agent-vm/internal/accounts"
-	"github.com/sylvinus/agent-vm/internal/search"
 )
 
 // ManifestFile is the file that makes a directory a plugin.

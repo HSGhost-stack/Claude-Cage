@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
-	"github.com/sylvinus/agent-vm/internal/pluginplatform"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/pluginplatform"
 )
 
 // Sign-in to a provider's subscription, run by Cage: the plugin declares the

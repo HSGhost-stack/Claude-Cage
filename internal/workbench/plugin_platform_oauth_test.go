@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
-	"github.com/sylvinus/agent-vm/internal/pluginplatform"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/pluginplatform"
 )
 
 const oauthPlatform = `{"secrets":{"hosts":["example.com"],"release":true},"oauth":[{"id":"vendor","title":"Vendor","authorizeUrl":"https://example.com/oauth/authorize",

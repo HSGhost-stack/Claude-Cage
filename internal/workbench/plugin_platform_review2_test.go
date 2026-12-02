@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
-	"github.com/sylvinus/agent-vm/internal/pluginplatform"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/pluginplatform"
 )
 
 // Review 2, finding 1: the agent adapter never reaches a plugin tab.

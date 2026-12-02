@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/desktop"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/sylvinus/agent-vm/internal/desktop"
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
 )
 
 func TestHostApprovalPolicyDefaultsAndRange(t *testing.T) {

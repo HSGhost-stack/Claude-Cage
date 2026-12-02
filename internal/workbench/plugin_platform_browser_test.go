@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
-	"github.com/sylvinus/agent-vm/internal/pluginplatform"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/pluginplatform"
 )
 
 const browserPlatform = `{"secrets":{"hosts":["example.com"]},"egress":true,"oauth":[{"id":"vendor","title":"Vendor","authorizeUrl":"https://example.com/oauth/authorize",

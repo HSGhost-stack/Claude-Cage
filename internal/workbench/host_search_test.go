@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/cmdclass"
-	"github.com/sylvinus/agent-vm/internal/desktop"
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
-	"github.com/sylvinus/agent-vm/internal/paths"
-	"github.com/sylvinus/agent-vm/internal/search"
+	"github.com/Lee-xeo/Claude-Cage/internal/cmdclass"
+	"github.com/Lee-xeo/Claude-Cage/internal/desktop"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/search"
 )
 
 // searchFixture shares two projects, main and clone; clone/Assets links

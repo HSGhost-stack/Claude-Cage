@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/pluginplatform"
 	"github.com/miekg/dns"
-	"github.com/sylvinus/agent-vm/internal/pluginplatform"
 )
 
 // fakeGateSocket speaks what a gate route socket speaks: POST /dns and

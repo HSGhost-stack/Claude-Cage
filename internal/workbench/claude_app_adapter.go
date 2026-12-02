@@ -3,7 +3,7 @@ package workbench
 import (
 	"context"
 
-	"github.com/sylvinus/agent-vm/internal/accounts"
+	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
 )
 
 // claudeAppAdapter is Claude's built-in adapter: a facade over the existing

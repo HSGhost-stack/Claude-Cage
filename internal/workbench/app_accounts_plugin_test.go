@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/accounts"
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 )
 
 // fakeAdapter answers the accounts role from a state file the test writes:

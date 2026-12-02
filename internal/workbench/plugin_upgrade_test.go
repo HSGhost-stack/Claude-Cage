@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 )
 
 // marketServer serves one plugin, notes, at whatever version and

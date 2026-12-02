@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/accounts"
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 // Readings of plugin apps follow Claude's pace: at most once a minute for

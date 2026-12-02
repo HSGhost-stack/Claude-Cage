@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sylvinus/agent-vm/internal/accounts"
+	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
 )
 
 // DraftManifestFile is the neutral manifest filename authored inside extension

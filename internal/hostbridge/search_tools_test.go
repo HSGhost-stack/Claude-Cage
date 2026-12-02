@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/search"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/sylvinus/agent-vm/internal/search"
 )
 
 // serveSearchProvider adds a third-party provider's two tools: each returns

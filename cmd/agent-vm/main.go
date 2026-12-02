@@ -6,8 +6,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/sylvinus/agent-vm/internal/cli"
-	"github.com/sylvinus/agent-vm/internal/limaembed"
+	"github.com/Lee-xeo/Claude-Cage/internal/cli"
+	"github.com/Lee-xeo/Claude-Cage/internal/limaembed"
 )
 
 // extraPath goes first on PATH, for this process and what it starts (the

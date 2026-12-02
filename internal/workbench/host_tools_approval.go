@@ -9,10 +9,10 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/sylvinus/agent-vm/internal/cmdclass"
-	"github.com/sylvinus/agent-vm/internal/desktop"
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/cmdclass"
+	"github.com/Lee-xeo/Claude-Cage/internal/desktop"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 )
 
 const hostApprovalCommandMax = 4000

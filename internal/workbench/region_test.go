@@ -1,7 +1,7 @@
 package workbench
 
 import (
-	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"testing"
 )
 

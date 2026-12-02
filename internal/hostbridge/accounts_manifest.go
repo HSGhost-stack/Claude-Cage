@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sylvinus/agent-vm/internal/accounts"
-	"github.com/sylvinus/agent-vm/internal/cagecmd"
+	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
+	"github.com/Lee-xeo/Claude-Cage/internal/cagecmd"
 )
 
 // AccountsApp makes the sign-ins of one application accounts the user can

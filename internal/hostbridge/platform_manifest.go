@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sylvinus/agent-vm/internal/pluginplatform"
+	"github.com/Lee-xeo/Claude-Cage/internal/pluginplatform"
 )
 
 // Platform asks Cage for the plugin platform API: secrets kept in Cage's

@@ -9,8 +9,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
-	"github.com/sylvinus/agent-vm/internal/pluginplatform"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/pluginplatform"
 )
 
 // The 「密钥」 page of the workbench: every plugin credential, the nodes each

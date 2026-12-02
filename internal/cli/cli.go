@@ -12,8 +12,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sylvinus/agent-vm/internal/version"
-	"github.com/sylvinus/agent-vm/internal/vmname"
+	"github.com/Lee-xeo/Claude-Cage/internal/version"
+	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 )
 
 //go:embed help.txt
@@ -216,7 +216,7 @@ func updateCommandFor(exe string) string {
 	case strings.Contains(exe, "/Cellar/agent-vm/"):
 		return "brew upgrade agent-vm"
 	case exe == "/usr/bin/agent-vm":
-		return "install the .deb or .rpm of https://github.com/sylvinus/agent-vm/releases/latest"
+		return "install the .deb or .rpm of https://github.com/Lee-xeo/Claude-Cage/releases/latest"
 	}
 	return "curl -fsSL https://www.agent-vm.org/install.sh | sh"
 }

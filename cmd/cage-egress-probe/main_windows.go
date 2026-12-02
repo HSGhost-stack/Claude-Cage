@@ -22,7 +22,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/egress"
+	"github.com/Lee-xeo/Claude-Cage/internal/egress"
 	"golang.org/x/sys/windows"
 )
 

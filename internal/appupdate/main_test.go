@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/appupdate/catalog"
+	"github.com/Lee-xeo/Claude-Cage/internal/appupdate/catalog"
 )
 
 // The selection, checksum and download tests use unsigned release fixtures,

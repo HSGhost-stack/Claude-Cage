@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/cmdclass"
-	"github.com/sylvinus/agent-vm/internal/desktop"
-	"github.com/sylvinus/agent-vm/internal/egress"
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/cmdclass"
+	"github.com/Lee-xeo/Claude-Cage/internal/desktop"
+	"github.com/Lee-xeo/Claude-Cage/internal/egress"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 )
 
 func part(text string, c cmdclass.Capability) cmdclass.Part {

@@ -5,8 +5,8 @@ package workbench
 import (
 	"os/exec"
 
-	"github.com/sylvinus/agent-vm/internal/egress"
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/egress"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 )
 
 // There is no egress protection off Windows.

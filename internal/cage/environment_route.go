@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/miekg/dns"
-	"github.com/sylvinus/agent-vm/internal/host"
 )
 
 // environmentRouteSocket is the name of the socket, beside the per-node

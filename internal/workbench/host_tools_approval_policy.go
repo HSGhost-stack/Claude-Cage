@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/cmdclass"
+	"github.com/Lee-xeo/Claude-Cage/internal/cmdclass"
 )
 
 // What happens when nobody answers an approval dialog in time. One setting

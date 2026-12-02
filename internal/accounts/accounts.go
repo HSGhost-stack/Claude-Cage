@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/cagecmd"
+	"github.com/Lee-xeo/Claude-Cage/internal/cagecmd"
 )
 
 // Fresh is how long a quota reading counts as current, as for Claude.

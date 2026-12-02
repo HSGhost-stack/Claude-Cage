@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sylvinus/agent-vm/internal/cmdclass"
+	"github.com/Lee-xeo/Claude-Cage/internal/cmdclass"
 )
 
 // hostCapabilities is the user's table of what Claude may do on this

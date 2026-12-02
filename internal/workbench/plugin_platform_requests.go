@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/pluginplatform"
+	"github.com/Lee-xeo/Claude-Cage/internal/pluginplatform"
 )
 
 // Kinds of question a plugin puts to the user through Cage's own window in

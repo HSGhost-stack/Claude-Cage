@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/sylvinus/agent-vm/internal/accounts"
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
 )
 
 // pluginApp is an application whose accounts a plugin describes, as this

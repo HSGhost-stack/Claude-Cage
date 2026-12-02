@@ -12,7 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/sylvinus/agent-vm/internal/accounts"
+	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
 )
 
 // accountsManifest is a valid account adapter: a guest plugin naming

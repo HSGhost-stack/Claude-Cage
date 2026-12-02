@@ -9,7 +9,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 )
 
 // StoreFile is where the exclude rules are kept, in Cage's own folder on

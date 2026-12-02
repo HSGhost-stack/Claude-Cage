@@ -3,8 +3,8 @@ package hostbridge
 import (
 	"context"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/search"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/sylvinus/agent-vm/internal/search"
 )
 
 // SearchHandler carries out the search tools' calls: it finds the project,
