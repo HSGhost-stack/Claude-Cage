@@ -1673,6 +1673,9 @@ static void update_menu(void) {
 }
 static void create_window(void) {
     app.window = gtk_application_window_new(app.application);
+    /* The layout owns its menu bar. Global menu modules may publish it back
+     * to GtkApplication; rendering that model again recurses on Wayland. */
+    gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(app.window), FALSE);
     gtk_window_set_title(GTK_WINDOW(app.window), "Cage");
     gtk_window_set_default_size(GTK_WINDOW(app.window), 1280, 850);
     gtk_widget_set_size_request(app.window, 820, 580);
