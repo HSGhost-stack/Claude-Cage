@@ -156,9 +156,10 @@ func TestPluginCapabilities(t *testing.T) {
 			t.Errorf("%s should be asked and never allowed on timeout", c)
 		}
 	}
+	// Network requests offer "always allow": the user chooses.
 	for _, c := range []Capability{PluginNetwork, Egress} {
-		if info, _ := Lookup(c); !info.NoAlways || !info.Network {
-			t.Errorf("%s is a network request offering no always allow", c)
+		if info, _ := Lookup(c); info.NoAlways || !info.Network {
+			t.Errorf("%s is a network request the user may always allow", c)
 		}
 	}
 	for _, c := range []Capability{HostInfo, Unrecognized, SystemChange} {

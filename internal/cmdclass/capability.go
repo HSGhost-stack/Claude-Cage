@@ -25,8 +25,8 @@ const (
 
 	HostInfo     Capability = "host_info"
 	SystemChange Capability = "system_change"
-	// Egress is a request for network access ("申请联网"): asked every
-	// time, for one run.
+	// Egress is a request for network access ("申请联网"): asked by
+	// default, for one run; the user may turn it on for good.
 	Egress       Capability = "egress"
 	Unrecognized Capability = "unrecognized"
 )
@@ -77,11 +77,11 @@ var All = []Info{
 	{ID: ScreenInput, Label: "屏幕与键鼠", Description: "插件查看屏幕或操作键盘鼠标", Default: Ask, AllowOnTimeout: true},
 	{ID: DeleteFiles, Label: "删除文件", Description: "删除文件或文件夹", Default: Ask, AllowOnTimeout: true, Assignable: true},
 	{ID: OutsideFiles, Label: "项目外文件", Description: "读写已共享项目文件夹以外的文件", Default: Ask, AllowOnTimeout: true, Assignable: true},
-	{ID: PluginNetwork, Label: "插件联网", Description: "插件自己访问网络；每次都要你批准", Default: Ask, NoAlways: true, Network: true},
+	{ID: PluginNetwork, Label: "插件联网", Description: "插件自己访问网络；默认每次询问，可以对某个插件始终允许，也可以在这里改为全部始终允许", Default: Ask, Network: true},
 	{ID: PluginCommand, Label: "插件运行命令", Description: "第三方插件自己在这台电脑上运行命令", Default: Ask},
 	{ID: HostInfo, Label: "宿主机网络与环境信息", Description: "网卡和 IP、代理设置、系统信息、主机名、时区语言、环境变量、已装软件、硬件信息", Default: Deny, RedLine: true},
 	{ID: SystemChange, Label: "系统修改", Description: "装卸软件、注册表、服务、计划任务、防火墙、执行策略", Default: Deny, RedLine: true},
-	{ID: Egress, Label: "申请联网", Description: "访问本机白名单端口和指定局域网主机以外的网络；每次都要你批准，只对这一次运行生效，联网从这台电脑直接发出，不改变模型的出口", Default: Ask, NoAlways: true, Network: true, Assignable: true},
+	{ID: Egress, Label: "申请联网", Description: "访问本机白名单端口和指定局域网主机以外的网络；默认每次询问、只对那一次运行生效，改为始终允许后申请联网的命令直接联网；联网从这台电脑直接发出，不改变模型的出口", Default: Ask, Network: true, Assignable: true},
 	{ID: Unrecognized, Label: "无法识别的命令", Description: "无法确定会调用哪个程序，或不在任何能力里的命令", Default: Deny, RedLine: true},
 }
 

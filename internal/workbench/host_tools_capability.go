@@ -288,8 +288,10 @@ func (f hostCapabilityFile) view() hostCapabilityView {
 func capabilityDecision(parts []cmdclass.Part, table hostCapabilityFile) hostDecision {
 	var refused []string
 	var asked []cmdclass.Capability
+	network := false
 	for i, part := range parts {
-		switch table.mode(part.Capability) {
+		mode := table.mode(part.Capability)
+		switch mode {
 		case cmdclass.Deny:
 			refused = append(refused, describePart(i, len(parts), part))
 		case cmdclass.Ask:
@@ -297,14 +299,19 @@ func capabilityDecision(parts []cmdclass.Part, table hostCapabilityFile) hostDec
 				asked = append(asked, part.Capability)
 			}
 		}
+		// A network part the user set to always allow still needs the
+		// network: the run it allows must not carry the egress marker.
+		if info, _ := cmdclass.Lookup(part.Capability); info.Network && mode != cmdclass.Deny {
+			network = true
+		}
 	}
 	if len(refused) > 0 {
 		return hostDecision{verdict: verdictDeny, reason: "按能力规则直接拒绝：" + strings.Join(refused, "；")}
 	}
 	if len(asked) == 0 && len(parts) > 0 {
-		return hostDecision{verdict: verdictAllow}
+		return hostDecision{verdict: verdictAllow, runNetwork: network}
 	}
-	decision := hostDecision{verdict: verdictAsk, asked: asked, allowOnTimeout: len(asked) > 0}
+	decision := hostDecision{verdict: verdictAsk, asked: asked, allowOnTimeout: len(asked) > 0, runNetwork: network}
 	for _, c := range asked {
 		info, _ := cmdclass.Lookup(c)
 		decision.allowOnTimeout = decision.allowOnTimeout && info.AllowOnTimeout
@@ -359,8 +366,13 @@ func targetHost(value string) string {
 	return value
 }
 
-// networkNote is what every request for network access says.
+// networkNote is what a request for network access on this computer says.
 const networkNote = "这次联网从你的电脑直接发出，用的是电脑本身的网络，不经过 Cage 环境的网络，不会改变模型的出口。"
+
+// guestNetworkNote is what a request for network access by a plugin running
+// inside the environment says: its connections leave through the
+// environment's network, not from this computer directly.
+const guestNetworkNote = "这个插件在 Cage 环境里运行，联网走环境的网络出口，不是从你的电脑直接发出。"
 
 func describePart(index, total int, part cmdclass.Part) string {
 	text := "「" + part.Text + "」属于「" + cmdclass.Label(part.Capability) + "」"

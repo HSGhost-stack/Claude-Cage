@@ -45,11 +45,10 @@ func sameStrings(a, b []string) bool {
 
 // grantsCarry reports whether "always allow" for the plugin survives the
 // change from before to after: it runs in the same place and declares the
-// same permissions, none of which reaches the network. A fresh install has
-// nothing to carry.
+// same permissions. A fresh install has nothing to carry.
 func grantsCarry(before *hostbridge.Manifest, after hostbridge.Manifest) bool {
 	return before != nil && before.Kind == after.Kind && sameStrings(before.Permissions, after.Permissions) &&
-		!slices.Contains(after.Permissions, "network") && sameStrings(before.PlatformShape(), after.PlatformShape())
+		sameStrings(before.PlatformShape(), after.PlatformShape())
 }
 
 // settingsShape is what decides whether values entered for a plugin's

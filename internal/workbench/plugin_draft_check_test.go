@@ -367,10 +367,14 @@ func TestUpgradeKeepsGrantsAndSettingsOnlyWhenUnchanged(t *testing.T) {
 	if grantsCarry(nil, base) || settingsCarry(nil, base) {
 		t.Error("a first install carried something")
 	}
-	// Network permission: even the same set with network takes the grant back.
+	// Network permission is like any other: the same set keeps the grant,
+	// adding it takes the grant back.
 	network := manifest(hostbridge.KindHost, []string{"network"})
-	if grantsCarry(&network, network) {
-		t.Error("a plugin that reaches the network kept always-allow")
+	if !grantsCarry(&network, network) {
+		t.Error("a plugin declaring the same network permission lost always-allow")
+	}
+	if none := manifest(hostbridge.KindHost, nil); grantsCarry(&none, network) {
+		t.Error("a plugin that now reaches the network kept always-allow")
 	}
 
 	// prepareUpgrade applies it, local and remote, and undo restores.
@@ -402,8 +406,8 @@ func TestStaleGrantNeverAllowsNetworkWithoutAsking(t *testing.T) {
 	s := &Server{profile: t.TempDir()}
 	approvals.grants = s.hostGrantStore()
 	approvals.capabilities = s.hostCapabilityStore()
-	// A record left from before the plugin declared network, written by hand.
-	_ = approvals.grants.grant(hostGrantPlugin+"net", []string{"network"})
+	// A record left from before the plugin declared network.
+	_ = approvals.grants.grant(hostGrantPlugin+"net", []string{})
 	approvals.permissions = map[string][]string{"net": {"network"}}
 	if err := approvals.approveTool(context.Background(), hostbridge.ToolRequest{Plugin: "net", Tool: "fetch", Arguments: "{}"}); err != nil {
 		t.Fatal(err)

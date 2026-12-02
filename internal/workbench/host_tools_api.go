@@ -348,7 +348,7 @@ func (s *Server) hostToolsView() hostToolsView {
 		// A plugin inside the environment that declares nothing is never
 		// asked about.
 		plugin.Always = manifest.Kind == hostbridge.KindGuest && len(manifest.Permissions) == 0 ||
-			s.hostGrantStore().allowed(hostGrantPlugin+manifest.Name, manifest.Permissions) && !slices.Contains(manifest.Permissions, "network")
+			s.hostGrantStore().allowed(hostGrantPlugin+manifest.Name, manifest.Permissions)
 		if manifest.Name != entry.Name() {
 			plugin.Problem = "文件夹名称须与插件名称 " + manifest.Name + " 一致"
 			plugin.Name = entry.Name()
@@ -480,9 +480,6 @@ func (s *Server) setHostPluginAlways(name, project string, always bool) error {
 	manifest, err := hostbridge.LoadManifest(filepath.Join(s.hostPluginDir(), name))
 	if err != nil || manifest.Name != name {
 		return errors.New("没有找到这个插件")
-	}
-	if slices.Contains(manifest.Permissions, "network") {
-		return errors.New("这个插件会联网，每次调用都要你确认，不能始终允许")
 	}
 	if manifest.IsProxy() {
 		return errNotForwardedGrant

@@ -303,6 +303,7 @@ func (s *Server) startHostTools(serving bool) error {
 	approvals.grants, approvals.permissions = s.hostGrantStore(), map[string][]string{}
 	for _, plugin := range external {
 		approvals.permissions[plugin.Manifest.Name] = plugin.Manifest.Permissions
+		approvals.guest[plugin.Manifest.Name] = plugin.Manifest.Kind == hostbridge.KindGuest
 		// A plugin that stays inside the environment, declaring nothing
 		// that reaches out of it, acts only where Claude already does.
 		if plugin.Manifest.Kind == hostbridge.KindGuest && len(plugin.Manifest.Permissions) == 0 {

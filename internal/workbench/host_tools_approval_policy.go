@@ -106,6 +106,9 @@ type hostDecision struct {
 	// that the dialog offers no "always allow" and none is remembered.
 	network  bool
 	noAlways bool
+	// runNetwork says the run needs network access: a network part asked
+	// about, or one the user set to always allow.
+	runNetwork bool
 }
 
 // hostApprovalRequest is what the rules judge.

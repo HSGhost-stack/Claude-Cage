@@ -37,8 +37,20 @@ func TestCapabilityDecision(t *testing.T) {
 		t.Fatalf("plugin network may never run unanswered: %+v", network)
 	}
 	egress := capabilityDecision([]cmdclass.Part{part("curl https://example.com", cmdclass.Egress), part("Remove-Item x", cmdclass.DeleteFiles)}, table)
-	if egress.verdict != verdictAsk || egress.allowOnTimeout || !egress.network || !egress.noAlways {
+	if egress.verdict != verdictAsk || egress.allowOnTimeout || !egress.network || egress.noAlways || !egress.runNetwork {
 		t.Fatalf("network request: %+v", egress)
+	}
+	// Network requests set to always allow run at once, with network access;
+	// another part still asked about is not a request for network access.
+	always := hostCapabilityFile{Modes: map[cmdclass.Capability]cmdclass.Mode{cmdclass.Egress: cmdclass.Allow}}
+	if d := capabilityDecision([]cmdclass.Part{part("git clone https://x/y", cmdclass.VCSSync), part("git clone https://x/y", cmdclass.Egress)}, always); d.verdict != verdictAllow || !d.runNetwork {
+		t.Fatalf("always-allowed network request: %+v", d)
+	}
+	if d := capabilityDecision([]cmdclass.Part{part("curl https://x", cmdclass.Egress), part("Remove-Item x", cmdclass.DeleteFiles)}, always); d.verdict != verdictAsk || d.network || !d.runNetwork {
+		t.Fatalf("network allowed, delete asked: %+v", d)
+	}
+	if d := capabilityDecision([]cmdclass.Part{part("svn status", cmdclass.VCSSync)}, always); d.runNetwork {
+		t.Fatalf("a command needing no network got it: %+v", d)
 	}
 	withInfo := capabilityDecision([]cmdclass.Part{part("curl https://example.com", cmdclass.Egress), part("ipconfig", cmdclass.HostInfo)}, table)
 	if withInfo.verdict != verdictDeny {
@@ -64,9 +76,13 @@ func TestCapabilityTableChanges(t *testing.T) {
 	if err := store.apply(hostCapabilityChange{Capability: cmdclass.HostInfo, Mode: mode(cmdclass.Allow)}); err == nil {
 		t.Fatal("a red line was changed")
 	}
+	// Network requests may be set to always allow and back to asking.
 	for _, c := range []cmdclass.Capability{cmdclass.Egress, cmdclass.PluginNetwork} {
-		if err := store.apply(hostCapabilityChange{Capability: c, Mode: mode(cmdclass.Allow)}); err == nil {
-			t.Fatalf("%s was set to always allow", c)
+		if err := store.apply(hostCapabilityChange{Capability: c, Mode: mode(cmdclass.Allow)}); err != nil || store.read().mode(c) != cmdclass.Allow {
+			t.Fatalf("%s set to always allow: %v", c, err)
+		}
+		if err := store.apply(hostCapabilityChange{Capability: c, Mode: mode(cmdclass.Ask)}); err != nil || store.read().mode(c) != cmdclass.Ask {
+			t.Fatalf("%s back to asking: %v", c, err)
 		}
 	}
 	if err := store.apply(hostCapabilityChange{Capability: cmdclass.DeleteFiles, Mode: mode(cmdclass.Allow)}); err != nil {
@@ -122,11 +138,11 @@ func TestCapabilityTableChanges(t *testing.T) {
 // A file edited by hand cannot lift a red line or add a bad entry.
 func TestCapabilityFileCannotLiftRedLines(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "host-capabilities.json")
-	if err := os.WriteFile(path, []byte(`{"version":1,"modes":{"egress":"allow","host_info":"allow","dev_tools":"bogus"},"assigned":{"x":"system_change"},"lan_hosts":["8.8.8.8"],"ports":[0,18080]}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"version":1,"modes":{"egress":"deny","host_info":"allow","dev_tools":"bogus"},"assigned":{"x":"system_change"},"lan_hosts":["8.8.8.8"],"ports":[0,18080]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	table := (&hostCapabilities{path: path}).read()
-	// A request for network access stays asked about every time.
+	// Only allow and ask are modes the table offers.
 	if table.mode(cmdclass.Egress) != cmdclass.Ask || table.mode(cmdclass.HostInfo) != cmdclass.Deny || table.mode(cmdclass.DevTools) != cmdclass.Allow {
 		t.Fatalf("modes %+v", table.Modes)
 	}
@@ -238,7 +254,7 @@ func TestPluginToolIsJudgedByItsPermissions(t *testing.T) {
 	if err := approvals.approveTool(context.Background(), hostbridge.ToolRequest{Plugin: "viewer", Tool: "look", Arguments: "{}"}); err != nil || asked.Load() != 1 {
 		t.Fatalf("viewer: %v asked %d", err, asked.Load())
 	}
-	// Network stays asked about.
+	// Network is asked about until the user allows it.
 	if err := approvals.approveTool(context.Background(), hostbridge.ToolRequest{Plugin: "fetcher", Tool: "get", Arguments: "{}"}); err != nil || asked.Load() != 2 {
 		t.Fatalf("fetcher: %v asked %d", err, asked.Load())
 	}
@@ -262,10 +278,10 @@ func TestNetworkRequestIsApprovedForOneRun(t *testing.T) {
 	if err != nil || !grant.Network {
 		t.Fatalf("grant %+v err %v", grant, err)
 	}
-	if !strings.HasPrefix(title, "申请联网") || !noAlways {
+	if !strings.HasPrefix(title, "申请联网") || noAlways {
 		t.Fatalf("title %q noAlways %v", title, noAlways)
 	}
-	for _, want := range []string{"git clone https://github.com/x/y.git", "目标 https://github.com/x/y.git", "不会改变模型的出口", "只对这一条命令的这一次运行生效"} {
+	for _, want := range []string{"git clone https://github.com/x/y.git", "目标 https://github.com/x/y.git", "不会改变模型的出口", "只对这一条命令的这一次运行生效", "「始终允许」会把「申请联网」改为始终允许"} {
 		if !strings.Contains(shown, want) {
 			t.Fatalf("dialog lacks %q:\n%s", want, shown)
 		}
@@ -274,12 +290,29 @@ func TestNetworkRequestIsApprovedForOneRun(t *testing.T) {
 	if _, targets, _ := strings.Cut(shown, "联网目标：\n"); !strings.HasPrefix(targets, "　github.com\n") {
 		t.Fatalf("targets are not the host:\n%s", shown)
 	}
-	// An "always" answer counts once: the next run asks again.
-	if _, err := approvals.approveRun(context.Background(), request); err != nil || asked.Load() != 2 {
-		t.Fatalf("second run: %v asked %d", err, asked.Load())
+	// "Always" turns network requests on for good: the next run gets the
+	// network without asking.
+	if approvals.capabilities.read().mode(cmdclass.Egress) != cmdclass.Allow {
+		t.Fatal("always allow did not turn network requests on")
 	}
-	if approvals.capabilities.read().mode(cmdclass.Egress) != cmdclass.Ask {
-		t.Fatal("network access was turned on for good")
+	if grant, err := approvals.approveRun(context.Background(), request); err != nil || !grant.Network || asked.Load() != 1 {
+		t.Fatalf("second run: %+v %v asked %d", grant, err, asked.Load())
+	}
+}
+
+// "Allow once" leaves network requests asked about.
+func TestNetworkRequestAllowedOnceAsksAgain(t *testing.T) {
+	var asked atomic.Int32
+	approvals := approvalsByCapability(t, desktop.Once, &asked, nil,
+		cmdclass.Part{Text: "curl https://example.com", Capability: cmdclass.Egress, Note: "目标 https://example.com"})
+	request := hostbridge.CommandRequest{Command: "curl https://example.com", Dir: "/p/a", Project: "/p/a"}
+	for range 2 {
+		if grant, err := approvals.approveRun(context.Background(), request); err != nil || !grant.Network {
+			t.Fatalf("grant %+v err %v", grant, err)
+		}
+	}
+	if asked.Load() != 2 || approvals.capabilities.read().mode(cmdclass.Egress) != cmdclass.Ask {
+		t.Fatalf("asked %d mode %s", asked.Load(), approvals.capabilities.read().mode(cmdclass.Egress))
 	}
 }
 
@@ -299,19 +332,44 @@ func TestNetworkParameterAsksAndTimeoutRefuses(t *testing.T) {
 	}
 }
 
-func TestNetworkPluginIsAskedEveryTime(t *testing.T) {
+// "Always" for a plugin that reaches the network is kept for that plugin,
+// and the dialog says where its connections leave from.
+func TestNetworkPluginAlwaysIsRemembered(t *testing.T) {
 	var asked atomic.Int32
-	approvals := approvalsByCapability(t, desktop.Always, &asked, nil)
-	approvals.permissions = map[string][]string{"fetcher": {"network"}}
-	_ = approvals.grants.grant(hostGrantPlugin+"fetcher", []string{"network"})
+	var shown string
+	approvals := approvalsByCapability(t, desktop.Always, &asked, &shown)
+	approvals.permissions = map[string][]string{"fetcher": {"network"}, "mesh": {"network"}}
+	approvals.guest["mesh"] = true
 	call := hostbridge.ToolRequest{Plugin: "fetcher", Tool: "get", Arguments: "{}"}
 	for range 2 {
 		if err := approvals.approveTool(context.Background(), call); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if asked.Load() != 2 {
-		t.Fatalf("a plugin's network access was remembered: asked %d", asked.Load())
+	if asked.Load() != 1 {
+		t.Fatalf("always allow was not remembered: asked %d", asked.Load())
+	}
+	if !strings.Contains(shown, networkNote) || !strings.Contains(shown, "「始终允许」会记住对这个插件的授权（包括联网）") {
+		t.Fatalf("dialog for a plugin on this computer:\n%s", shown)
+	}
+	if approvals.capabilities.read().mode(cmdclass.PluginNetwork) != cmdclass.Ask {
+		t.Fatal("a plugin's always allow changed the table")
+	}
+	// A plugin inside the environment is another plugin, asked about once,
+	// and its connections do not leave from this computer.
+	if err := approvals.approveTool(context.Background(), hostbridge.ToolRequest{Plugin: "mesh", Tool: "run", Arguments: "{}"}); err != nil || asked.Load() != 2 {
+		t.Fatalf("mesh: %v asked %d", err, asked.Load())
+	}
+	if strings.Contains(shown, networkNote) || !strings.Contains(shown, guestNetworkNote) {
+		t.Fatalf("dialog for a plugin inside the environment:\n%s", shown)
+	}
+	// Plugin network set to always allow covers every plugin.
+	if err := approvals.capabilities.apply(hostCapabilityChange{Capability: cmdclass.PluginNetwork, Mode: ptrMode(cmdclass.Allow)}); err != nil {
+		t.Fatal(err)
+	}
+	approvals.permissions["other"] = []string{"network"}
+	if err := approvals.approveTool(context.Background(), hostbridge.ToolRequest{Plugin: "other", Tool: "x", Arguments: "{}"}); err != nil || asked.Load() != 2 {
+		t.Fatalf("other: %v asked %d", err, asked.Load())
 	}
 }
 

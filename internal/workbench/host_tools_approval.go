@@ -54,6 +54,9 @@ type hostApprovals struct {
 	// neverAlways lists "plugin/tool" keys that must always be confirmed per
 	// call even when the plugin itself has an "always allow" grant.
 	neverAlways map[string]bool
+	// guest are the plugins that run inside the environment; their network
+	// access leaves through the environment's network.
+	guest map[string]bool
 	// dialog keeps one question on screen at a time.
 	dialog  sync.Mutex
 	mu      sync.Mutex
@@ -61,7 +64,7 @@ type hostApprovals struct {
 }
 
 func newHostApprovals() *hostApprovals {
-	return &hostApprovals{askShown: desktop.AskQuestion, allowed: map[string]bool{}, unasked: map[string]bool{}, forwarded: map[string]bool{}, neverAlways: map[string]bool{}}
+	return &hostApprovals{askShown: desktop.AskQuestion, allowed: map[string]bool{}, unasked: map[string]bool{}, forwarded: map[string]bool{}, neverAlways: map[string]bool{}, guest: map[string]bool{}}
 }
 
 func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandRequest) error {
@@ -108,8 +111,8 @@ func (a *hostApprovals) approveRun(ctx context.Context, request hostbridge.Comma
 
 // approveByCapability judges a command by what each part of it needs. A
 // command asking for network access, by its parameter or by what it
-// obviously does, runs with it only once the user approves; the approval
-// covers this one run.
+// obviously does, runs with it once the user approves, for this one run, or
+// at once when the user set network requests to always allow.
 func (a *hostApprovals) approveByCapability(ctx context.Context, request hostbridge.CommandRequest, prompt remoteApprovalPrompt) (hostbridge.RunGrant, error) {
 	if err := showable(request.Command+request.Dir+request.Shell, len(request.Command)); err != nil {
 		return hostbridge.RunGrant{}, err
@@ -130,9 +133,9 @@ func (a *hostApprovals) approveByCapability(ctx context.Context, request hostbri
 	if err != nil {
 		return hostbridge.RunGrant{}, err
 	}
-	// Network access is never allowed without asking, so an approval with
-	// a network part is the user's yes to it.
-	return hostbridge.RunGrant{Network: decision.network}, nil
+	// The command got here either through the user's yes in the dialog or
+	// because the table always allows every part it needs, network included.
+	return hostbridge.RunGrant{Network: decision.runNetwork}, nil
 }
 
 // approveTool asks about one call to a plugin's tool. "Always" covers that
@@ -170,10 +173,17 @@ func (a *hostApprovals) approveTool(ctx context.Context, request hostbridge.Tool
 		network = network || c == cmdclass.PluginNetwork
 	}
 	if network {
-		// A plugin that reaches the network is asked about every time, as a
-		// request for network access.
+		// A plugin that reaches the network is asked about as a request for
+		// network access; "always" is kept for that plugin like any other.
 		title = "申请联网：允许插件「" + request.Plugin + "」访问网络？"
-		footer = "\n\n" + networkNote + "\n插件联网每次都要你确认，不提供「始终允许」。"
+		note := networkNote
+		if a.guest[request.Plugin] {
+			note = guestNetworkNote
+		}
+		footer = "\n\n" + note + "\n「始终允许」会记住对这个插件的授权（包括联网），以后不再询问，所有项目通用；可以在插件页撤销。"
+		if forceAsk {
+			footer = "\n\n" + note + "\n这是敏感操作，不提供「始终允许」，每次都要由你确认。"
+		}
 	}
 	return a.decideRequest(ctx, hostApprovalRequest{key: hostGrantPlugin + request.Plugin, permissions: permissions, forceAsk: forceAsk, prompt: prompt, parts: parts},
 		request.Arguments, len(request.Arguments), title,
@@ -363,7 +373,8 @@ func hostCommandMessage(request hostbridge.CommandRequest, parts []cmdclass.Part
 	switch {
 	case decision.network:
 		footer = "\n\n联网目标：\n" + networkTargets(parts) + "\n\n" + networkNote +
-			"\n批准只对这一条命令的这一次运行生效（包括它启动的程序），命令结束后恢复拦截。联网不提供「始终允许」。"
+			"\n「允许一次」只对这一条命令的这一次运行生效（包括它启动的程序），命令结束后恢复拦截。" +
+			"「始终允许」会把" + capabilityLabels(decision.asked) + "改为始终允许：以后申请联网的命令不再询问、直接联网，所有项目通用；可以在设置的能力表里改回询问。"
 	case len(decision.asked) > 0:
 		footer += "「始终允许」会把" + capabilityLabels(decision.asked) + "改为始终允许，所有项目通用；可以在设置的能力表里撤销。"
 	}

@@ -819,18 +819,6 @@ function Grants({ model, plugin }) {
       </section>
     );
   }
-  if ((plugin.permissions || []).includes("network")) {
-    return (
-      <section className="plugin-grants" aria-label={tr("授权")}>
-        <div className="plugin-grants-head">
-          <div>
-            <strong>{tr("授权")}</strong>
-            <p>{tr("这个插件会联网，每次调用都会弹出「申请联网」窗口由你批准，不能始终允许。联网从这台电脑直接发出，不改变模型的出口。")}</p>
-          </div>
-        </div>
-      </section>
-    );
-  }
   const always = Boolean(plugin.always);
   return (
     <section className="plugin-grants" aria-label={tr("授权")}>
