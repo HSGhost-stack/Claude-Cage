@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, constants }
 import { open } from "node:fs/promises";
 import http from "node:http";
 import { auditBrowser } from "./browser-audit.mjs";
+import { saveHomepage } from "./browser-homepage.mjs";
 import { BrowserVault } from "./browser-vault.mjs";
 import { LoginBrowser, formatCDPDiagnostic, isClaudeSignIn } from "./browser-login.mjs";
 import { PrivateBrowser } from "./browser-private.mjs";
@@ -1011,7 +1012,7 @@ const server = http.createServer(async (req, res) => {
       if (req.url === "/homepage") {
         const url = checkedURL(input.url);
         if (url === "about:blank") throw new Error("Homepage must be an HTTP(S) URL");
-        writeFileSync(homepageFile, JSON.stringify({ url }), { mode: 0o600 });
+        saveHomepage(homepageFile, url);
         homeURL = url;
         for (const tab of targets.values()) {
           if (tab.url === "about:blank" || isNativeNewTab(tab.url)) {
@@ -1165,6 +1166,11 @@ const server = http.createServer(async (req, res) => {
     });
     res.end(JSON.stringify(result));
   } catch (error) {
+    if (req.url === "/homepage" && error.code === "ENOSPC") {
+      res.writeHead(507);
+      res.end(JSON.stringify({ code: "disk_full" }));
+      return;
+    }
     res.writeHead(400);
     res.end(JSON.stringify({ error: error.message }));
   }

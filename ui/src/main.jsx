@@ -2429,6 +2429,9 @@ function App() {
                     <div className="start-error" role="alert">
                       <strong>{status.job.message ? localizeBackendMessage(status.job.message, tr) : tr("本次操作未完成")}</strong>
                       <p><SafetyMessage message={status.job.error} /></p>
+                      {running && status.job.error.includes("客机磁盘空间不足") && (
+                        <button onClick={() => openSettings("project")}>{tr("查看客机磁盘用量")}</button>
+                      )}
                       {status.can_restore && (
                         <button
                           className="text-button"

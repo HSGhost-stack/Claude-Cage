@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
@@ -114,8 +115,17 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 	if response.StatusCode != http.StatusOK {
 		var result struct {
 			Error string `json:"error"`
+			Code  string `json:"code"`
 		}
 		_ = json.Unmarshal(data, &result)
+		// Older guests sent Node's ENOSPC message in a 400. Never forward
+		// the raw message: it can contain a private path.
+		if path == "/homepage" && ((response.StatusCode == http.StatusInsufficientStorage && result.Code == "disk_full") ||
+			(response.StatusCode == http.StatusBadRequest && strings.HasPrefix(result.Error, "ENOSPC:"))) {
+			diagnostics.Log("warn", "browser", "operation=/homepage reason=disk_full")
+			return nil, errors.New("客机磁盘空间不足，无法保存浏览器主页。请在设置的“环境与恢复”中查看客机磁盘用量并清理 APT 安装包缓存，再重新检测。")
+		}
+
 		known := map[string]string{
 			"Tab no longer exists": "标签页已关闭。请重新打开网页后再操作。",
 			"Browser is starting":  "浏览器仍在启动。请等待启动完成后再操作。",

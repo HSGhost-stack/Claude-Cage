@@ -9,6 +9,29 @@ function size(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
+function GuestDiskSpace({ status, onConfirm }) {
+  const tr = useTranslation();
+  const [info, setInfo] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function inspect(clean = false) {
+    if (clean && !(await onConfirm({title: tr("清理 APT 安装包缓存"), body: tr("将移除可重新下载的 APT 安装包缓存。"), confirm: tr("清理 APT 安装包缓存")}))) return;
+    setBusy(true);
+    setError("");
+    try {
+      setInfo(await api("/environment/disk-space", clean ? {action:"clean-packages", plan_id:info.plan_id} : {action:"inspect"}));
+    } catch (e) { setInfo(null); setError(e.message); }
+    finally { setBusy(false); }
+  }
+  return <div>
+    <button disabled={busy || !status.vm_running || status.job?.running} onClick={() => inspect()}>{tr("查看客机磁盘用量")}</button>
+    {info && info.available < Math.min(info.total * 0.05, 1024 ** 3) && <strong>{tr("客机磁盘空间不足")}</strong>}
+    {info && <p role="status">{tr("可用空间 {0} / {1}；APT 安装包缓存 {2}", size(info.available), size(info.total), size(info.packages))}</p>}
+    {info?.plan_id && <button disabled={busy || !status.vm_running || status.job?.running} onClick={() => inspect(true)}>{tr("清理 APT 安装包缓存")}</button>}
+    {error && <p role="alert">{tr(error)}</p>}
+  </div>;
+}
+
 export function EnvironmentCache({ status, onConfirm }) {
   const tr = useTranslation();
   const [inventory, setInventory] = useState(null);
@@ -62,6 +85,7 @@ export function EnvironmentCache({ status, onConfirm }) {
 
   return <section className="environment-cache" aria-label={tr("环境清理")} aria-busy={working}>
     <h4>{tr("环境清理")}</h4>
+    <GuestDiskSpace status={status} onConfirm={onConfirm} />
     <p className="field-help">{tr("手动盘点当前环境的缓存和受保护资料。清理仅移动允许清单中的缓存，保留登录、会话、项目、设置和持久磁盘。")}</p>
     <div className="environment-version-actions">
       <button disabled={disabled} onClick={refresh}>{working ? tr("正在处理…") : inventory ? tr("重新盘点") : tr("只读盘点")}</button>
