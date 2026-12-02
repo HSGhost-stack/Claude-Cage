@@ -1106,6 +1106,7 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 	if requestInitiator(r) == jobInitiatorAgent && s.desktopOnboardingActive() {
+		w.Header().Set("X-Cage-Recovery", agentInitializationRecovery)
 		http.Error(w, "桌面端正在进行首次引导，请先在 Cage 窗口完成引导；如需由 Agent 继续，请先调用 initialization.set 并传入 {\"action\":\"release\"}", http.StatusConflict)
 		return
 	}
