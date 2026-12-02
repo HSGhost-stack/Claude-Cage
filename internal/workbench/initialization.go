@@ -130,7 +130,17 @@ func (s *Server) initializationState() (initializationView, error) {
 	}
 	prepared := s.environmentPrepared()
 	required := pending != nil || !prepared
-	return initializationView{Required: required, Started: pending != nil, Prepared: prepared, DesktopActive: required && s.desktopOnboardingLeaseActive()}, nil
+	// An installation started without the window (an agent's environment.start
+	// on a fresh profile) has no record yet; the job itself shows it started.
+	started := pending != nil || (required && installJobRunning(s.jobs.snapshot()))
+	return initializationView{Required: required, Started: started, Prepared: prepared, DesktopActive: required && s.desktopOnboardingLeaseActive()}, nil
+}
+
+// installJobRunning reports a running job that installs or resumes the local
+// environment. Callers decide from initialization state whether one is a
+// first installation rather than a start of an existing environment.
+func installJobRunning(job Job) bool {
+	return job.Running && (job.Kind == "start" || job.Kind == "guest-install")
 }
 
 func (s *Server) finishInitialization(r *http.Request) error {
@@ -151,6 +161,28 @@ func (s *Server) finishInitialization(r *http.Request) error {
 		return errors.New("环境网络检查尚未通过，请在初始化界面重新检查")
 	}
 	return s.writeInitialization(r, initializationRecord{Version: 1, Completed: true})
+}
+
+// observeRunningInstall covers the window's status read racing an install
+// admitted elsewhere: the read saw no job, so the window sends "begin", which
+// then finds the operation taken. Only the desktop setup window is answered,
+// read-only: nothing is written, no desktop lease is claimed and the job, its
+// ID and initiator are untouched. Agent or other mutating requests, other
+// jobs, and a start while setup is required but not started (a prepared
+// environment awaiting its network check) keep the conflict. If the VM became
+// prepared meanwhile, begin's existing no-op "completed" reply applies; it
+// marks nothing as installed, and readiness and network checks still gate
+// completion.
+func (s *Server) observeRunningInstall(w http.ResponseWriter, r *http.Request, action string) bool {
+	if action != "begin" || requestInitiator(r) != jobInitiatorSetup || !installJobRunning(s.jobs.snapshot()) {
+		return false
+	}
+	state, err := s.initializationState()
+	if err != nil || (state.Required && !state.Started) {
+		return false
+	}
+	jsonReply(w, map[string]bool{"completed": !state.Required})
+	return true
 }
 
 func (s *Server) initialization(w http.ResponseWriter, r *http.Request) {
@@ -182,6 +214,9 @@ func (s *Server) initialization(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if !s.op.TryLock() {
+		if s.observeRunningInstall(w, r, input.Action) {
+			return
+		}
 		http.Error(w, errJobBusy.Error(), http.StatusConflict)
 		return
 	}
@@ -201,6 +236,10 @@ func (s *Server) initialization(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.busy() {
+		// An admitted job whose worker has not taken s.op yet.
+		if s.observeRunningInstall(w, r, input.Action) {
+			return
+		}
 		http.Error(w, "环境操作仍在进行，请等待完成后继续", http.StatusConflict)
 		return
 	}
