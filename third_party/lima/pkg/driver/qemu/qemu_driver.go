@@ -883,16 +883,23 @@ func (l *LimaQemuDriver) shutdownQEMU(ctx context.Context, timeout time.Duration
 	}
 	defer func() { _ = qmpClient.Disconnect() }()
 	rawClient := raw.NewMonitor(qmpClient)
-	logrus.Info("Sending QMP system_powerdown command")
-	if err := rawClient.SystemPowerdown(); err != nil {
-		logrus.WithError(err).Warnf("failed to send system_powerdown command via the QMP socket %#q, forcibly killing QEMU", qmpSockPath)
-		return l.killQEMU(ctx, timeout, qCmd, qWaitCh)
-	}
 	timeoutCtx, timeoutCancel := context.WithTimeout(ctx, timeout)
 	defer timeoutCancel()
-	go repeatPowerButton(timeoutCtx, powerButtonRepeat, rawClient.SystemPowerdown)
+	firstPressFailed := make(chan error, 1)
+	repeatInterval := powerButtonRepeat
+	go func() {
+		logrus.Info("Sending QMP system_powerdown command")
+		if err := rawClient.SystemPowerdown(); err != nil {
+			firstPressFailed <- err
+			return
+		}
+		repeatPowerButton(timeoutCtx, repeatInterval, rawClient.SystemPowerdown)
+	}()
 
 	select {
+	case err := <-firstPressFailed:
+		logrus.WithError(err).Warnf("failed to send system_powerdown command via the QMP socket %#q, forcibly killing QEMU", qmpSockPath)
+		return l.killQEMU(ctx, timeout, qCmd, qWaitCh)
 	case qWaitErr, ok := <-qWaitCh:
 		if !ok {
 			logrus.Info("QEMU wait channel was closed")

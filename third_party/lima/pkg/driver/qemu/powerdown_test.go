@@ -87,30 +87,40 @@ func TestShutdownPressesAgainUntilTheGuestExits(t *testing.T) {
 	}
 }
 
-// QEMU never answers the second press: the timeout still ends the wait.
+// A QEMU that stops answering must still get its grace period, even when
+// the first powerdown command never receives a reply.
 func TestShutdownTimesOutWhileAPressHangs(t *testing.T) {
-	hung := make(chan struct{})
-	l := powerdownDriver(t, func(press int32) bool {
-		if press == 2 {
-			close(hung)
-		}
-		return press == 1
-	})
-	stopped := make(chan error, 1)
-	go func() {
-		stopped <- l.shutdownQEMU(t.Context(), 500*time.Millisecond, &exec.Cmd{ProcessState: &os.ProcessState{}}, make(chan error))
-	}()
-	select {
-	case err := <-stopped:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the unanswered press held up the timeout")
-	}
-	select {
-	case <-hung:
-	default:
-		t.Fatal("the button was not pressed again")
+	for name, unanswered := range map[string]int32{"first": 1, "repeated": 2} {
+		t.Run(name, func(t *testing.T) {
+			hung := make(chan struct{})
+			l := powerdownDriver(t, func(press int32) bool {
+				if press == unanswered {
+					close(hung)
+				}
+				return press < unanswered
+			})
+			const gracePeriod = 500 * time.Millisecond
+			started := time.Now()
+			stopped := make(chan error, 1)
+			go func() {
+				stopped <- l.shutdownQEMU(t.Context(), gracePeriod, &exec.Cmd{ProcessState: &os.ProcessState{}}, make(chan error))
+			}()
+			select {
+			case err := <-stopped:
+				if err != nil {
+					t.Fatal(err)
+				}
+				if time.Since(started) < gracePeriod {
+					t.Fatal("shutdown returned before the guest's grace period expired")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the unanswered press held up the timeout")
+			}
+			select {
+			case <-hung:
+			default:
+				t.Fatal("QEMU never received the expected powerdown command")
+			}
+		})
 	}
 }
