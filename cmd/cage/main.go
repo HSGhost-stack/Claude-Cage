@@ -602,6 +602,13 @@ func run() int {
 	if keepProxy {
 		args = append([]string{"stop"}, args[2:]...)
 	}
+	// Profiles created before the current built-in DoH still have the old
+	// default on disk. Upgrade it before this process reads the file (#470).
+	if migrateErr := cage.MigrateLegacyDefaultDNS(path); migrateErr != nil && !os.IsNotExist(migrateErr) {
+		if management := args[0] == "stop" || args[0] == "list" || args[0] == "info"; !management {
+			return fail(migrateErr)
+		}
+	}
 	cfg, err := cage.Load(path)
 	management := args[0] == "stop" || args[0] == "list" || args[0] == "info"
 	if err != nil && !management {

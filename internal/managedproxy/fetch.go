@@ -109,10 +109,26 @@ func publicIP(ip netip.Addr) bool {
 	return ip.Is4() && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && !netip.MustParsePrefix("198.18.0.0/15").Contains(ip)
 }
 
+// DefaultGuestDNSURL is the DoH endpoint guest lookups and the core's own
+// nameserver use when no endpoint has been chosen. It is an IP literal, so
+// dialing it does not take another resolver. The previous built-in value,
+// https://1.1.1.1/dns-query, is still accepted when chosen explicitly; it is
+// no longer the default because that address's HTTPS port is often discarded
+// on networks where the addresses below still answer (#470).
+const DefaultGuestDNSURL = "https://223.5.5.5/dns-query"
+
 // BootstrapDNSURLs is shared by host downloads and the core's node resolver.
 // Numeric HTTPS endpoints need neither the host resolver nor a working proxy.
+// Callers query the list together and keep the first usable answer, so one
+// discarded address does not block the others. The first three still answer
+// on networks that discard 1.1.1.1 and, on some of those networks, 223.5.5.5.
 func BootstrapDNSURLs() []string {
-	return []string{"https://1.1.1.1/dns-query", "https://223.5.5.5/dns-query"}
+	return []string{
+		"https://223.5.5.5/dns-query",
+		"https://223.6.6.6/dns-query",
+		"https://1.12.12.12/dns-query",
+		"https://1.1.1.1/dns-query",
+	}
 }
 
 func resolveInfrastructureWith(ctx context.Context, host string, client *http.Client, servers []string) (netip.Addr, error) {
@@ -178,6 +194,7 @@ func queryInfrastructureDNS(ctx context.Context, client *http.Client, server str
 	}
 	return netip.Addr{}, errors.New("代理基础设施域名没有可用公网 IPv4")
 }
+
 // subscriptionUserAgent matches the bundled Mihomo core version without
 // exposing any product-specific identifier to subscription providers.
 const subscriptionUserAgent = "clash.meta/v1.19.33"

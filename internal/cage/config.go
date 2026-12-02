@@ -16,6 +16,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
 const ConfigEnv = "CLAUDE_CAGE_CONFIG"
@@ -37,7 +38,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{ProxyURL: "socks5://127.0.0.1:17896", DNSURL: "https://1.1.1.1/dns-query", Timezone: "Etc/UTC", Locale: "en_US.UTF-8", BrowserLanguage: "en-US"}
+	return Config{ProxyURL: "socks5://127.0.0.1:17896", DNSURL: managedproxy.DefaultGuestDNSURL, Timezone: "Etc/UTC", Locale: "en_US.UTF-8", BrowserLanguage: "en-US"}
 }
 
 func Load(path string) (Config, error) {

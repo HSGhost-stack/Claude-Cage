@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
 // DNSOptionsFile sits beside the configuration. A separate file keeps the main
@@ -26,7 +27,8 @@ const PublicDNSFallback = "https://8.8.8.8/dns-query"
 
 // DefaultBootstrapDNS resolves proxy server names on the host network. The
 // entries are IP literals because nothing can resolve a DoH name first.
-var DefaultBootstrapDNS = []string{"https://1.1.1.1/dns-query", "https://223.5.5.5/dns-query"}
+// Host downloads use this same list.
+var DefaultBootstrapDNS = managedproxy.BootstrapDNSURLs()
 
 const maxDNSEndpoints = 4
 
@@ -117,7 +119,7 @@ func (o DNSOptions) Validate() error {
 			return fmt.Errorf("节点域名解析需要 HTTPS DoH 地址：%w", err)
 		}
 		if net.ParseIP(d.Hostname()) == nil {
-			return errors.New("节点域名解析的 DoH 地址必须使用数字 IP，例如 https://223.5.5.5/dns-query；它在没有其他解析器时运行")
+			return fmt.Errorf("节点域名解析的 DoH 地址必须使用数字 IP，例如 %s；它在没有其他解析器时运行", managedproxy.DefaultGuestDNSURL)
 		}
 	}
 	return nil
