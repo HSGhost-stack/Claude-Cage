@@ -185,22 +185,9 @@ func (a claudeAccount) signedInByDefault(defaultSubject string) bool {
 	return defaultSubject != "" && a.subject() == defaultSubject
 }
 
-// keepsDefaultConfig reports whether launches without an explicit account
-// should stay in the environment's default directory. Archiving below copies
-// only the default login's credentials into a private directory and marks the
-// record managed; the user's settings, plugins and local state remain in the
-// default directory for as long as it is signed in to the same subscription.
-// Records written before this rule carry nothing else, so the identity alone
-// decides.
-func (a claudeAccount) keepsDefaultConfig(defaultSubject string) bool {
-	return a.Source == "managed" && a.signedInByDefault(defaultSubject)
-}
-
 // Preserve a file-backed default login in its own directory when first seen.
 // Platform keychains still belong to the official client; those identities keep
 // using the default slot, with a fresh subject check at terminal admission.
-// An archived record still satisfies keepsDefaultConfig, so the archive does
-// not move a user's unpinned CLI launches out of the default directory.
 func (s *Server) archiveDefaultIfAvailable(ctx context.Context, list *claudeAccountList, reading claudeGuestSnapshot, now time.Time, retry bool) error {
 	subject := reading.subject()
 	dismissed := subject != "" && slices.Contains(list.DismissedDefaults, subject)
