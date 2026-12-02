@@ -40,10 +40,16 @@ function permanentHTTPFailure(code, http) {
   return code === 22 && /^4\d\d$/.test(http) && !["408", "425", "429"].includes(http);
 }
 
+// Schannel fails the handshake when it cannot reach the revocation servers,
+// which happens behind a proxy that curl uses but Windows does not
+// (CRYPT_E_REVOCATION_OFFLINE). Best effort still refuses a certificate known
+// to be revoked; the pinned digest decides what is accepted.
+const revocation = process.platform === "win32" ? ["--ssl-revoke-best-effort"] : [];
+
 function curl(url, file, resume) {
   return new Promise((done, reject) => {
     const child = spawn(curlCommand(), [
-      "--disable", "--fail", "--location", "--max-redirs", "5",
+      "--disable", ...revocation, "--fail", "--location", "--max-redirs", "5",
       "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "20",
       "--speed-limit", "1", "--speed-time", "45",
       ...(resume ? ["--continue-at", "-"] : []), "--output", file,
