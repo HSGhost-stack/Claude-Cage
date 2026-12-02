@@ -45,7 +45,8 @@ function UsageCurve({ series, mode, metric }) {
       )
       .join(" ");
   }, [series, max]);
-  const point = hover === null ? null : series[hover];
+  const hoveredPoint = hover === null ? null : series[hover];
+  const point = typeof hoveredPoint?.value === "number" ? hoveredPoint : null;
   const label = tr(tokenMetrics.find(([key])=>key===metric)?.[1]);
   return <>
     <div className="token-curve-scroll"><svg className="token-curve" viewBox={`0 0 ${width} ${height}`} role="group" aria-label={mode === "weekly" ? tr("每周{0}曲线", label) : mode === "cumulative" ? tr("累计{0}曲线", label) : tr("每日{0}曲线", label)}>
