@@ -2930,6 +2930,8 @@
   "剪贴板连接尚未就绪": "Xiriirka sabuuradda koobigu weli diyaar ma aha",
   "剪贴板连接已变化，请确认客机已连接后重新粘贴。": "Xiriirka sabuuradda koobiga wuu isbeddelay, fadlan hubi in deegaanku xiran yahay ka dibna mar kale dheji.",
   "加密配置": "Habaynta sirta ah",
+  "检测到共享配置目录。私有缓存不能直接导入；如有服务商提供的明文 YAML 或订阅链接，请使用“添加来源”。": "Waxa la helay gal dejin la wadaago. Kaydka gaarka ah si toos ah looma soo gelin karo. Ku dar YAML qoraal cad ama xiriirka rukumashada bixiyaha il ahaan.",
+  "使用文档": "Hagaha",
   "私有格式配置": "Habayn qaab gaar ah",
   "包含暂不支持的连接选项：{0}": "Waxay ka kooban tahay ikhtiyaarro xiriir oo aan weli la taageerin: {0}",
   "协议 {0} 暂不支持": "Hab-maamuuska {0} weli lama taageero",

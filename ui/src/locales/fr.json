@@ -2930,6 +2930,8 @@
   "剪贴板连接尚未就绪": "La connexion du presse-papiers n'est pas encore prête",
   "剪贴板连接已变化，请确认客机已连接后重新粘贴。": "La connexion du presse-papiers a changé ; vérifiez que le système invité est connecté puis collez à nouveau.",
   "加密配置": "Configuration chiffrée",
+  "检测到共享配置目录。私有缓存不能直接导入；如有服务商提供的明文 YAML 或订阅链接，请使用“添加来源”。": "Un dossier de configuration partagé a été détecté. Le cache privé ne peut pas être importé directement. Ajoutez le YAML en clair ou le lien d’abonnement du fournisseur comme source.",
+  "使用文档": "Documentation",
   "私有格式配置": "Configuration au format privé",
   "包含暂不支持的连接选项：{0}": "Contient des options de connexion non encore prises en charge : {0}",
   "协议 {0} 暂不支持": "Le protocole {0} n'est pas encore pris en charge",

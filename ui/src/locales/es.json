@@ -2930,6 +2930,8 @@
   "剪贴板连接尚未就绪": "La conexión del portapapeles aún no está lista",
   "剪贴板连接已变化，请确认客机已连接后重新粘贴。": "La conexión del portapapeles ha cambiado; comprueba que el sistema invitado esté conectado y vuelve a pegar.",
   "加密配置": "Configuración cifrada",
+  "检测到共享配置目录。私有缓存不能直接导入；如有服务商提供的明文 YAML 或订阅链接，请使用“添加来源”。": "Se ha detectado una carpeta de configuración compartida. La caché privada no se puede importar directamente. Añade como fuente el YAML en texto claro o el enlace de suscripción del proveedor.",
+  "使用文档": "Documentación",
   "私有格式配置": "Configuración en formato privado",
   "包含暂不支持的连接选项：{0}": "Contiene opciones de conexión aún no compatibles: {0}",
   "协议 {0} 暂不支持": "El protocolo {0} aún no es compatible",
