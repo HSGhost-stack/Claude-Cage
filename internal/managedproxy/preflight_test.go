@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -141,6 +142,7 @@ func TestStartPreflightUsesCandidateDNSAndIsolatesFromActiveProxy(t *testing.T) 
 	t.Cleanup(func() {
 		preflightPhysicalInterface, preflightCorePath = oldIface, oldCore
 	})
+	mockHostNetwork(t, nil, func(netip.Addr) (netip.Addr, bool) { return netip.Addr{}, false })
 	preflightPhysicalInterface = func(context.Context) (string, error) { return "en0", nil }
 	preflightCorePath = func() (string, error) { return wrapper, nil }
 

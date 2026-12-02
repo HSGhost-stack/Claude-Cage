@@ -155,6 +155,7 @@ func BindInterface(data []byte, name string) ([]byte, error) {
 	// This pass writes the runtime copy of every node, so nodes imported by
 	// earlier versions also get their SSH host key algorithms here.
 	var resolver *nodeInterfaceResolver
+	dnsConfig := extractNodeDNSConfigFromMap(config)
 	if nodes, ok := config["proxies"].([]any); ok {
 		directServers := make([]string, 0, len(nodes))
 		for _, item := range nodes {
@@ -167,12 +168,12 @@ func BindInterface(data []byte, name string) ([]byte, error) {
 				}
 			}
 		}
-		prefetchNodeHosts(directServers, name, &resolver, true)
+		prefetchNodeHosts(directServers, name, dnsConfig, &resolver, true)
 		for _, item := range nodes {
 			if node, ok := item.(map[string]any); ok {
 				server, _ := node["server"].(string)
 				dialerProxy, _ := node["dialer-proxy"].(string)
-				if routed, _ := resolveNodeInterface(server, dialerProxy, name, &resolver, true); routed != "" {
+				if routed, _ := resolveNodeInterface(server, dialerProxy, name, dnsConfig, &resolver, true); routed != "" {
 					node["interface-name"] = routed
 				} else if _, bound := node["interface-name"]; bound {
 					node["interface-name"] = name
@@ -198,7 +199,13 @@ func (f *routeField) UnmarshalYAML(node *yaml.Node) error {
 
 type runtimeBindings struct {
 	Interface string `yaml:"interface-name"`
-	Proxies   []struct {
+	IPv6      bool   `yaml:"ipv6"`
+	DNS       struct {
+		DefaultNameserver           []string            `yaml:"default-nameserver"`
+		ProxyServerNameserver       []string            `yaml:"proxy-server-nameserver"`
+		ProxyServerNameserverPolicy map[string][]string `yaml:"proxy-server-nameserver-policy"`
+	} `yaml:"dns"`
+	Proxies []struct {
 		Server      string     `yaml:"server"`
 		DialerProxy routeField `yaml:"dialer-proxy"`
 		Interface   routeField `yaml:"interface-name"`
@@ -253,9 +260,15 @@ func BindingMatches(path, physical string) bool {
 		}
 	}
 	var resolver *nodeInterfaceResolver
-	prefetchNodeHosts(directServers, physical, &resolver, false)
+	dnsConfig := newNodeDNSConfig(
+		config.IPv6,
+		config.DNS.ProxyServerNameserver,
+		config.DNS.DefaultNameserver,
+		config.DNS.ProxyServerNameserverPolicy,
+	)
+	prefetchNodeHosts(directServers, physical, dnsConfig, &resolver, false)
 	for _, proxy := range config.Proxies {
-		want, inconclusive := resolveNodeInterface(proxy.Server, proxy.DialerProxy.value, physical, &resolver, false)
+		want, inconclusive := resolveNodeInterface(proxy.Server, proxy.DialerProxy.value, physical, dnsConfig, &resolver, false)
 		have := proxy.Interface.value
 		if have == physical {
 			have = ""

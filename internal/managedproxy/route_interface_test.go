@@ -2,27 +2,45 @@ package managedproxy
 
 import (
 	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/miekg/dns"
 	"go.yaml.in/yaml/v3"
 )
 
+const testDoHConfig = `dns:
+  default-nameserver:
+    - https://1.1.1.1/dns-query
+    - https://223.5.5.5/dns-query
+  proxy-server-nameserver:
+    - https://1.1.1.1/dns-query
+    - https://223.5.5.5/dns-query
+`
+
 func mockHostNetwork(t *testing.T, ifaces []hostInterface, route func(netip.Addr) (netip.Addr, bool)) {
 	t.Helper()
-	mockHostNetworkWithDNS(t, ifaces, route, func(string) ([]netip.Addr, error) { return nil, nil })
+	mockHostNetworkWithDNS(t, ifaces, route, func(string, []string, []string, bool) ([]netip.Addr, error) {
+		return nil, errDNSNotFound
+	})
 }
 
 func mockHostNetworkWithDNS(
 	t *testing.T,
 	ifaces []hostInterface,
 	route func(netip.Addr) (netip.Addr, bool),
-	lookup func(string) ([]netip.Addr, error),
+	lookup func(host string, servers, bootstrap []string, ipv6 bool) ([]netip.Addr, error),
 ) {
 	t.Helper()
 	oldIfaces, oldProbe, oldLookup, oldNow := listHostInterfaces, probeRouteSourceIP, lookupServerIPs, nowFunc
@@ -330,7 +348,7 @@ func TestBindingMatchesDetectsTailscaleRouteChanges(t *testing.T) {
 	}
 }
 
-func TestBindInterfaceRoutesDomainAndReusesCrossCallDNSCache(t *testing.T) {
+func TestBindInterfaceRoutesDomainWithCoreDoHPolicyIPv6AndCrossCallCache(t *testing.T) {
 	macIfaces := []hostInterface{
 		{name: "en0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")}},
 		{name: "utun4", prefixes: []netip.Prefix{netip.MustParsePrefix("100.64.9.10/32")}},
@@ -346,7 +364,6 @@ func TestBindInterfaceRoutesDomainAndReusesCrossCallDNSCache(t *testing.T) {
 		case tailscaleIPv4Prefix.Contains(dst):
 			return netip.MustParseAddr("100.64.9.10"), true
 		case tailscaleIPv6Prefix.Contains(dst):
-			// Simulate IPv4-only Tailscale host receiving an AAAA record too.
 			return netip.Addr{}, false
 		case netip.MustParsePrefix("10.8.0.0/24").Contains(dst):
 			return netip.MustParseAddr("10.8.0.2"), true
@@ -360,34 +377,49 @@ func TestBindInterfaceRoutesDomainAndReusesCrossCallDNSCache(t *testing.T) {
 	}
 	dnsRecords := map[string][]netip.Addr{
 		"usproxy.internal.example.cn": {netip.MustParseAddr("100.78.102.7")},
-		"dualstack.internal.example.cn": {
-			netip.MustParseAddr("100.78.102.8"),
-			netip.MustParseAddr("fd7a:115c:a1e0::8"),
-		},
-		"wg-node.internal":     {netip.MustParseAddr("10.8.0.5")},
-		"docker-node.internal": {netip.MustParseAddr("172.17.0.2")},
-		"public.example.com":   {netip.MustParseAddr("203.0.113.42")},
-		"fakeip.example.com":   {netip.MustParseAddr("198.18.0.42")},
-		"mixed.example.com":    {netip.MustParseAddr("100.78.102.7"), netip.MustParseAddr("203.0.113.42")},
-		"conflict.example.com": {netip.MustParseAddr("100.78.102.7"), netip.MustParseAddr("10.8.0.5")},
-		"lan-ts.example.com":   {netip.MustParseAddr("100.78.102.7"), netip.MustParseAddr("192.168.1.5")},
+		"policy.internal.example.cn":  {netip.MustParseAddr("100.78.102.9")},
+		"wg-node.internal":            {netip.MustParseAddr("10.8.0.5")},
+		"docker-node.internal":        {netip.MustParseAddr("172.17.0.2")},
+		"public.example.com":          {netip.MustParseAddr("203.0.113.42")},
+		"fakeip.example.com":          {netip.MustParseAddr("198.18.0.42")},
+		"mixed.example.com":           {netip.MustParseAddr("100.78.102.7"), netip.MustParseAddr("203.0.113.42")},
+		"conflict.example.com":        {netip.MustParseAddr("100.78.102.7"), netip.MustParseAddr("10.8.0.5")},
+		"lan-ts.example.com":          {netip.MustParseAddr("100.78.102.7"), netip.MustParseAddr("192.168.1.5")},
 	}
 	var mu sync.Mutex
 	lookups := map[string]int{}
-	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	mockHostNetworkWithDNS(t, macIfaces, route, func(host string) ([]netip.Addr, error) {
+	seenServers := map[string][]string{}
+	seenIPv6 := map[string]bool{}
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	mockHostNetworkWithDNS(t, macIfaces, route, func(host string, servers, _ []string, ipv6 bool) ([]netip.Addr, error) {
 		mu.Lock()
 		lookups[host]++
+		seenServers[host] = slices.Clone(servers)
+		seenIPv6[host] = ipv6
 		addrs := dnsRecords[host]
 		mu.Unlock()
+		if len(addrs) == 0 {
+			return nil, errDNSNotFound
+		}
 		return addrs, nil
 	})
 	nowFunc = func() time.Time { return now }
 
-	input := []byte(`proxies:
+	input := []byte(`ipv6: false
+dns:
+  default-nameserver:
+    - https://1.1.1.1/dns-query
+    - https://223.5.5.5/dns-query
+  proxy-server-nameserver:
+    - https://1.1.1.1/dns-query
+    - https://223.5.5.5/dns-query
+  proxy-server-nameserver-policy:
+    policy.internal.example.cn:
+      - https://doh.custom.example.test/dns-query
+proxies:
   - {name: ts-domain, type: http, server: USProxy.Internal.Example.CN., port: 8080}
   - {name: ts-domain-dup, type: socks5, server: usproxy.internal.example.cn, port: 1080}
-  - {name: ts-dualstack, type: http, server: dualstack.internal.example.cn, port: 8080}
+  - {name: policy-domain, type: http, server: policy.internal.example.cn, port: 8080}
   - {name: wg-domain, type: socks5, server: wg-node.internal, port: 1080}
   - {name: docker-domain, type: socks5, server: docker-node.internal, port: 1080}
   - {name: chained-ts, type: http, server: usproxy.internal.example.cn, port: 8080, dialer-proxy: pub-domain}
@@ -405,7 +437,7 @@ func TestBindInterfaceRoutesDomainAndReusesCrossCallDNSCache(t *testing.T) {
 	if cfg["interface-name"] != "en0" {
 		t.Fatalf("top-level interface-name = %v, want en0", cfg["interface-name"])
 	}
-	for _, wantUTun := range []string{"ts-domain", "ts-domain-dup", "ts-dualstack"} {
+	for _, wantUTun := range []string{"ts-domain", "ts-domain-dup", "policy-domain"} {
 		if nodes[wantUTun]["interface-name"] != "utun4" {
 			t.Fatalf("%s interface-name = %v, want utun4", wantUTun, nodes[wantUTun]["interface-name"])
 		}
@@ -418,8 +450,19 @@ func TestBindInterfaceRoutesDomainAndReusesCrossCallDNSCache(t *testing.T) {
 			t.Fatalf("%s unexpectedly bound to %v instead of inheriting physical en0", stayed, got)
 		}
 	}
+	mu.Lock()
+	if !slices.Equal(seenServers["policy.internal.example.cn"], []string{"https://doh.custom.example.test/dns-query"}) {
+		t.Fatalf("policy host used servers %v, want custom policy DoH", seenServers["policy.internal.example.cn"])
+	}
+	if !slices.Equal(seenServers["usproxy.internal.example.cn"], []string{"https://1.1.1.1/dns-query", "https://223.5.5.5/dns-query"}) {
+		t.Fatalf("default host used servers %v", seenServers["usproxy.internal.example.cn"])
+	}
+	if seenIPv6["usproxy.internal.example.cn"] {
+		t.Fatal("expected ipv6=false when runtime config has ipv6: false")
+	}
+	mu.Unlock()
 
-	// Repeated BindingMatches calls within TTL must reuse cached DNS results
+	// Repeated BindingMatches calls within TTL must reuse cached DoH results
 	// across calls (0 extra lookups per monitor tick).
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, bound, 0600); err != nil {
@@ -438,8 +481,8 @@ func TestBindInterfaceRoutesDomainAndReusesCrossCallDNSCache(t *testing.T) {
 		t.Fatalf("expected 1 cached lookup each across BindInterface + 5 BindingMatches calls, got ts=%d pub=%d", tsCount, pubCount)
 	}
 
-	// Interface rename (utun4 -> utun7) is still detected immediately while DNS
-	// cache is warm, with 0 extra DNS lookups.
+	// Interface rename (utun4 -> utun7) is still detected immediately while DoH
+	// cache is warm, with 0 extra lookups.
 	macMoved := []hostInterface{
 		{name: "en0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")}},
 		{name: "utun7", prefixes: []netip.Prefix{netip.MustParsePrefix("100.64.9.10/32")}},
@@ -468,7 +511,50 @@ func TestBindInterfaceRoutesDomainAndReusesCrossCallDNSCache(t *testing.T) {
 	}
 }
 
-func TestBindingMatchesPreservesPreviousResolutionOnTransientDNSFailure(t *testing.T) {
+func TestBindInterfaceFailedDomainsQueriedOncePerHost(t *testing.T) {
+	ifaces := []hostInterface{
+		{name: "en0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")}},
+		{name: "utun4", prefixes: []netip.Prefix{netip.MustParsePrefix("100.64.9.10/32")}},
+	}
+	var mu sync.Mutex
+	lookups := map[string]int{}
+	mockHostNetworkWithDNS(t, ifaces, func(dst netip.Addr) (netip.Addr, bool) {
+		return netip.MustParseAddr("192.168.1.20"), true
+	}, func(host string, _, _ []string, _ bool) ([]netip.Addr, error) {
+		mu.Lock()
+		lookups[host]++
+		mu.Unlock()
+		return nil, context.DeadlineExceeded
+	})
+
+	// 6 nodes referencing 3 distinct failing domains: each failing domain must
+	// be queried exactly once (not re-queried by the per-node loop after prefetch).
+	input := []byte(testDoHConfig + `proxies:
+  - {name: f1a, type: http, server: fail1.example.cn, port: 8080}
+  - {name: f1b, type: socks5, server: fail1.example.cn, port: 1080}
+  - {name: f2a, type: http, server: fail2.example.cn, port: 8080}
+  - {name: f2b, type: socks5, server: fail2.example.cn, port: 1080}
+  - {name: f3a, type: http, server: fail3.example.cn, port: 8080}
+  - {name: f3b, type: socks5, server: fail3.example.cn, port: 1080}
+`)
+	if _, err := BindInterface(input, "en0"); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	total := 0
+	for host, count := range lookups {
+		total += count
+		if count != 1 {
+			t.Fatalf("failing host %s queried %d times, want 1", host, count)
+		}
+	}
+	if total != 3 {
+		t.Fatalf("total lookup count for 3 failing hosts across 6 nodes = %d, want 3", total)
+	}
+}
+
+func TestBindingMatchesPreservesTransientFailureUpToMaxAgeAndDropsNXDOMAIN(t *testing.T) {
 	ifaces := []hostInterface{
 		{name: "en0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")}},
 		{name: "utun4", prefixes: []netip.Prefix{netip.MustParsePrefix("100.64.9.10/32")}},
@@ -480,23 +566,24 @@ func TestBindingMatchesPreservesPreviousResolutionOnTransientDNSFailure(t *testi
 		return netip.MustParseAddr("192.168.1.20"), true
 	}
 	var mu sync.Mutex
-	failDNS := false
+	var lookupErr error
 	lookupCalls := 0
 	resolvedIP := netip.MustParseAddr("100.78.102.7")
-	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 
-	mockHostNetworkWithDNS(t, ifaces, route, func(host string) ([]netip.Addr, error) {
+	mockHostNetworkWithDNS(t, ifaces, route, func(host string, _, _ []string, _ bool) ([]netip.Addr, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		lookupCalls++
-		if failDNS {
-			return nil, context.DeadlineExceeded
+		if lookupErr != nil {
+			return nil, lookupErr
 		}
 		return []netip.Addr{resolvedIP}, nil
 	})
 	nowFunc = func() time.Time { return now }
 
-	bound, err := BindInterface([]byte("proxies:\n  - {name: ts, type: http, server: usproxy.internal.example.cn, port: 8080}\n"), "en0")
+	raw := []byte(testDoHConfig + "proxies:\n  - {name: ts, type: http, server: usproxy.internal.example.cn, port: 8080}\n")
+	bound, err := BindInterface(raw, "en0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,71 +592,164 @@ func TestBindingMatchesPreservesPreviousResolutionOnTransientDNSFailure(t *testi
 		t.Fatal(err)
 	}
 
-	// Expire cache and simulate DNS timeout: BindingMatches must preserve the
-	// previous 100.78.102.7 resolution instead of falsely restarting the core.
+	// Expire cache and simulate transient timeout: BindingMatches preserves
+	// previous 100.78.102.7 within serverDNSStaleMaxAge.
 	mu.Lock()
-	failDNS = true
+	lookupErr = context.DeadlineExceeded
 	mu.Unlock()
 	now = now.Add(serverDNSCacheTTL + time.Second)
 	if !BindingMatches(path, "en0") {
-		t.Fatal("transient DNS timeout caused BindingMatches to report false instead of preserving previous result")
+		t.Fatal("transient timeout within stale window caused BindingMatches to fail")
 	}
-	// Within failure retry backoff, monitor ticks must not hammer DNS.
+	// Within failure retry backoff, monitor ticks must not hammer DoH.
 	now = now.Add(2 * time.Second)
 	if !BindingMatches(path, "en0") {
 		t.Fatal("BindingMatches failed during failure backoff window")
 	}
 	mu.Lock()
-	callsDuringOutage := lookupCalls
-	mu.Unlock()
-	if callsDuringOutage != 2 {
-		t.Fatalf("expected exactly 2 DNS calls (initial + 1 expired retry), got %d", callsDuringOutage)
+	if lookupCalls != 2 {
+		t.Fatalf("expected exactly 2 DoH calls (initial + 1 expired retry), got %d", lookupCalls)
 	}
+	mu.Unlock()
 
-	// Even while DNS is timing out, a real Tailscale interface rename is still
-	// detected using the preserved IP resolution.
+	// Even while DoH is timing out within stale window, a real Tailscale rename
+	// is still detected using the preserved IP resolution.
 	moved := []hostInterface{
 		{name: "en0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")}},
 		{name: "utun7", prefixes: []netip.Prefix{netip.MustParsePrefix("100.64.9.10/32")}},
 	}
 	listHostInterfaces = func() ([]hostInterface, error) { return moved, nil }
 	if BindingMatches(path, "en0") {
-		t.Fatal("interface rename was not detected while DNS was timing out")
+		t.Fatal("interface rename was not detected while DoH was timing out")
 	}
 	listHostInterfaces = func() ([]hostInterface, error) { return ifaces, nil }
 
-	// Cold cache + DNS timeout (e.g. fresh process after restart): preserve
-	// existing utun4 binding while utun4 is still active, but reject if utun4
-	// disappears.
-	serverDNS.reset()
+	// Once serverDNSStaleMaxAge elapses since the last successful resolution,
+	// stale IPs are no longer renewed (cache entry drops to hasResult=false).
+	now = now.Add(serverDNSStaleMaxAge)
 	if !BindingMatches(path, "en0") {
-		t.Fatal("cold-cache transient DNS timeout should preserve active utun4 binding")
+		t.Fatal("active utun4 binding should still be preserved on inconclusive timeout")
 	}
-	listHostInterfaces = func() ([]hostInterface, error) { return moved, nil }
-	if BindingMatches(path, "en0") {
-		t.Fatal("cold-cache transient DNS timeout must still detect vanished utun4 interface")
+	key := dnsCacheKey("usproxy.internal.example.cn", []string{"https://1.1.1.1/dns-query", "https://223.5.5.5/dns-query"}, false)
+	serverDNS.mu.Lock()
+	entry := serverDNS.entries[key]
+	serverDNS.mu.Unlock()
+	if entry.hasResult || len(entry.addrs) != 0 {
+		t.Fatalf("expected stale IPs to expire after serverDNSStaleMaxAge, got %+v", entry)
 	}
 
-	// Explicit BindInterface retries past negative backoff once DNS recovers.
-	listHostInterfaces = func() ([]hostInterface, error) { return ifaces, nil }
+	// Re-populate warm cache, then simulate authoritative NXDOMAIN: must NOT
+	// renew stale IPs — BindingMatches immediately returns false.
 	mu.Lock()
-	failDNS = false
+	lookupErr = nil
 	mu.Unlock()
-	rebound, err := BindInterface([]byte("proxies:\n  - {name: ts, type: http, server: usproxy.internal.example.cn, port: 8080}\n"), "en0")
-	if err != nil {
-		t.Fatal(err)
+	now = now.Add(serverDNSFailRetryInterval + time.Second)
+	if !BindingMatches(path, "en0") {
+		t.Fatal("expected match after DoH recovery")
 	}
-	_, nodes := proxyMapByName(t, rebound)
-	if nodes["ts"]["interface-name"] != "utun4" {
-		t.Fatalf("BindInterface after DNS recovery bound to %v, want utun4", nodes["ts"]["interface-name"])
+	mu.Lock()
+	lookupErr = errDNSNotFound
+	mu.Unlock()
+	now = now.Add(serverDNSCacheTTL + time.Second)
+	if BindingMatches(path, "en0") {
+		t.Fatal("authoritative NXDOMAIN must not keep renewing stale Tailscale IPs")
+	}
+}
+
+func TestDoHLookupServerIPsWireFormatAndIPv6Toggle(t *testing.T) {
+	var mu sync.Mutex
+	seenQTypes := []uint16{}
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/dns-message" || r.Header.Get("Accept") != "application/dns-message" {
+			http.Error(w, "bad doh headers", http.StatusBadRequest)
+			return
+		}
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "read error", http.StatusBadRequest)
+			return
+		}
+		var req dns.Msg
+		if err := req.Unpack(raw); err != nil || len(req.Question) != 1 {
+			http.Error(w, "bad dns msg", http.StatusBadRequest)
+			return
+		}
+		q := req.Question[0]
+		mu.Lock()
+		seenQTypes = append(seenQTypes, q.Qtype)
+		mu.Unlock()
+		resp := new(dns.Msg)
+		resp.SetReply(&req)
+		host := strings.ToLower(strings.TrimSuffix(q.Name, "."))
+		switch host {
+		case "ts-dual.internal.example.cn":
+			if q.Qtype == dns.TypeA {
+				resp.Answer = append(resp.Answer, &dns.A{
+					Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+					A:   net.ParseIP("100.78.102.7").To4(),
+				})
+			} else if q.Qtype == dns.TypeAAAA {
+				resp.Answer = append(resp.Answer, &dns.AAAA{
+					Hdr:  dns.RR_Header{Name: q.Name, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 60},
+					AAAA: net.ParseIP("fd7a:115c:a1e0::7"),
+				})
+			}
+		case "missing.internal.example.cn":
+			resp.Rcode = dns.RcodeNameError
+		}
+		wire, err := resp.Pack()
+		if err != nil {
+			http.Error(w, "pack error", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(wire)
+	}))
+	t.Cleanup(ts.Close)
+
+	oldTransport := dohTransport
+	testTransport := ts.Client().Transport.(*http.Transport).Clone()
+	dohTransport = testTransport
+	t.Cleanup(func() {
+		testTransport.CloseIdleConnections()
+		dohTransport = oldTransport
+	})
+
+	// ipv6=false -> queries TypeA only (matches Mihomo default).
+	addrs, err := dohLookupServerIPs("ts-dual.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, false)
+	if err != nil {
+		t.Fatalf("ipv6=false DoH lookup failed: %v", err)
+	}
+	if !slices.Equal(addrs, []netip.Addr{netip.MustParseAddr("100.78.102.7")}) {
+		t.Fatalf("ipv6=false addrs = %v, want [100.78.102.7]", addrs)
+	}
+	mu.Lock()
+	if !slices.Equal(seenQTypes, []uint16{dns.TypeA}) {
+		t.Fatalf("ipv6=false queried types %v, want [A]", seenQTypes)
+	}
+	seenQTypes = nil
+	mu.Unlock()
+
+	// ipv6=true -> queries TypeA and TypeAAAA.
+	addrs, err = dohLookupServerIPs("ts-dual.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, true)
+	if err != nil {
+		t.Fatalf("ipv6=true DoH lookup failed: %v", err)
+	}
+	if len(addrs) != 2 || !slices.Contains(addrs, netip.MustParseAddr("100.78.102.7")) || !slices.Contains(addrs, netip.MustParseAddr("fd7a:115c:a1e0::7")) {
+		t.Fatalf("ipv6=true addrs = %v, want A + AAAA", addrs)
+	}
+
+	// NXDOMAIN returns errDNSNotFound.
+	if _, err := dohLookupServerIPs("missing.internal.example.cn", []string{ts.URL + "/dns-query"}, nil, false); err != errDNSNotFound {
+		t.Fatalf("NXDOMAIN err = %v, want errDNSNotFound", err)
 	}
 }
 
 func TestBindInterfaceSkipsDNSForLocalVirtualBridgesAndFakeIPTUN(t *testing.T) {
 	// Developer host running Docker, libvirt, macOS VZ/OrbStack bridge,
-	// Hyper-V/WSL virtual switches, VMware/VirtualBox host-only adapters, and
-	// a Clash/Mihomo Fake-IP TUN carrying both 198.18.0.1/30 and ULA IPv6.
-	// None of these should trigger host DNS lookups for proxy node domains.
+	// Hyper-V/WSL virtual switches, localized Chinese & English Windows
+	// hotspot adapters, VMware/VirtualBox host-only adapters, and a
+	// Clash/Mihomo Fake-IP TUN carrying both 198.18.0.1/30 and ULA IPv6.
 	localVirtualOnly := []hostInterface{
 		{name: "en0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")}},
 		{name: "docker0", prefixes: []netip.Prefix{netip.MustParsePrefix("172.17.0.1/16")}},
@@ -582,6 +762,9 @@ func TestBindInterfaceSkipsDNSForLocalVirtualBridgesAndFakeIPTUN(t *testing.T) {
 		{name: "vboxnet0", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.56.1/24")}},
 		{name: "vEthernet (WSL (Hyper-V firewall))", prefixes: []netip.Prefix{netip.MustParsePrefix("172.24.0.1/20")}},
 		{name: "vEthernet (Default Switch)", prefixes: []netip.Prefix{netip.MustParsePrefix("172.29.16.1/20")}},
+		{name: "Local Area Connection* 1", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.137.1/24")}},
+		{name: "本地连接* 1", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.137.1/24")}},
+		{name: "本地连接* 10", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.137.1/24")}},
 		{name: "VMware Network Adapter VMnet1", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.153.1/24")}},
 		{name: "VirtualBox Host-Only Network", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.56.1/24")}},
 		{name: "custombr0", prefixes: []netip.Prefix{netip.MustParsePrefix("10.99.0.1/24")}, localVirtual: true},
@@ -593,12 +776,12 @@ func TestBindInterfaceSkipsDNSForLocalVirtualBridgesAndFakeIPTUN(t *testing.T) {
 	var lookupCalls atomic.Int32
 	mockHostNetworkWithDNS(t, localVirtualOnly, func(dst netip.Addr) (netip.Addr, bool) {
 		return netip.MustParseAddr("192.168.1.20"), true
-	}, func(host string) ([]netip.Addr, error) {
+	}, func(host string, _, _ []string, _ bool) ([]netip.Addr, error) {
 		lookupCalls.Add(1)
 		return []netip.Addr{netip.MustParseAddr("100.78.102.7")}, nil
 	})
 
-	input := []byte(`proxies:
+	input := []byte(testDoHConfig + `proxies:
   - {name: n1, type: http, server: node1.example.com, port: 443}
   - {name: n2, type: http, server: node2.example.com, port: 443}
 `)
@@ -607,7 +790,7 @@ func TestBindInterfaceSkipsDNSForLocalVirtualBridgesAndFakeIPTUN(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := lookupCalls.Load(); got != 0 {
-		t.Fatalf("expected 0 DNS lookups when only local virtual bridges / fake-IP TUN exist, got %d", got)
+		t.Fatalf("expected 0 DoH lookups when only local virtual bridges / fake-IP TUN exist, got %d", got)
 	}
 	_, nodes := proxyMapByName(t, bound)
 	for _, name := range []string{"n1", "n2"} {
@@ -630,7 +813,7 @@ func TestPrefetchNodeHostsBoundsConcurrency(t *testing.T) {
 			return netip.MustParseAddr("100.64.9.10"), true
 		}
 		return netip.MustParseAddr("192.168.1.20"), true
-	}, func(host string) ([]netip.Addr, error) {
+	}, func(host string, _, _ []string, _ bool) ([]netip.Addr, error) {
 		cur := active.Add(1)
 		for {
 			prev := maxActive.Load()
@@ -644,7 +827,7 @@ func TestPrefetchNodeHostsBoundsConcurrency(t *testing.T) {
 		return []netip.Addr{netip.MustParseAddr("100.78.102.7")}, nil
 	})
 
-	input := []byte(`proxies:
+	input := []byte(testDoHConfig + `proxies:
   - {name: n1, type: http, server: h1.internal.example.cn, port: 8080}
   - {name: n2, type: http, server: h2.internal.example.cn, port: 8080}
   - {name: n3, type: http, server: h3.internal.example.cn, port: 8080}
@@ -665,6 +848,6 @@ func TestPrefetchNodeHostsBoundsConcurrency(t *testing.T) {
 		t.Fatal(err)
 	}
 	if peak := maxActive.Load(); peak < 2 || peak > serverDNSMaxConcurrency {
-		t.Fatalf("expected concurrent DNS lookups between 2 and %d, got peak=%d", serverDNSMaxConcurrency, peak)
+		t.Fatalf("expected concurrent DoH lookups between 2 and %d, got peak=%d", serverDNSMaxConcurrency, peak)
 	}
 }
