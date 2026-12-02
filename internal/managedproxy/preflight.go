@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
@@ -57,6 +58,48 @@ func preflightSocketPath(profile string) (sockPath, cleanupDir string, err error
 	return filepath.Join(dir, "control.sock"), dir, nil
 }
 
+// Mihomo's mixed listener binds both TCP and UDP to the same loopback port.
+// Hold both reservations until the caller is about to start the core.
+func reserveMixedPort() (int, func(), error) {
+	return reserveMixedPortWithTCP(net.Listen)
+}
+
+func reserveMixedPortWithTCP(listenTCP func(string, string) (net.Listener, error)) (int, func(), error) {
+	// TCP :0 normally finds a usable port in one attempt. On Windows its
+	// consecutive choices can all be in a UDP-only exclusion. Spread fallback
+	// candidates over the IANA dynamic range, probing each band once.
+	const firstDynamic = 49152
+	const bands = 32
+	const bandWidth = (65536 - firstDynamic) / bands
+	startBand := rand.IntN(bands)
+	var lastErr error
+	for attempt := 0; attempt <= bands; attempt++ {
+		address := "127.0.0.1:0"
+		if attempt > 0 {
+			band := (startBand + attempt - 1) % bands
+			address = fmt.Sprintf("127.0.0.1:%d", firstDynamic+band*bandWidth+rand.IntN(bandWidth))
+		}
+		tcp, err := listenTCP("tcp4", address)
+		if err != nil {
+			if attempt == 0 {
+				return 0, nil, err
+			}
+			lastErr = err
+			continue
+		}
+		udp, err := net.ListenPacket("udp4", tcp.Addr().String())
+		if err == nil {
+			return tcp.Addr().(*net.TCPAddr).Port, sync.OnceFunc(func() {
+				_ = tcp.Close()
+				_ = udp.Close()
+			}), nil
+		}
+		_ = tcp.Close()
+		lastErr = err
+	}
+	return 0, nil, lastErr
+}
+
 // StartPreflight starts an isolated Mihomo instance for s's route with
 // candidate DNS resolvers, a fresh loopback port, and one-time credentials.
 // The active profile's proxy configuration, control socket, and running core
@@ -76,12 +119,11 @@ func StartPreflight(ctx context.Context, profile string, s Store) (*PreflightPro
 	if err != nil {
 		return nil, err
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	port, releasePort, err := reserveMixedPort()
 	if err != nil {
 		return nil, fmt.Errorf("无法为候选代理探测分配本机端口：%w", err)
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
+	defer releasePort()
 
 	// The config holds node credentials: keep it in the private profile, where
 	// SweepPreflight finds it if this process dies before cleanup.
@@ -163,6 +205,7 @@ func StartPreflight(ctx context.Context, profile string, s Store) (*PreflightPro
 	host.HideCommandWindow(cmd)
 	cmd.Env = coreEnvironment(workDir)
 	cmd.Stdout, cmd.Stderr = logStream, logStream
+	releasePort()
 	if err := cmd.Start(); err != nil {
 		_ = logStream.Close()
 		cleanupFiles()
