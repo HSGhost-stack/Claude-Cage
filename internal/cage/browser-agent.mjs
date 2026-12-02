@@ -9,7 +9,7 @@ import { auditBrowser } from "./browser-audit.mjs";
 import { BrowserVault } from "./browser-vault.mjs";
 import { LoginBrowser, formatCDPDiagnostic, isClaudeSignIn } from "./browser-login.mjs";
 import { PrivateBrowser } from "./browser-private.mjs";
-import { PluginBrowser, PluginCookies } from "./browser-plugin.mjs";
+import { PluginBrowser, PluginCookies, clipboardReadGuard } from "./browser-plugin.mjs";
 import { browserCookies, AccountLoginCookies } from "./browser-cookies.mjs";
 import { BrowserExtensions, extensionUploadLimit } from "./browser-extensions.mjs";
 import { BrowserHistory } from "./browser-history.mjs";
@@ -116,20 +116,16 @@ const loginBrowser = new LoginBrowser(cdp, new AccountLoginCookies("/home/cage-b
 const privateBrowser = new PrivateBrowser(cdp, downloadPath);
 // The marker tells the shared clipboard a credential's tab is open: what is
 // copied in this display then stays here. No tab survives a restart.
-const pluginBrowser = new PluginBrowser(cdp, new PluginCookies("/home/cage-browser/PluginProfiles"), { marker: "/home/cage-browser/.cage-plugin-tabs", guard: guardClipboardReads });
+const pluginBrowser = new PluginBrowser(cdp, new PluginCookies("/home/cage-browser/PluginProfiles"), { marker: "/home/cage-browser/.cage-plugin-tabs", guard: on => guardClipboardReads(on) });
 // While a credential's tab is open, and a few seconds after, no other page
 // may read the clipboard: what is copied there is in it. Only the
 // controller's own clipboard page and the credentials' profiles are left
 // as they are; resetting removes only these overrides, never what the user
 // allowed a site.
-async function guardClipboardReads(on) {
-  const { browserContextIds = [] } = await cdp("Browser.getBrowserContexts");
-  const own = pluginBrowser.contextIds();
-  for (const browserContextId of [undefined, ...browserContextIds.filter(id => !auditExclusions.has(id) && !own.has(id))]) {
-    const scope = browserContextId ? { browserContextId } : {};
-    if (on) await cdp("Browser.setPermission", { permission: { name: "clipboard-read" }, setting: "denied", ...scope });
-    else await cdp("Browser.resetPermissions", scope).catch(() => {});
-  }
+// While a plugin credential's tab is open no other page may read the
+// clipboard: every context but the credentials' own and the audit's.
+function guardClipboardReads(on) {
+  return clipboardReadGuard(cdp, pluginBrowser.contextIds(), auditExclusions)(on);
 }
 pluginBrowser.mark();
 const browserExtensions = new BrowserExtensions({ directory: "/home/cage-browser", cdp, control: splitController, protectedID: extensionId });

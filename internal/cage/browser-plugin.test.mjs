@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PluginBrowser, PluginCookies, pluginBrowserURL } from "./browser-plugin.mjs";
+import { PluginBrowser, PluginCookies, clipboardReadGuard, pluginBrowserURL } from "./browser-plugin.mjs";
 
 const keyA = "a".repeat(24), keyB = "b".repeat(24);
 
@@ -200,4 +200,25 @@ test("round 6: no other page may read the clipboard from before a credential's t
   assert.equal(calls.slice(before).some(([method]) => method === "Target.createTarget"), false);
   fail = false;
   await strict.open(keyA, "https://auth.vendor.com/", async () => "s");
+});
+
+test("the clipboard guard uses only methods the browser has", async () => {
+  // Only real CDP methods answer; Browser.getBrowserContexts does not exist and
+  // made every plugin sign-in page fail at the guard stage.
+  const known = new Set(["Target.getBrowserContexts", "Browser.setPermission", "Browser.resetPermissions"]);
+  const calls = [];
+  const cdp = async (method, params) => {
+    if (!known.has(method)) throw new Error(`'${method}' wasn't found`);
+    calls.push([method, params]);
+    return method === "Target.getBrowserContexts" ? { browserContextIds: ["own", "audit", "other"] } : {};
+  };
+  const guard = clipboardReadGuard(cdp, new Set(["own"]), new Set(["audit"]));
+  await guard(true);
+  assert.deepEqual(calls.slice(1), [
+    ["Browser.setPermission", { permission: { name: "clipboard-read" }, setting: "denied" }],
+    ["Browser.setPermission", { permission: { name: "clipboard-read" }, setting: "denied", browserContextId: "other" }],
+  ]);
+  calls.length = 0;
+  await guard(false);
+  assert.deepEqual(calls.slice(1), [["Browser.resetPermissions", {}], ["Browser.resetPermissions", { browserContextId: "other" }]]);
 });

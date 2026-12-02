@@ -22,6 +22,21 @@ export function pluginBrowserURL(address) {
   return null;
 }
 
+// clipboardReadGuard(cdp, own, excluded)(on) denies (on) or gives back (off)
+// clipboard reads in the default context and every other context, except
+// the credentials' own (own) and those set aside (excluded). The contexts
+// are listed with Target.getBrowserContexts: Browser has no such method.
+export function clipboardReadGuard(cdp, own, excluded = new Set()) {
+  return async on => {
+    const { browserContextIds = [] } = await cdp("Target.getBrowserContexts");
+    for (const browserContextId of [undefined, ...browserContextIds.filter(id => !excluded.has(id) && !own.has(id))]) {
+      const scope = browserContextId ? { browserContextId } : {};
+      if (on) await cdp("Browser.setPermission", { permission: { name: "clipboard-read" }, setting: "denied", ...scope });
+      else await cdp("Browser.resetPermissions", scope).catch(() => {});
+    }
+  };
+}
+
 export class PluginCookies extends AccountLoginCookies {
   async forget(key) {
     try { await unlink(await this.file(key)); }
