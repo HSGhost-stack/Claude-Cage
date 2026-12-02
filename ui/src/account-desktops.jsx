@@ -24,7 +24,7 @@ import { guestKeys } from "./guest-keys.mjs";
 import { followDisplaySize } from "./remote-display.mjs";
 import { claudeDesktopSizeKey, resetDisplaySizeWarning, setDisplaySizeFailure } from "./display-size-warnings.mjs";
 import { DisplaySizeWarning } from "./display-size-warning";
-import { runtimeSocketURL } from "./client-context.mjs";
+import { isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import {
@@ -321,7 +321,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
     setCreating(false);
     setAccountID("");
   };
-  const restoreButton = !showDefault && (
+  const restoreButton = !showDefault && !isRemoteClient() && (
     <button type="button" className="quiet-button" disabled={disabled || Boolean(pending)}
       onClick={() => model.restoreDefault()}>
       {tr("恢复默认 Desktop")}

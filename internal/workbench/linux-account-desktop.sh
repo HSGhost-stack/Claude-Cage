@@ -22,7 +22,11 @@ present = [path for path in profiles if os.path.lexists(path)]
 if present:
     if any(source.parent.resolve() != source.parent for source in present):
         raise OSError("Refusing to archive through a linked profile parent")
-    archive = Path(tempfile.mkdtemp(prefix=".cage-default-desktop-", dir=home))
+    archives = home / ".local/share/cage/desktop-archives"
+    if archives.resolve() != archives:
+        raise OSError("Refusing to archive through a linked destination")
+    archives.mkdir(mode=0o700, parents=True, exist_ok=True)
+    archive = Path(tempfile.mkdtemp(prefix="default-", dir=archives))
     moved = []
     try:
         for source in present:

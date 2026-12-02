@@ -70,17 +70,23 @@ type claudeGuestSnapshot struct {
 	Quota          *claudeQuota `json:"quota"`
 }
 
+// The user explicitly restored this separate display for paired phones.
+type restoredDefaultDesktop struct {
+	AccountID string `json:"account_id,omitempty"`
+}
+
 type claudeAccountList struct {
-	DefaultDesktopRemoved bool              `json:"default_desktop_removed,omitempty"`
-	PendingDesktop        string            `json:"pending_desktop,omitempty"`
-	DesktopRedirects      map[string]string `json:"desktop_redirects,omitempty"`
-	DesktopLabels         map[string]string `json:"desktop_labels,omitempty"`
-	DismissedDefaults     []string          `json:"dismissed_defaults,omitempty"`
-	PendingProxyNode      string            `json:"pending_proxy_node,omitempty"`
-	LastNumber            uint32            `json:"last_number,omitempty"`
-	Accounts              []claudeAccount   `json:"accounts"`
-	PendingLogin          string            `json:"pending_login,omitempty"`
-	Scheduling            claudeScheduling  `json:"scheduling"`
+	RestoredDefault       *restoredDefaultDesktop `json:"restored_default,omitempty"`
+	DefaultDesktopRemoved bool                    `json:"default_desktop_removed,omitempty"`
+	PendingDesktop        string                  `json:"pending_desktop,omitempty"`
+	DesktopRedirects      map[string]string       `json:"desktop_redirects,omitempty"`
+	DesktopLabels         map[string]string       `json:"desktop_labels,omitempty"`
+	DismissedDefaults     []string                `json:"dismissed_defaults,omitempty"`
+	PendingProxyNode      string                  `json:"pending_proxy_node,omitempty"`
+	LastNumber            uint32                  `json:"last_number,omitempty"`
+	Accounts              []claudeAccount         `json:"accounts"`
+	PendingLogin          string                  `json:"pending_login,omitempty"`
+	Scheduling            claudeScheduling        `json:"scheduling"`
 	// Members this version cannot read, kept and written back unchanged.
 	extras claudeRegistryExtras
 }

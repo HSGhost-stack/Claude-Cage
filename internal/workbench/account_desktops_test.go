@@ -513,7 +513,7 @@ func TestHostCanRestoreRetiredDefaultForPhone(t *testing.T) {
 	for _, merged := range []bool{false, true} {
 		s := testServer(t)
 		id := strings.Repeat("a", 24)
-		list := claudeAccountList{DefaultDesktopRemoved: !merged, Accounts: []claudeAccount{{ID: id, Number: 2, Label: "work", DesktopInstanceID: id}}}
+		list := claudeAccountList{DefaultDesktopRemoved: !merged, Accounts: []claudeAccount{{ID: id, Number: 2, Label: "work", Email: "work@example.org", Organization: "work", DesktopInstanceID: id}}}
 		if merged {
 			list.DesktopRedirects = map[string]string{"default": id}
 		}
@@ -551,6 +551,22 @@ func TestHostCanRestoreRetiredDefaultForPhone(t *testing.T) {
 		if err != nil || restored.desktopOwner(id) == nil || restored.desktopOwner("default") != nil {
 			t.Fatal("restore changed independent account ownership", err)
 		}
+		login := claudeGuestSnapshot{LoggedIn: true, Email: "work@example.org", Organization: "work"}
+		changed, destination, restart := restored.bindDesktop("default", login)
+		if !changed || destination != "default" || !restart || restored.RestoredDefault.AccountID != id || restored.desktopOwner(id) == nil {
+			t.Fatal("original login must keep both displays and apply its account scope to the default")
+		}
+		if err := s.saveClaudeAccounts(restored); err != nil {
+			t.Fatal(err)
+		}
+		observed := map[string]desktopObservation{"default": {Running: true, Identity: &login}}
+		if err := s.reconcileDesktops(context.Background(), observed); err != nil || !s.hasDefaultDesktop() || !observed["default"].Running {
+			t.Fatal("repeated login observation retired the restored phone display", err)
+		}
+		scope, err := s.defaultDesktopScope(context.Background())
+		if err != nil || !strings.Contains(scope, id+" shared "+id) {
+			t.Fatal("restored display did not retain the account Code profile", scope, err)
+		}
 		if call() != 200 || calls != 2 {
 			t.Fatal("retry repeated guest archive")
 		}
@@ -582,7 +598,7 @@ func TestRestoreDefaultArchivesOnlyLegacyGUIData(t *testing.T) {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, output)
 	}
-	archives, err := filepath.Glob(filepath.Join(home, ".cage-default-desktop-*"))
+	archives, err := filepath.Glob(filepath.Join(home, ".local/share/cage/desktop-archives/default-*"))
 	if err != nil || len(archives) != 1 {
 		t.Fatalf("archives %v, %v", archives, err)
 	}

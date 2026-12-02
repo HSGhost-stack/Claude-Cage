@@ -313,21 +313,11 @@ func (s *Server) deleteClaudeAccount(ctx context.Context, id string) (claudeAcco
 	if s.accountDesktopsSupported() && s.vmRunning() {
 		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		desktopID := a.DesktopInstanceID
-		if desktopID == "" {
-			desktopID = a.ID
-		}
-		unit := "desktop-" + desktopID + ".service"
-		if desktopID == "default" {
-			unit = "cage-claude-desktop.service"
-		}
-		state, err := s.guest(checkCtx, "systemctl show --property=ActiveState --value "+unit)
+		stopped, err := s.accountDesktopsStopped(checkCtx, &list, a)
 		if err != nil {
 			return list, errors.New("无法确认 Desktop 已关闭，请重新连接环境后再删除账号")
 		}
-		switch strings.TrimSpace(string(state)) {
-		case "inactive", "failed":
-		default:
+		if !stopped {
 			return list, errors.New("请先关闭该账号的 Desktop，再删除账号")
 		}
 		if a.ProxyNodeID != "" {
@@ -337,6 +327,9 @@ func (s *Server) deleteClaudeAccount(ctx context.Context, id string) (claudeAcco
 		}
 	}
 	removed := *a
+	if list.RestoredDefault != nil && list.RestoredDefault.AccountID == id {
+		list.RestoredDefault.AccountID = ""
+	}
 	list.Accounts = slices.DeleteFunc(list.Accounts, func(item claudeAccount) bool { return item.ID == id })
 	if removed.Email != "" {
 		list.dismissDefault(claudeIdentityHash(removed.Email, removed.Organization))
