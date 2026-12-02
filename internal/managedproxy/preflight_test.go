@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -32,8 +33,8 @@ func reserveTestMixedPort(t *testing.T) (int, func()) {
 }
 
 // Windows can exclude whole ranges for just one transport. Model a TCP :0
-// allocator that always picks a UDP-unavailable port, plus a TCP-only
-// exclusion around the first explicit candidate, using real held sockets.
+// allocator that picks a UDP-unavailable port and rejects a TCP-only range
+// around the first explicit candidate. The winning pair uses real sockets.
 func TestReserveMixedPortOutsideSingleProtocolRanges(t *testing.T) {
 	var firstAddr string
 	var tcpRangeCenter int
@@ -54,9 +55,7 @@ func TestReserveMixedPortOutsideSingleProtocolRanges(t *testing.T) {
 			tcpRangeCenter = port
 		}
 		if port >= tcpRangeCenter-128 && port <= tcpRangeCenter+128 {
-			if occupied, err := net.Listen(network, address); err == nil {
-				t.Cleanup(func() { _ = occupied.Close() })
-			}
+			return nil, syscall.EADDRINUSE
 		}
 		return net.Listen(network, address)
 	}
