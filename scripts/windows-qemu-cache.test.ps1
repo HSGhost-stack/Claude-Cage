@@ -67,6 +67,18 @@ try {
     if ($shadow -notlike "*zlib1.dll from C:\Windows\System32*" -or $shadow -notlike "*'gcc -BD:/msys64/ucrt64/bin/'*") {
         throw 'Possible System32 zlib conflict lacks the installation-specific workaround.'
     }
+    foreach ($case in @(@('CC', 'gcc -print-prog-name=cc1'), @('CXX', 'g++ -print-prog-name=cc1plus'))) {
+        $summary = "Preflight: $($case[0]) compile/link exited with 1 (0x00000001)."
+        $summary | Set-Content -LiteralPath $log
+        $hint = Get-WindowsCompilerPreflightError @diagnostic -SystemZlib $false
+        if (!$hint.Contains($case[1]) -or $hint.Contains('0xC0000135')) {
+            throw 'An unexplained GCC driver failure should identify the matching front end without guessing its status.'
+        }
+        @('error: unexpected token', $summary) | Set-Content -LiteralPath $log
+        if ((Get-WindowsCompilerPreflightError @diagnostic -SystemZlib $false).Contains('-print-prog-name')) {
+            throw 'A reported compiler error should lead to the compiler log.'
+        }
+    }
     'as.exe: returned 1 exit status' | Set-Content -LiteralPath $log
     if ((Get-WindowsCompilerPreflightError @diagnostic -SystemZlib $true) -notlike "*'gcc -BD:/msys64/ucrt64/bin/'*") {
         throw 'An assembler failure beside a System32 zlib1.dll lacked the -B workaround.'

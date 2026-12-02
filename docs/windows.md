@@ -120,6 +120,19 @@ QEMU 下载前会分别编译、链接并运行最小 C 和 C++ 程序。默认 
 
 预检失败时，终端显示失败阶段、可取得的退出码和本地 `compiler-preflight.log` 的路径。详细编译器输出保存在这个日志里。若系统目录有 `zlib1.dll` 且日志出现 DLL 加载或汇编器错误，可先清除自定义的 `CC` 和 `CXX`，让构建使用默认工具目录后重试。如果失败发生在随后的 QEMU 配置阶段，脚本会显示 `config.log` 和 `meson-logs/meson-log.txt` 所在目录。[#403](https://github.com/Lee-xeo/Claude-Cage/issues/403)
 
+如果日志只有 `CC compile/link exited with 1 (0x00000001)`，可以在 PowerShell 中直接运行同一套 GCC 的 C 编译前端，读取 Windows 返回的状态码。将第一行改为构建实际使用的 MSYS2 目录。若报错阶段是 `CXX`，将 `gcc.exe` 换成 `g++.exe`，将 `cc1` 换成 `cc1plus`。
+
+```powershell
+$msys = 'C:\msys64'
+$bin = Join-Path $msys 'ucrt64\bin'
+$env:Path = "$bin;$msys\usr\bin;$env:Path"
+$frontend = & "$bin\gcc.exe" "-B$bin/" -print-prog-name=cc1
+'int main(void) { return 0; }' | & $frontend -quiet -fsyntax-only -
+'0x{0:X8}' -f $LASTEXITCODE
+```
+
+`0xC0000135` 表示 Windows 加载程序时缺少 DLL，具体依赖仍需核查。若得到 `0x00000000`，该编译前端可以启动，继续检查原命令的汇编和链接步骤。[#1344](https://github.com/Lee-xeo/Claude-Cage/issues/1344)
+
 依赖默认缓存到 `_output/windows-deps`，可给构建和打包命令传入相同的 `-DependencyCache` 复用缓存。QEMU 按源码、构建脚本和 `CC`/`CXX` 分目录缓存。完整运行时通过加载及哈希校验后才写入缓存，失败后可以直接重试。云部署包的 Linux Mihomo 归档缓存在 `_output/linux-deps`，下载完成并通过 SHA-256 校验后才写入缓存。也可先运行 `.\scripts\fetch-windows-dependencies.ps1` 预取。若公司网络要求代理，在当前构建会话按需设置 `HTTPS_PROXY`、`HTTP_PROXY` 和获准使用的 `GOPROXY`，再重试 NuGet、Go 或构建依赖下载。保留原有证书与哈希校验。
 
 NuGet 报 `Central Directory corrupt` 或 `Received an unexpected EOF or 0 bytes from the transport stream` 时，检查代理是否截断了运行时包的下载。已完成的 QEMU、前端和 NuGet 全局包缓存可以保留。从官方来源下载完整的同版本 `.nupkg`，与 NuGet 官方目录记录的 `packageHash` 核对一致后放入本地目录，再保留 `--locked-mode` 重试还原。命令行同时指定官方源和本地目录时，把 HTTPS 源写在前面，例如 `dotnet restore .\desktop\windows\Cage.Windows.csproj --locked-mode -r win-x64 -p:Configuration=Release --source https://api.nuget.org/v3/index.json --source C:\CageNuGetFeed`；本地目录在前时，部分 SDK 会把后面的地址当作文件路径并报 `NU1301`。也可通过 `NuGet.Config` 配置本地包源。

@@ -477,7 +477,8 @@ function Get-WindowsCompilerPreflightError {
     param([string]$LogPath, [int]$ExitCode, [string]$MsysDirectory, [string]$SystemDirectory, [bool]$SystemZlib)
     $message = "The MSYS2 UCRT64 compiler preflight failed with exit code $ExitCode."
     # The compiler may print local paths or flags. Only echo our own status line.
-    $last = Get-Content -LiteralPath $LogPath -Tail 1
+    $tail = @(Get-Content -LiteralPath $LogPath -Tail 2)
+    $last = $tail | Select-Object -Last 1
     if ($last -cmatch '^Preflight: (CC|CXX) (compile/link|run) (could not start|exited with -?\d+ \(0x[0-9A-F]{8}\))\.$') {
         $message += " $last"
     }
@@ -487,6 +488,9 @@ function Get-WindowsCompilerPreflightError {
         $message += "`nCheck whether the compiler tools load zlib1.dll from $SystemDirectory. Clear CC and CXX to use the default -B prefix, or set `$env:CC = 'gcc -B$bin' and `$env:CXX = 'g++ -B$bin'."
     } elseif ($loader) {
         $message += "`nCheck the UCRT64 tools and their DLLs. Windows reports a missing DLL as 0xC0000135 and a missing entry point as 0xC0000139."
+    } elseif ($tail.Count -eq 1 -and $last -cmatch '^Preflight: (CC|CXX) compile/link exited with 1 \(0x00000001\)\.$') {
+        $lookup = if ($Matches[1] -eq 'CC') { 'gcc -print-prog-name=cc1' } else { 'g++ -print-prog-name=cc1plus' }
+        $message += "`nThe driver reported only exit code 1. With the default UCRT64 toolchain, use '$lookup' to locate the compiler front end and run it directly to read its Windows exit code."
     }
     return $message + "`nCompiler log: $LogPath`nSee docs/windows.md#windows-源码构建."
 }
