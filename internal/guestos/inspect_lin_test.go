@@ -11,8 +11,12 @@ import (
 )
 
 func TestLinuxInspectionRequiresUEFIFirmware(t *testing.T) {
+	t.Setenv("QEMU_SYSTEM_X86_64", "")
 	pass := func(io.Writer) bool { return true }
-	noKVM := func(w io.Writer) bool { fmt.Fprintln(w, "Error: /dev/kvm does not exist (KVM unavailable)."); return false }
+	noKVM := func(w io.Writer) bool {
+		fmt.Fprintln(w, "Error: /dev/kvm does not exist (KVM unavailable).")
+		return false
+	}
 	noQEMU := func(w io.Writer) bool {
 		fmt.Fprintln(w, "Error: Lima needs 'qemu-system-x86_64' on PATH (not found).")
 		return false
@@ -54,8 +58,17 @@ func TestLinuxInspectionRequiresUEFIFirmware(t *testing.T) {
 		t.Fatalf("custom QEMU missing: %+v", r)
 	}
 
+	t.Setenv("QEMU_SYSTEM_X86_64", "/opt/missing/bin/qemu-system-x86_64")
+	r = linuxInspection("amd64", noKVM, qemuMissing)
+	if r.HostCheckPassed || !strings.Contains(r.Detail, "/dev/kvm") || !strings.Contains(r.Detail, "QEMU_SYSTEM_X86_64") {
+		t.Fatalf("missing KVM and invalid QEMU override: %+v", r)
+	}
+
 	unused := func(io.Writer) bool { t.Fatal("host preflight must not run on an unsupported host"); return false }
-	unusedFirmware := func() (string, error) { t.Fatal("firmware must not be resolved on an unsupported host"); return "", nil }
+	unusedFirmware := func() (string, error) {
+		t.Fatal("firmware must not be resolved on an unsupported host")
+		return "", nil
+	}
 	if r := linuxInspection("arm64", unused, unusedFirmware); r.WorkbenchSupport != "unsupported-host" || r.HostCheckPassed {
 		t.Fatalf("Linux ARM64: %+v", r)
 	}

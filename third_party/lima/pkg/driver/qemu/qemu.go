@@ -1394,8 +1394,13 @@ func findFirmware(qemuExe string, arch limatype.Arch, distro []string) (string, 
 		// The firmware shipped beside QEMU belongs to that QEMU version.
 		// Prefer it over an old manual copy in the user's .local directory.
 		bundled := filepath.Join(binDir, relativePathWin)
-		if _, err := os.Stat(bundled); err == nil || !errors.Is(err, os.ErrNotExist) {
-			return bundled, err
+		if _, err := os.Stat(bundled); err == nil {
+			if !readableFirmware(bundled) {
+				return "", fmt.Errorf("packaged firmware %q must be a readable, non-empty regular file", bundled)
+			}
+			return bundled, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
 		}
 	}
 	candidates := []string{

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/vm"
@@ -28,7 +29,7 @@ func linuxInspection(goarch string, check func(io.Writer) bool, firmware func() 
 	path, err := firmware()
 	switch {
 	case err == nil:
-	case errors.Is(err, vm.ErrQEMUNotFound) && !r.HostCheckPassed:
+	case errors.Is(err, vm.ErrQEMUNotFound) && !r.HostCheckPassed && os.Getenv("QEMU_SYSTEM_X86_64") == "":
 		// QEMU itself is missing, which check has already explained.
 	case errors.Is(err, vm.ErrQEMUNotFound):
 		// check found qemu-system-x86_64, but Lima runs the one named by

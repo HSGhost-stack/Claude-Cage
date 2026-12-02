@@ -142,4 +142,11 @@ func TestWindowsPackagedFirmwareBeatsOldUserCopy(t *testing.T) {
 	if err != nil || got != bundled {
 		t.Fatalf("selected %q instead of the packaged %q: %v", got, bundled, err)
 	}
+
+	if err := os.Truncate(bundled, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := getFirmware(filepath.Join(binDir, "qemu-system-x86_64.exe"), limatype.X8664); err == nil || got != "" {
+		t.Fatalf("accepted damaged packaged firmware or substituted an old copy: %q, %v", got, err)
+	}
 }

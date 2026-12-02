@@ -10,7 +10,7 @@ Handle empty QEMU command overrides and skip special files before opening.
 
 diff --git a/pkg/driver/qemu/firmware_linux_test.go b/pkg/driver/qemu/firmware_linux_test.go
 new file mode 100644
-index 0000000..8e45905
+index 00000000..8e459059
 --- /dev/null
 +++ b/pkg/driver/qemu/firmware_linux_test.go
 @@ -0,0 +1,29 @@
@@ -44,7 +44,7 @@ index 0000000..8e45905
 +	}
 +}
 diff --git a/pkg/driver/qemu/firmware_test.go b/pkg/driver/qemu/firmware_test.go
-index 01da5fe..7d3c649 100644
+index 01da5feb..29765cd6 100644
 --- a/pkg/driver/qemu/firmware_test.go
 +++ b/pkg/driver/qemu/firmware_test.go
 @@ -7,6 +7,7 @@ import (
@@ -146,8 +146,20 @@ index 01da5fe..7d3c649 100644
  func TestWindowsPackagedFirmwareBeatsOldUserCopy(t *testing.T) {
  	if runtime.GOOS != "windows" {
  		t.Skip("Windows QEMU distribution layout")
+@@ -57,4 +142,11 @@ func TestWindowsPackagedFirmwareBeatsOldUserCopy(t *testing.T) {
+ 	if err != nil || got != bundled {
+ 		t.Fatalf("selected %q instead of the packaged %q: %v", got, bundled, err)
+ 	}
++
++	if err := os.Truncate(bundled, 0); err != nil {
++		t.Fatal(err)
++	}
++	if got, err := getFirmware(filepath.Join(binDir, "qemu-system-x86_64.exe"), limatype.X8664); err == nil || got != "" {
++		t.Fatalf("accepted damaged packaged firmware or substituted an old copy: %q, %v", got, err)
++	}
+ }
 diff --git a/pkg/driver/qemu/qemu.go b/pkg/driver/qemu/qemu.go
-index 753a05b..2ff4c72 100644
+index 753a05b2..f57ff2a5 100644
 --- a/pkg/driver/qemu/qemu.go
 +++ b/pkg/driver/qemu/qemu.go
 @@ -1224,6 +1224,9 @@ func Exe(arch limatype.Arch) (exe string, args []string, err error) {
@@ -197,7 +209,23 @@ index 753a05b..2ff4c72 100644
  	switch arch {
  	case limatype.X8664, limatype.AARCH64, limatype.ARMV7L, limatype.RISCV64:
  	default:
-@@ -1362,7 +1394,29 @@ func getFirmware(qemuExe string, arch limatype.Arch) (string, error) {
+@@ -1353,8 +1385,13 @@ func getFirmware(qemuExe string, arch limatype.Arch) (string, error) {
+ 		// The firmware shipped beside QEMU belongs to that QEMU version.
+ 		// Prefer it over an old manual copy in the user's .local directory.
+ 		bundled := filepath.Join(binDir, relativePathWin)
+-		if _, err := os.Stat(bundled); err == nil || !errors.Is(err, os.ErrNotExist) {
+-			return bundled, err
++		if _, err := os.Stat(bundled); err == nil {
++			if !readableFirmware(bundled) {
++				return "", fmt.Errorf("packaged firmware %q must be a readable, non-empty regular file", bundled)
++			}
++			return bundled, nil
++		} else if !errors.Is(err, os.ErrNotExist) {
++			return "", err
+ 		}
+ 	}
+ 	candidates := []string{
+@@ -1362,7 +1399,29 @@ func getFirmware(qemuExe string, arch limatype.Arch) (string, error) {
  		filepath.Join(localDir, relativePath),     // macOS (homebrew)
  		filepath.Join(binDir, relativePathWin),    // Windows installer
  	}
@@ -210,7 +238,7 @@ index 753a05b..2ff4c72 100644
 +			return f, nil
 +		}
 +	}
-+
+ 
 +	if arch == limatype.X8664 {
 +		if runtime.GOOS == "linux" {
 +			return "", fmt.Errorf("could not find readable firmware for %#q (hint: install OVMF, e.g. `sudo apt install ovmf` on Debian/Ubuntu, or try setting `firmware.legacyBIOS` to `true`)", arch)
@@ -220,14 +248,14 @@ index 753a05b..2ff4c72 100644
 +	qemuArch := strings.TrimPrefix(filepath.Base(qemuExe), "qemu-system-")
 +	return "", fmt.Errorf("could not find firmware for %#q (hint: try copying the `edk-%s-code.fd` firmware to $HOME/.local/share/qemu/)", arch, qemuArch)
 +}
- 
++
 +// distroFirmware lists where distribution packages install UEFI code images.
 +func distroFirmware(arch limatype.Arch) []string {
 +	var candidates []string
  	switch arch {
  	case limatype.X8664:
  		// Archlinux package "edk2-ovmf"
-@@ -1398,20 +1452,7 @@ func getFirmware(qemuExe string, arch limatype.Arch) (string, error) {
+@@ -1398,20 +1457,7 @@ func getFirmware(qemuExe string, arch limatype.Arch) (string, error) {
  		// Fedora package "edk2-riscv64"
  		candidates = append(candidates, "/usr/share/edk2/riscv/RISCV_VIRT_CODE.fd")
  	}
