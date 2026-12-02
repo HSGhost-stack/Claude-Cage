@@ -6,7 +6,13 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 const { startDisplay } = await import("./rfb-wire-fixture.mjs");
 const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5199");
-const fixture = await createWorkbench({ mockWebSockets: false, url: display.url });
+const fixture = await createWorkbench({
+  mockWebSockets: false,
+  url: display.url,
+  beforeNavigate: page => page.addInitScript(() => {
+    localStorage.setItem("cage-browser-tab-layout", JSON.stringify("vertical"));
+  }),
+});
 const { page, state, browser, errors } = fixture;
 const report = display.stats;
 report.checks = [];
@@ -28,9 +34,17 @@ try {
   // #1211: briefly visiting settings should suspend input without paying for
   // another RFB handshake on return.
   const firstConnection = report.connections;
+  await page.locator(".remote-canvas textarea").focus();
+  await page.keyboard.down("Shift");
+  await page.keyboard.down("ArrowLeft");
+  const keysBeforeSwitch = [0xffe1, 0xff51];
+  await assertKeys(true, keysBeforeSwitch);
   await page.getByRole("button", {name: /^设置/}).click();
   const settings = page.getByRole("region", {name:"设置",exact:true});
   await settings.waitFor();
+  await assertKeys(false, keysBeforeSwitch);
+  await page.keyboard.up("ArrowLeft");
+  await page.keyboard.up("Shift");
   await page.keyboard.press("Escape");
   await settings.waitFor({state:"hidden"});
   await page.getByText("正在连接画面", {exact:true}).waitFor({state:"hidden"});
@@ -84,7 +98,6 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 250));
     assert.ok(report.frames > paused, "native window visibility did not resume frames");
   }
-  assert.deepEqual(errors, []);
   report.checks.push("real RFB frames", "tabs preserved", "frames resumed");
   if (!process.env.CAGE_PERF_BASELINE) report.checks.push("hidden frames stopped", "native occlusion paused");
   const soakSeconds = Number(process.env.CAGE_PERF_SOAK_SECONDS || 0);
@@ -111,6 +124,14 @@ try {
     report.checks.push(`${soakSeconds}s repeated display reconnect soak`);
     await session.detach();
   }
+  const rail = page.getByRole("complementary", { name: "竖排标签栏" });
+  await rail.waitFor();
+  await page.getByRole("button", { name: /^在 .* 新建终端$/ }).first().click();
+  await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
+  await page.locator(".terminal-lane:not([hidden])").waitFor();
+  assert.equal(await rail.isVisible(), false, "the browser tab rail remained visible in the terminal");
+  assert.deepEqual(errors, []);
+  report.checks.push("held keys released on entering settings", "vertical browser rail hidden in terminal");
   const output = process.env.CAGE_PERF_REPORT;
   if (output) await fs.writeFile(output, JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
@@ -120,4 +141,11 @@ try {
 } finally {
   await browser.close();
   await display.close();
+}
+
+async function assertKeys(down, symbols) {
+  const received = () => symbols.every(symbol => report.keys.some(key => key.symbol === symbol && key.down === down));
+  const deadline = Date.now() + 1000;
+  while (!received() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(received(), `missing key ${down ? "press" : "release"} on the display: ${JSON.stringify(report.keys)}`);
 }

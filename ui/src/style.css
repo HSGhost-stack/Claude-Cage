@@ -3381,7 +3381,7 @@ svg {
 }
 
 .audio-controls { position: relative; display: flex; align-items: center; flex-shrink: 0; }
-.status-bar .audio-controls > button:last-child { border: 0; padding: 0; }
+.status-bar .audio-controls > button { border: 0; padding: 0; }
 .mic-indicator {
   display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
   height: 22px; padding: 0 5px; border-radius: var(--radius-sm);
@@ -3400,7 +3400,7 @@ svg {
   .mic-dot { animation: none; }
 }
 .audio-volume-panel {
-  position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 20;
+  position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); z-index: 20;
   display: flex; justify-content: center; padding: 12px 10px;
   border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper);
   box-shadow: var(--shadow-md);
@@ -3442,7 +3442,7 @@ svg {
 /* The paired headers keep the same physical left/right order as the browser view. */
 html[dir="rtl"] .browser-headers:has(.browser-header-cell + .browser-header-cell) { direction: ltr; }
 html[dir="rtl"] .browser-header-cell { direction: rtl; }
-.browser-lane.vertical-browser {
+.browser-lane.vertical-browser:not([hidden]) {
   display: grid;
   grid-template-columns: min(200px, 32%) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);

@@ -59,6 +59,7 @@ export const RemoteView = forwardRef(function RemoteView(
     return () => clearTimeout(timeout);
   }, [retain, screenVisible]);
   useEffect(() => {
+    if (!screenVisible) input.current?.deactivate();
     if (rfb.current) rfb.current.viewOnly = !screenVisible;
   }, [screenVisible]);
   useEffect(() => { displayResize.current?.update(); }, [zoom]);
