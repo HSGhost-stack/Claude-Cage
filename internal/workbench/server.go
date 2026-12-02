@@ -938,6 +938,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"safety": s.safety, "environment_update_required": s.guestUpdateRequired, "environment_update_error": s.guestUpdateError,
 		"abandoned_guests": s.abandonedGuestList(), "abandoned_environment": s.abandonedEnvironmentSystem(),
 	}
+	if outage := s.interruptionStatusLocked(time.Now()); outage != nil {
+		view["network_interruption"] = outage
+	}
 	if time.Now().Before(s.hostCLIBrowser.until) {
 		view["host_cli_browser"] = s.hostCLIBrowser
 	}
@@ -1059,14 +1062,27 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	loc, usedPreflight, err := s.probeCandidateLocation(r.Context(), old, v.Config, v.Preferences)
-	if !usedPreflight {
-		if finishErr := s.finishLocationProbe(v.Config, loc, err); finishErr != nil {
+	loc, observed, err := s.probeCandidateLocation(r.Context(), old, v.Config, v.Preferences)
+	if observed != nil {
+		if finishErr := s.finishLocationProbe(r.Context(), observed, v.Config, loc, err); finishErr != nil {
 			requestError(w, finishErr)
 			return
 		}
 	}
 	if err != nil {
+		if observed != nil && observed.Mode == cage.GateOpen && loc.IP == "" && cage.ExitProbeTransient(err) {
+			s.mu.Lock()
+			g := s.safety.Gate
+			active := s.networkOpenLocked(time.Now()) && g.RunID == observed.RunID && g.Epoch == observed.Epoch
+			s.mu.Unlock()
+			if active {
+				reason := "本次采样未取得出口地址"
+				if errors.Is(err, cage.ErrExitProbeBlocked) {
+					reason = "经所选代理可以访问连通性检查地址，但出口地址查询未得到应答"
+				}
+				err = usererror.New("验证代理出口", reason, transientExitProbeMessage, err)
+			}
+		}
 		requestError(w, err)
 		return
 	}

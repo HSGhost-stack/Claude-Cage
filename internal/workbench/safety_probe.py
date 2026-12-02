@@ -96,6 +96,8 @@ def probe(path):
         try:
             parsed = json.loads(error.read(4096))
             if isinstance(parsed, dict):
+                if isinstance(parsed.get("retryable"), bool):
+                    body["retryable"] = parsed["retryable"]
                 for key in ("error", "reason"):
                     if isinstance(parsed.get(key), str):
                         body[key] = parsed[key]
@@ -195,8 +197,9 @@ except OSError: print('unknown')
     except OSError:
         pass
 
-if args["stage"] == "network":
+if args["stage"] in ("network", "terminal-egress"):
     result["egress"] = probe("/egress")
+if args["stage"] == "network":
     result["dns"] = probe("/dns")
 
 print(json.dumps(result))

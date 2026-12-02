@@ -113,6 +113,7 @@ var (
 	// ErrExitProbeTimeout reports that every exit probe timed out waiting for a
 	// live exit IP measurement.
 	ErrExitProbeTimeout = errors.New("exit probe timed out")
+	errNodeProbeTimeout = errors.New("node dial and all exit probes timed out")
 	// ErrExitProbeBlocked reports that every exit probe timed out while the
 	// same proxy reached the fixed reachability target, so the exit most
 	// likely blocks the echo services rather than the node being down.
@@ -140,7 +141,7 @@ var (
 // closes at once. Each return in probeExitIPServices that reports a timeout
 // must keep this true; nothing else may.
 func ExitProbeTransient(err error) bool {
-	return errors.Is(err, context.DeadlineExceeded)
+	return errors.Is(err, ErrExitProbeTimeout) || errors.Is(err, errNodeProbeTimeout)
 }
 
 type exitProbeStageTiming struct {
@@ -244,7 +245,7 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 			reported = append(reported, failure)
 		}
 	}
-	if errors.Is(ctx.Err(), context.Canceled) {
+	if ctx.Err() != nil {
 		return "", usererror.Wrap("通过所选代理查询出口 IP", ctx.Err(), "外网保持关闭。")
 	}
 	failure, onlyCoreTimeouts := coreDialFailure(probeStarted)
@@ -467,7 +468,7 @@ func dialFailureError(failure *managedproxy.DialFailure, reported []string, clos
 	if probeTimedOut {
 		// ExitProbeTransient: the live monitor may retry within its existing
 		// lease. Keep the diagnostic code and message specific to the node.
-		cause = errors.Join(cause, context.DeadlineExceeded)
+		cause = errors.Join(cause, errNodeProbeTimeout, context.DeadlineExceeded)
 	}
 	return usererror.Coded("node."+failure.Stage+"."+failure.Cause, action, reason, next, cause)
 }
@@ -787,9 +788,10 @@ func (g *EgressGate) serveDiagnostic(parent context.Context, conn net.Conn, faul
 	}
 	g.mu.Unlock()
 	if err != nil {
-		writeDiagnostic(conn, 503, map[string]string{
-			"error":  "proxy_unavailable",
-			"reason": diagnosticProbeReason(err),
+		writeDiagnostic(conn, 503, map[string]any{
+			"error":     "proxy_unavailable",
+			"reason":    diagnosticProbeReason(err),
+			"retryable": ExitProbeTransient(err),
 		})
 		return
 	}

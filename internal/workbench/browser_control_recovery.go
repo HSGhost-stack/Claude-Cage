@@ -32,10 +32,22 @@ var (
 // and only then check: a check started while it is still starting fails
 // again. Automatic rechecks and the monitor never restart the browser.
 func (s *Server) runManualSafetyCheck() error {
-	if err := s.recoverBrowserControl(); err != nil {
-		return err
+	s.mu.Lock()
+	interruption := s.safety.interruption
+	s.mu.Unlock()
+	err := s.recoverBrowserControl()
+	if err == nil {
+		err = s.runSafetyCheck()
 	}
-	return s.runSafetyCheck()
+	if interruption != nil && err != nil && !errors.Is(err, context.Canceled) {
+		s.mu.Lock()
+		if s.safety.interruption == interruption && !s.networkPaused && !s.closing {
+			message := usererror.Display("检查联网条件", err, "请重新检测。").Error()
+			s.recordInterruptionCheckLocked(interruption, diagnostics.Redact(message), time.Time{})
+		}
+		s.mu.Unlock()
+	}
+	return err
 }
 
 func (s *Server) recoverBrowserControl() error {
@@ -53,6 +65,9 @@ func (s *Server) restartGuestBrowser(ctx context.Context) error {
 // failed for a reason other than the browser: the check reports that itself.
 func recoverBrowserControl(ctx context.Context, attach func() error, restart func(context.Context) error, notify func(string)) error {
 	err := waitBrowserControl(ctx, attach, browserControlGrace)
+	if usererror.Code(err) == "environment.control.attach" {
+		return err // attach already tried a fresh connection before recording this failure.
+	}
 	if !errors.As(err, new(browserControlError)) {
 		return nil
 	}

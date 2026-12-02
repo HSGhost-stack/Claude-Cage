@@ -22,7 +22,7 @@ func TestExitProbeTimeoutKeepsExistingLeaseWithoutRenewing(t *testing.T) {
 	verified := s.safety.VerifiedAt
 	for i := 0; i < 2; i++ {
 		s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) {
-			return "", context.DeadlineExceeded
+			return "", cage.ErrExitProbeTimeout
 		})
 		after := gate.Status()
 		if after.Mode != cage.GateOpen || after.Until != before.Until || !s.safety.VerifiedAt.Equal(verified) {
@@ -424,17 +424,17 @@ func TestProxyHealthRecoverySchedulesFullRecheckAfterCoreRecovers(t *testing.T) 
 		t.Fatalf("repeated healthy tick reset backoff: got %+v, want %+v", s.recovery, backedOff)
 	}
 
-	// Step 4: Another proxy failure while waiting cancels pending recovery until healthy again.
+	// A second readiness failure freezes this attempt without replacing its closure.
 	s.checkProxyHealthWith(unhealthy)
-	if s.recovery.RunID != "" || gate.Status().Mode != cage.GateClosed {
-		t.Fatalf("second proxy failure did not clear pending recovery: recovery=%+v gate=%+v", s.recovery, gate.Status())
+	if s.recovery.Epoch != first.Epoch || gate.Status().Epoch != first.Epoch || s.recovery.Attempts != backedOff.Attempts {
+		t.Fatalf("second proxy failure lost the pending recovery: recovery=%+v gate=%+v", s.recovery, gate.Status())
 	}
 
 	// Step 5: Core recovers again and full check passes -> gate opens and recovery clears.
 	s.checkProxyHealthWith(healthy)
 	expected := s.recovery
-	if expected.RunID == "" || expected.Epoch != gate.Status().Epoch {
-		t.Fatalf("recovery not rescheduled for new closed epoch: %+v (gate=%+v)", expected, gate.Status())
+	if expected.Epoch != gate.Status().Epoch || expected.Next.After(time.Now()) || expected.Attempts != backedOff.Attempts {
+		t.Fatalf("healthy edge did not expedite the existing recovery: %+v (gate=%+v)", expected, gate.Status())
 	}
 	err := s.runNetworkRecovery(expected, func() error {
 		if err := gate.BeginCheck(); err != nil {
@@ -478,6 +478,7 @@ func TestProxyHealthRecoveryRespectsPauseConfigReportAndReason(t *testing.T) {
 			case "other-close-reason":
 				gate.Close("出口位于不允许的地区")
 				s.publishGate(gate.Status())
+				s.checkProxyHealthWith(unhealthy)
 			case "no-prior-report":
 				cfg, _ := loadConfig(s.configPath)
 				freshGate, err := cage.NewEgressGate(cfg)
@@ -501,5 +502,61 @@ func TestProxyHealthRecoveryRespectsPauseConfigReportAndReason(t *testing.T) {
 				t.Fatalf("%s unexpectedly opened gate: %+v", tc, gate.Status())
 			}
 		})
+	}
+}
+
+func TestCoreReadinessDuringExitRecoveryExpeditesOnlyOnce(t *testing.T) {
+	s, gate := appliedProxyHealthServer(t)
+	down := func(context.Context, string, managedproxy.Store) string { return "readiness.configs.timeout" }
+	up := func(context.Context, string, managedproxy.Store) string { return "" }
+	gate.Close("宿主出口采样失败")
+	closed := gate.Status()
+	s.publishGate(closed)
+	s.scheduleNetworkRecovery(closed)
+	s.recovery.Attempts = 3
+	s.recovery.Next = time.Now().Add(2 * time.Minute)
+	prior := s.recovery
+	s.checkProxyHealthWith(up)
+	if s.recovery != prior {
+		t.Fatal("steady readiness expedited a sample failure")
+	}
+	s.checkProxyHealthWith(down)
+	s.checkProxyHealthWith(down)
+	if gate.Status().Epoch != closed.Epoch || s.recovery.Attempts != prior.Attempts || s.recovery.Next != prior.Next {
+		t.Fatalf("unavailable core replaced the closed gate or its backoff: %+v", s.recovery)
+	}
+	// A due retry must still wait until the core can serve it.
+	s.recovery.Next = time.Now().Add(-time.Second)
+	s.recoverNetwork()
+	if s.jobs.snapshot().Running {
+		t.Fatal("full recheck admitted while core unavailable")
+	}
+	s.recovery.Next = prior.Next
+	s.checkProxyHealthWith(up)
+	first := s.recovery
+	if first.Next.After(time.Now()) || first.Attempts != prior.Attempts || gate.Status().Mode != cage.GateClosed {
+		t.Fatalf("recovery was not expedited in place: %+v", first)
+	}
+	// Keep the next failed full check's regular backoff, even across a second flap.
+	if err := s.runNetworkRecovery(first, func() error { return errors.New("dns unavailable") }); err == nil {
+		t.Fatal("expected failed full check")
+	}
+	later := s.recovery
+	s.checkProxyHealthWith(down)
+	s.checkProxyHealthWith(up)
+	if s.recovery != later || later.Attempts != 4 || time.Until(later.Next) < 3*time.Minute {
+		t.Fatalf("second edge restarted or shortened backoff: %+v vs %+v", s.recovery, later)
+	}
+}
+
+func TestSupersededRecheckCannotAdoptAnotherClosure(t *testing.T) {
+	s, g := failedMonitoringServer(t)
+	expected := s.recovery
+	err := s.runNetworkRecovery(expected, func() error {
+		g.Close("new policy failure")
+		return cage.ErrObservationSuperseded
+	})
+	if !errors.Is(err, cage.ErrObservationSuperseded) || s.recovery.RunID != "" || g.Status().Reason != "new policy failure" {
+		t.Fatal("obsolete check scheduled recovery for another closure", err)
 	}
 }

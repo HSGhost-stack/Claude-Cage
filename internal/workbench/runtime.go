@@ -206,9 +206,39 @@ func (s *Server) attach() error {
 	s.mu.Lock()
 	reuseLogin := s.preferences.ReuseClaudeLogin
 	s.mu.Unlock()
-	b, err := s.guest(ctx, linuxLoginPreferences(reuseLogin)+"\n"+guestConnectionSnapshot)
+	snapshot := linuxLoginPreferences(reuseLogin) + "\n" + guestConnectionSnapshot
+	b, err := s.guest(ctx, snapshot)
+	if err != nil && ctx.Err() == nil && guestProbeTransportLost(classifyGuestProbeError(ctx, err)) {
+		// The login preference is idempotent. A new connection can read the
+		// snapshot after the first SSH process exited before returning it.
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-time.After(guestProbeRetryDelay):
+			b, err = s.guest(ctx, snapshot)
+		}
+	}
 	if err != nil {
-		return errors.New("环境尚未准备好")
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
+		s.mu.Lock()
+		s.ready = false
+		s.mu.Unlock()
+		probe := classifyGuestProbeError(ctx, err)
+		reason := usererror.Reason(err)
+		switch probe.kind {
+		case "timeout":
+			reason = "读取环境连接信息超时"
+		case "transport":
+			reason = "与环境的 SSH 连接中断（退出码 255）"
+		default:
+			if reason == "" {
+				reason = "未能取得环境的连接信息"
+			}
+		}
+		_ = diagnostics.New(s.profile).Record("warn", "environment-control", fmt.Sprintf("stage=attach failure=%s exit=%d", probe.kind, probe.exit))
+		return usererror.Coded("environment.control.attach", "连接环境控制通道", reason, "请重新连接；持续失败时保存工作后重启环境。", err)
 	}
 	credentials, manifest, err := parseGuestConnection(b)
 	s.mu.Lock()
@@ -553,11 +583,16 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	auto := preferences.AutoTimezone || preferences.AutoLanguage
 	s.mu.Unlock()
 	s.setMessage("正在验证代理出口…")
-	loc, probeErr := probeEnvironmentLocation(s.operationContext(), cfg, preferences)
+	ctx := s.operationContext()
+	observed, err := s.locationProbeGate(ctx)
+	if err != nil {
+		return err
+	}
+	loc, probeErr := probeEnvironmentLocation(ctx, cfg, preferences)
 	if s.operationContext().Err() != nil {
 		return s.operationContext().Err()
 	}
-	if err := s.finishLocationProbe(cfg, loc, probeErr); err != nil {
+	if err := s.finishLocationProbe(ctx, observed, cfg, loc, probeErr); err != nil {
 		return err
 	}
 	if probeErr != nil && !s.environmentPrepared() {
@@ -693,26 +728,30 @@ func needsBootstrapPreflight(old, candidate cage.Config, p managedproxy.Store) b
 // active core's resolvers, it validates through an isolated temporary core so
 // replacing a failing bootstrap resolver can recover without touching the
 // active proxy or guest gate (#748).
-func (s *Server) probeCandidateLocation(ctx context.Context, old, candidate cage.Config, prefs Preferences) (Location, bool, error) {
+func (s *Server) probeCandidateLocation(ctx context.Context, old, candidate cage.Config, prefs Preferences) (Location, *cage.GateStatus, error) {
 	p, err := managedproxy.Load(s.profile)
 	if err != nil {
-		return Location{}, false, err
+		return Location{}, nil, err
 	}
 	probeCfg := candidate
-	usedPreflight := false
+	var observed *cage.GateStatus
 	if needsBootstrapPreflight(old, candidate, p) {
 		p.GuestDNS = candidate.DNSEndpoints()
 		p.BootstrapDNS = candidate.BootstrapEndpoints()
 		preflight, err := startPreflightProxy(ctx, s.profile, p)
 		if err != nil {
-			return Location{}, true, err
+			return Location{}, nil, err
 		}
 		defer preflight.Close()
 		probeCfg.ProxyURL = preflight.Endpoint
-		usedPreflight = true
+	} else if old.Fingerprint() == candidate.Fingerprint() {
+		observed, err = s.locationProbeGate(ctx)
+		if err != nil {
+			return Location{}, nil, err
+		}
 	}
 	loc, err := probeEnvironmentLocation(ctx, probeCfg, prefs)
-	return loc, usedPreflight, err
+	return loc, observed, err
 }
 
 type jobRecoveryError struct {
@@ -748,9 +787,10 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 	var pendingStaticDraftErr error
 	if changed && validate && old.RequireManagedProxy(s.profile) == nil {
 		s.setMessage("正在验证新出口，现有环境保持运行…")
-		loc, usedPreflight, e := s.probeCandidateLocation(s.operationContext(), old, v.Config, v.Preferences)
-		if !usedPreflight {
-			if err := s.finishLocationProbe(v.Config, loc, e); err != nil {
+		ctx := s.operationContext()
+		loc, observed, e := s.probeCandidateLocation(ctx, old, v.Config, v.Preferences)
+		if observed != nil {
+			if err := s.finishLocationProbe(ctx, observed, v.Config, loc, e); err != nil {
 				return err
 			}
 		}

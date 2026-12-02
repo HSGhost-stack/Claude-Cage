@@ -17,6 +17,8 @@ type networkRecovery struct {
 	Epoch                uint64
 	Next                 time.Time
 	Attempts             int
+	coreUnavailable      bool
+	coreRecoveryAdvanced bool
 	pressureLogged       bool
 	// pressureSince is when memory pressure first postponed this attempt.
 	pressureSince time.Time
@@ -31,34 +33,42 @@ const networkRecoveryPressureLimit = 5 * time.Minute
 // Called with s.mu held. Reuse the ordinary network status text on every
 // platform; no independent timer or cached permission is introduced.
 func (s *Server) networkRecoveryMessageLocked(now time.Time) string {
+	message, _ := s.networkRecoveryStatusLocked(now)
+	return message
+}
+
+func (s *Server) networkRecoveryStatusLocked(now time.Time) (string, *time.Time) {
 	r := s.recovery
 	if r.RunID == "" || s.networkPaused || s.closing || s.safety.pauseVersion != r.PauseVersion || s.safety.Gate == nil || s.safety.Gate.RunID != r.RunID || s.safety.Gate.Configuration != r.Configuration || s.safety.Gate.Mode == cage.GateOpen {
-		return ""
+		return "", nil
 	}
 	if s.safety.Gate.Mode == cage.GateClosed && s.safety.Gate.Epoch != r.Epoch {
-		return "" // A newer closure must not promise this recovery will run.
+		return "", nil // A newer closure must not promise this recovery will run.
 	}
 	job := s.jobs.snapshot()
 	if s.safety.Gate.Mode != cage.GateClosed && (!job.Running || job.Kind != "network-recovery") {
-		return "" // A manual check owns the next transition.
+		return "", nil // A manual check owns the next transition.
 	}
 	if job.Running {
 		if job.Kind == "network-recovery" {
-			return "正在执行自动完整重检，通过后恢复联网"
+			return "正在执行自动完整重检，通过后恢复联网", nil
 		}
-		return "自动重检正在等待当前操作完成"
+		return "自动重检正在等待当前操作完成", nil
 	}
 	if !s.ready {
-		return "自动重检正在等待环境就绪"
+		return "自动重检正在等待环境就绪", nil
+	}
+	if r.coreUnavailable {
+		return "自动重检正在等待内置代理就绪", nil
 	}
 	if now.Before(r.Next) {
 		seconds := (r.Next.Sub(now) + time.Second - 1) / time.Second
-		return fmt.Sprintf("自动重检将在 %d 秒后尝试", seconds)
+		return fmt.Sprintf("自动重检将在 %d 秒后尝试", seconds), &r.Next
 	}
 	if r.pressureLogged {
-		return "自动重检正在等待内存压力缓解"
+		return "自动重检正在等待内存压力缓解", nil
 	}
-	return "自动重检正在等待后台调度"
+	return "自动重检正在等待后台调度", nil
 }
 
 func (s *Server) scheduleNetworkRecovery(state cage.GateStatus) {
@@ -96,6 +106,9 @@ func (s *Server) recoverNetwork() {
 		return
 	case jobRunning:
 		timing.result = "job_running"
+		return
+	case r.coreUnavailable:
+		timing.result = "proxy_not_ready"
 		return
 	case time.Now().Before(r.Next):
 		timing.result = "retry_not_due"
@@ -190,7 +203,7 @@ func (s *Server) finishNetworkRecovery(expected networkRecovery, err error) erro
 	if s.recovery != expected {
 		return err
 	}
-	if err == nil || s.closing || s.networkPaused || s.safety.pauseVersion != expected.PauseVersion || errors.Is(err, context.Canceled) {
+	if err == nil || s.closing || s.networkPaused || s.safety.pauseVersion != expected.PauseVersion || errors.Is(err, context.Canceled) || errors.Is(err, cage.ErrObservationSuperseded) {
 		s.recovery = networkRecovery{}
 		return err
 	}
@@ -209,6 +222,10 @@ func (s *Server) finishNetworkRecovery(expected networkRecovery, err error) erro
 	// Show the latest full-check failure rather than the initial monitoring
 	// error, which may describe a different missing sample by this point.
 	s.safety.monitorError = diagnostics.Redact(usererror.Display("自动完整重检", err, "等待下一次重检；仍失败时导出诊断包。").Error())
+	if s.safety.interruption == nil {
+		s.safety.interruption = &networkInterruption{runID: expected.RunID, configuration: expected.Configuration}
+	}
+	s.recordInterruptionCheckLocked(s.safety.interruption, s.safety.monitorError, s.recovery.Next)
 	diagnostics.Log("warn", "network", fmt.Sprintf("automatic recheck attempt %d failed; next attempt in %s", s.recovery.Attempts, delay))
 	return err
 }

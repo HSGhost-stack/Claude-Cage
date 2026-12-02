@@ -1061,9 +1061,12 @@ func (s *Server) checkProxyHealthWith(runningStage func(context.Context, string,
 		stage = "route.local_node"
 	} else if s.proxyStore.Applied(s.profile, cfg.ProxyURL, cfg.ProxyRevision) != nil {
 		stage = "store.unapplied"
-	} else if stage = runningStage(ctx, s.profile, p); stage == "" {
-		s.scheduleProxyHealthRecovery(ctx, cfg.Fingerprint())
-		return
+	} else {
+		stage = runningStage(ctx, s.profile, p)
+		coreReady := stage == ""
+		if s.observeCoreForRecovery(ctx, cfg.Fingerprint(), coreReady) || coreReady {
+			return
+		}
 	}
 	s.mu.Lock()
 	previouslyOpen := s.safety.Gate != nil && s.safety.Gate.Mode == cage.GateOpen
@@ -1081,49 +1084,58 @@ func (s *Server) checkProxyHealthWith(runningStage func(context.Context, string,
 	}
 }
 
-// After a transient proxy health check failure closes the gate, a recovered
-// core never reopens networking directly: it schedules one ordinary full
-// safety recheck for that exact closed gate epoch and configuration.
-func (s *Server) scheduleProxyHealthRecovery(ctx context.Context, configuration string) {
+// observeCoreForRecovery returns true if the live gate is already closed.
+// An unhealthy core must not revoke an already closed gate again: that would
+// replace its epoch and discard the outstanding recovery or policy failure.
+func (s *Server) observeCoreForRecovery(ctx context.Context, configuration string, coreReady bool) bool {
 	s.mu.Lock()
-	paused, closing, ready := s.networkPaused, s.closing, s.ready
 	gate := s.safety.Gate
-	pauseVersion := s.safety.pauseVersion
 	existing := s.recovery
+	pauseVersion := s.safety.pauseVersion
 	s.mu.Unlock()
-	if paused || closing || !ready || gate == nil || gate.Mode != cage.GateClosed || gate.Reason != proxyNotReadyReason || gate.Configuration != configuration || gate.Report == nil {
-		return
+	if gate == nil || gate.Mode != cage.GateClosed || gate.Configuration != configuration {
+		return false
 	}
-	if recoveryMatches(existing, *gate, configuration, paused, pauseVersion) {
-		return
+	if coreReady && !existing.coreUnavailable && (gate.Reason != proxyNotReadyReason ||
+		recoveryMatches(existing, *gate, configuration, false, pauseVersion)) {
+		return false // A steady healthy tick cannot advance the queue.
 	}
 	client, err := s.gateClient()
 	if err != nil {
-		return
+		return false
 	}
 	state, err := client.Status(ctx)
 	if err != nil {
-		return
+		return false
 	}
 	s.publishGate(state)
-	if state.Mode != cage.GateClosed || state.Reason != proxyNotReadyReason || state.Configuration != configuration || state.Report == nil {
-		return
+	if state.Mode != cage.GateClosed || state.Configuration != configuration {
+		return false
 	}
 	s.mu.Lock()
-	if s.networkPaused || s.closing || !s.ready ||
-		s.safety.pauseVersion != pauseVersion ||
-		s.safety.Gate == nil || s.safety.Gate.RunID != state.RunID || s.safety.Gate.Epoch != state.Epoch || s.safety.Gate.Mode != cage.GateClosed ||
-		recoveryMatches(s.recovery, state, configuration, s.networkPaused, s.safety.pauseVersion) {
-		s.mu.Unlock()
-		return
+	defer s.mu.Unlock()
+	if s.networkPaused || s.closing || !s.ready || state.Report == nil ||
+		s.safety.pauseVersion != pauseVersion || s.recovery != existing ||
+		s.safety.Gate == nil || s.safety.Gate.RunID != state.RunID || s.safety.Gate.Epoch != state.Epoch {
+		return true
 	}
-	s.recovery = networkRecovery{
-		RunID:         state.RunID,
-		Configuration: state.Configuration,
-		Epoch:         state.Epoch,
-		PauseVersion:  s.safety.pauseVersion,
-		Next:          time.Now().Add(15 * time.Second),
+	if recoveryMatches(existing, state, configuration, false, pauseVersion) {
+		s.recovery.coreUnavailable = !coreReady
+		now := time.Now()
+		if coreReady && existing.coreUnavailable && !existing.coreRecoveryAdvanced &&
+			existing.Attempts > 0 && existing.Next.After(now.Add(15*time.Second)) {
+			s.recovery.coreRecoveryAdvanced = true
+			s.recovery.Next = now
+			diagnostics.Log("info", "network", "proxy core ready; pending full recheck advanced")
+		}
+		return true
 	}
-	s.mu.Unlock()
-	diagnostics.Log("warn", "network", "temporary monitoring failure; full recheck scheduled: "+state.Reason)
+	if coreReady && state.Reason == proxyNotReadyReason {
+		s.recovery = networkRecovery{
+			RunID: state.RunID, Configuration: state.Configuration, Epoch: state.Epoch,
+			PauseVersion: pauseVersion, Next: time.Now().Add(15 * time.Second),
+		}
+		diagnostics.Log("warn", "network", "temporary monitoring failure; full recheck scheduled: "+state.Reason)
+	}
+	return true
 }
