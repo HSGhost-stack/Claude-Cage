@@ -22,7 +22,6 @@ import (
 // units are when their session bus announces readiness.
 const fakeDesktopSystemctl = `#!/bin/bash
 state="$UNIT_DIR/state"
-[ -f "$state" ] || echo inactive > "$state"
 cmd=$1; shift
 [ "$cmd" = --quiet ] && { cmd=$1; shift; }
 [ "${1:-}" = --quiet ] && shift
@@ -32,21 +31,21 @@ kill_session() {
 case "$cmd" in
   is-active) [ "$(cat "$state")" = active ] ;;
   is-failed) [ "$(cat "$state")" = failed ] ;;
-  reset-failed) echo inactive > "$state" ;;
+  reset-failed) set-unit-state inactive ;;
   start)
     echo start >> "$UNIT_DIR/calls"
     if [ "$(cat "$state")" = inactive ]; then
-      echo activating > "$state"
+      set-unit-state activating
       # Job control gives the session a process group of its own.
       set -m
-      bash -c 'bash "$SESSION"; case $(cat "$UNIT_DIR/state") in activating|active) echo failed > "$UNIT_DIR/state" ;; esac' >/dev/null 2>&1 </dev/null &
+      bash -c 'bash "$SESSION"; case $(cat "$UNIT_DIR/state") in activating|active) set-unit-state failed ;; esac' >/dev/null 2>&1 </dev/null &
       echo $! > "$UNIT_DIR/session.pid"
       set +m
-      if [ -n "${EARLY_READY:-}" ]; then echo active > "$state"; fi
+      if [ -n "${EARLY_READY:-}" ]; then set-unit-state active; fi
     fi
     end=$((SECONDS + UNIT_TIMEOUT))
     while [ "$(cat "$state")" = activating ]; do
-      if [ "$SECONDS" -ge "$end" ]; then kill_session; echo failed > "$state"; exit 1; fi
+      if [ "$SECONDS" -ge "$end" ]; then kill_session; set-unit-state failed; exit 1; fi
       sleep .1
     done
     [ "$(cat "$state")" = active ]
@@ -55,7 +54,7 @@ case "$cmd" in
     echo stop >> "$UNIT_DIR/calls"
     kill_session
     rm -f "$RUNTIME/unlock"
-    echo inactive > "$state"
+    set-unit-state inactive
     ;;
 esac
 `
@@ -106,11 +105,19 @@ func newFakeDesktop(t *testing.T, channelDelay, unitTimeout int, extra ...string
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(dir, "state"), []byte("inactive\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	files := map[string]string{
+		filepath.Join(bin, "set-unit-state"): `#!/bin/sh
+set -eu
+printf '%s\n' "$1" > "$UNIT_DIR/state.$$"
+mv -f "$UNIT_DIR/state.$$" "$UNIT_DIR/state"
+`,
 		filepath.Join(bin, "systemctl"):        fakeDesktopSystemctl,
 		filepath.Join(bin, "sudo"):             "#!/bin/sh\nexec \"$@\"\n",
 		filepath.Join(bin, "xprop"):            "#!/bin/sh\n[ -f \"$UNIT_DIR/window\" ] && echo '_NET_CLIENT_LIST(WINDOW): window id # 0x400001' || echo '_NET_CLIENT_LIST:  no such atom on any window.'\n",
-		filepath.Join(bin, "systemd-notify"):   "#!/bin/sh\n[ \"$1\" = --ready ] && [ \"$NOTIFY_SOCKET\" = \"$UNIT_DIR/notify\" ] && echo active > \"$UNIT_DIR/state\"\n",
+		filepath.Join(bin, "systemd-notify"):   "#!/bin/sh\n[ \"$1\" = --ready ] && [ \"$NOTIFY_SOCKET\" = \"$UNIT_DIR/notify\" ] && set-unit-state active\n",
 		filepath.Join(dir, "session.sh"):       fakeDesktopSession,
 		filepath.Join(dir, "desktop-start.sh"): desktopStart,
 	}
