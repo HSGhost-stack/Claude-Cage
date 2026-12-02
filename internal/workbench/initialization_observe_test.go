@@ -192,3 +192,67 @@ func TestInitializationBeginObservationKeepsAccountGate(t *testing.T) {
 		t.Fatalf("begin without an account: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestOpeningFreshWindowLeavesAgentInstallInControl(t *testing.T) {
+	s := agentTestController(t)
+	// Hold the shared operation lock so the real environment.start request
+	// returns its job ID before its worker can finish on this offline profile.
+	s.op.Lock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			s.op.Unlock()
+		}
+	}()
+	data, err := AgentCall(t.Context(), s.configPath, "environment.start", json.RawMessage(`{"guest_system":"debian-13"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var original Job
+	if err := json.Unmarshal(data, &original); err != nil || original.ID == "" || !original.Running {
+		t.Fatalf("agent start: %+v %v", original, err)
+	}
+	for i := 0; i < 2; i++ {
+		view := initializationViewAs(t, s, jobInitiatorSetup)
+		if !view.Required || !view.Started || view.DesktopActive || view.Tracked {
+			t.Fatalf("opening or reopening claimed first-run setup: %+v", view)
+		}
+		w := requestWithHeader(s, "GET", "/api/status", "", jobInitiatorHeader, jobInitiatorSetup)
+		var status struct {
+			Job Job `json:"job"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &status) != nil || status.Job.ID != original.ID || !status.Job.Running || status.Job.Initiator != jobInitiatorAgent {
+			t.Fatalf("setup poll did not follow the Agent job: %+v (HTTP %d)", status.Job, w.Code)
+		}
+	}
+	s.op.Unlock()
+	unlocked = true
+	finished := awaitJobIdle(t, &s.jobs)
+	if finished.ID != original.ID || finished.Canceled || finished.CanceledBy != "" || finished.Initiator != jobInitiatorAgent {
+		t.Fatalf("opening the window altered the running job: %+v", finished)
+	}
+	if s.desktopOnboardingActive() || initializationRecordExists(t, s) {
+		t.Fatal("observation took over the Agent's next installation attempt")
+	}
+}
+
+func TestReopenDuringFirstInstallWithPreparedDisk(t *testing.T) {
+	s := testServer(t)
+	job, _ := runAgentJob(t, s, "start")
+	// The base is now on disk, but startEnvironment is still starting the
+	// new instance and checking its services under the same setup progress.
+	dir := s.instanceDir()
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"lima.yaml", "disk"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.jobs.execution().setSetupProgress(&SetupProgress{Phase: "services", Label: "正在启动本机环境"})
+	view := initializationViewAs(t, s, jobInitiatorSetup)
+	if !view.Required || !view.Started || !view.Prepared || s.jobs.snapshot().ID != job.ID {
+		t.Fatalf("reopening the desktop lost late installation progress: %+v", view)
+	}
+}

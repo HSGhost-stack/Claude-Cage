@@ -50,8 +50,12 @@ export function InitializationGate({ children }) {
     let live = true;
     setError("");
     (async () => {
-      const next = await setupApi("/environment/initialization");
-      if (next.required && !next.tracked && !next.started) await setupApi("/environment/initialization", { action: "begin" });
+      let next = await setupApi("/environment/initialization");
+      if (next.required && !next.tracked && !next.started) {
+        await setupApi("/environment/initialization", { action: "begin" });
+        // An Agent may have started while begin was in flight.
+        next = await setupApi("/environment/initialization");
+      }
       if (live) setState(next);
     })().catch(error => { if (live) setError(error.message); });
     return () => { live = false; };

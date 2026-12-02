@@ -62,9 +62,13 @@ func (s *Server) claimDesktopOnboarding() {
 // quitting the window, which would also lock the account.
 func (s *Server) releaseDesktopOnboarding() {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.releaseDesktopOnboardingLocked()
+}
+
+func (s *Server) releaseDesktopOnboardingLocked() {
 	s.desktopOnboardingReleased = true
 	s.desktopOnboardingUntil = time.Time{}
-	s.mu.Unlock()
 }
 
 func (s *Server) clearDesktopOnboarding() {
@@ -117,7 +121,10 @@ func (s *Server) initializationState() (initializationView, error) {
 			return initializationView{}, err
 		}
 		required := !record.Completed
-		return initializationView{Required: required, Started: record.Started, Tracked: true, Prepared: s.environmentPrepared(), DesktopActive: required && s.desktopOnboardingLeaseActive()}, nil
+		prepared := s.environmentPrepared()
+		job := s.jobs.snapshot()
+		started := record.Started || (required && installJobRunning(job) && (!prepared || job.SetupProgress != nil))
+		return initializationView{Required: required, Started: started, Tracked: true, Prepared: prepared, DesktopActive: required && s.desktopOnboardingLeaseActive()}, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return initializationView{}, err
@@ -129,10 +136,12 @@ func (s *Server) initializationState() (initializationView, error) {
 		return initializationView{}, err
 	}
 	prepared := s.environmentPrepared()
-	required := pending != nil || !prepared
-	// An installation started without the window (an agent's environment.start
-	// on a fresh profile) has no record yet; the job itself shows it started.
-	started := pending != nil || (required && installJobRunning(s.jobs.snapshot()))
+	job := s.jobs.snapshot()
+	running := installJobRunning(job)
+	// The disk and base marker can be ready while the same first install is
+	// still booting services. Its worker retains setup progress until it ends.
+	required := pending != nil || !prepared || (running && job.SetupProgress != nil)
+	started := pending != nil || (required && running)
 	return initializationView{Required: required, Started: started, Prepared: prepared, DesktopActive: required && s.desktopOnboardingLeaseActive()}, nil
 }
 
