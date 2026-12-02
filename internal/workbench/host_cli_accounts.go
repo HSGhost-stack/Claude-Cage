@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -219,25 +220,29 @@ func (s *Server) cliDefaultAccount(ctx context.Context, project string) (claudeS
 		return selection, err
 	}
 	// A single account registered by the desktop is not automatically
-	// enrolled in scheduling. It is still the user's only CLI identity, and
-	// its configuration stays where keepsDefaultConfig places it.
+	// enrolled in scheduling. It is still the user's only CLI identity.
 	list, readErr := s.cliAccountRoster()
 	if readErr != nil {
 		return selection, readErr
 	}
-	if len(list.Accounts) == 1 {
-		a := list.Accounts[0]
-		if !a.Enabled && a.Status == "ready" && !a.CodeUnlinked {
-			if a.guestID() != "default" {
-				// An unreadable default directory leaves the account's own one.
-				if reading, _, err := s.inspectClaudeDefault(ctx, true); err == nil && a.keepsDefaultConfig(reading.subject()) {
-					return claudeSelection{ID: a.ID, GuestID: "default", Subject: a.subject()}, nil
-				}
-			}
-			return s.selectClaudeAccount(a.ID, false, project)
+	registered := slices.DeleteFunc(list.Accounts, claudeAccount.browserDraft)
+	if len(registered) != 1 {
+		return selection, err
+	}
+	a := registered[0]
+	if a.Enabled || a.Status != "ready" || a.CodeUnlinked {
+		return selection, err
+	}
+	if a.Source == "managed" && !a.BrowserProfile {
+		// An archived login keeps its settings in the default directory.
+		// Probe its identity without enrolling a different subscription.
+		probe, cancel := context.WithTimeout(ctx, claudeDefaultProbeTimeout)
+		defer cancel()
+		if reading, err := s.probeClaude(probe, "default"); err == nil && a.signedInByDefault(reading.subject()) {
+			return claudeSelection{ID: a.ID, GuestID: "default", Subject: a.subject()}, nil
 		}
 	}
-	return selection, err
+	return s.selectClaudeAccount(a.ID, false, project)
 }
 
 // A login the CLI user just completed can be used explicitly without
