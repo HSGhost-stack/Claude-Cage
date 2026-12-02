@@ -129,7 +129,7 @@ $msys = 'C:\msys64'
 $bin = Join-Path $msys 'ucrt64\bin'
 $env:Path = "$bin;$msys\usr\bin;$env:Path"
 $frontend = & "$bin\gcc.exe" "-B$bin/" -print-prog-name=cc1
-'int main(void) { return 0; }' | & $frontend -quiet -fsyntax-only -
+'int main(void) { return 0; }' | & $frontend -quiet -fsyntax-only -o - -
 '0x{0:X8}' -f $LASTEXITCODE
 ```
 
