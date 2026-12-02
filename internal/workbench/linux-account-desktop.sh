@@ -5,6 +5,38 @@ umask 077
 id=$1
 code=$2
 scope=$3
+# The fork passes no browser profile; the fifth argument names a host-only
+# action such as restore-default.
+action=${5:-start}
+if [[ $id == default && $action == restore-default ]]; then
+  # Archive only the original Electron profile. Account-specific Desktop
+  # homes, Claude Code data and the user's keyrings are separate.
+  sudo systemctl stop cage-claude-desktop.service
+  python3 - <<'PYRESTORE'
+import os
+import tempfile
+from pathlib import Path
+home = Path.home()
+profiles = [home / path for path in (".config/Claude", ".cache/Claude", ".local/share/Claude")]
+present = [path for path in profiles if os.path.lexists(path)]
+if present:
+    if any(source.parent.resolve() != source.parent for source in present):
+        raise OSError("Refusing to archive through a linked profile parent")
+    archive = Path(tempfile.mkdtemp(prefix=".cage-default-desktop-", dir=home))
+    moved = []
+    try:
+        for source in present:
+            dest = archive / source.relative_to(home)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(dest)
+            moved.append((source, dest))
+    except OSError:
+        for source, dest in reversed(moved):
+            dest.rename(source)
+        raise
+PYRESTORE
+  exit 0
+fi
 if [[ $id == default && $scope == delete ]]; then
   state=$(systemctl show --property=ActiveState --value cage-claude-desktop.service 2>/dev/null || :)
   if [[ $state != "" && $state != inactive && $state != failed ]]; then

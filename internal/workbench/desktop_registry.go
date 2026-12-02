@@ -195,6 +195,60 @@ func (list *claudeAccountList) createDesktop(account string) (desktopEntry, erro
 	return list.desktopEntry(a.DesktopInstanceID), nil
 }
 
+// Only the host workbench explicitly recreates the legacy desktop. Paired
+// phones continue to attach to the default display, never to an account pane.
+func (s *Server) restoreDefaultDesktop(w http.ResponseWriter, r *http.Request) {
+	if !s.hasTrustedView(r) {
+		http.Error(w, "请从本机工作台恢复默认 Desktop", http.StatusForbidden)
+		return
+	}
+	var input struct {
+		Confirm bool `json:"confirm"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	if !input.Confirm {
+		http.Error(w, "请确认恢复默认 Desktop", http.StatusBadRequest)
+		return
+	}
+	if !s.accountDesktopsSupported() {
+		http.Error(w, "此环境尚未支持独立 Desktop", http.StatusNotImplemented)
+		return
+	}
+	if !s.vmRunning() {
+		http.Error(w, "请先启动环境", http.StatusConflict)
+		return
+	}
+	if !s.op.TryLock() {
+		http.Error(w, "另一个操作仍在进行，请稍候", http.StatusConflict)
+		return
+	}
+	defer s.op.Unlock()
+	m := &s.claudeAccounts
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		requestError(w, err)
+		return
+	}
+	if !list.hasDefaultDesktop() {
+		if err := s.changeAccountDesktop(s.operationContext(), "default", claudeAccount{}, "restore-default"); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		list.DefaultDesktopRemoved = false
+		delete(list.DesktopRedirects, "default")
+		if err := s.saveClaudeAccounts(list); err != nil {
+			requestError(w, err)
+			return
+		}
+		s.desktopStatus.invalidate()
+	}
+	jsonReply(w, list.desktopEntry("default"))
+}
+
 func (s *Server) newAccountDesktop(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		AccountID string `json:"account_id"`

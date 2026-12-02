@@ -1056,6 +1056,8 @@
   "新密码未能保存，原密码仍然有效": "Le nouveau mot de passe n'a pas pu être enregistré ; l'ancien mot de passe reste valide",
   "新密码（留空保留原密码）": "Nouveau mot de passe (laisser vide pour conserver l'actuel)",
   "新建 Claude Code 终端": "Nouveau terminal Claude Code",
+  "恢复默认 Desktop": "Restaurer le Desktop par défaut",
+  "旧默认 Desktop 的本机应用资料会归档。恢复后可在电脑上重新登录，再从手机打开默认 Desktop。": "Les données locales de l’ancien Desktop par défaut seront archivées. Reconnectez-vous sur l’ordinateur avant de l’ouvrir depuis le téléphone.",
   "新建 Desktop": "Nouveau Desktop",
   "新建收藏夹": "Nouveau dossier de favoris",
   "新建收藏夹（可选）": "Nouveau dossier de favoris (facultatif)",

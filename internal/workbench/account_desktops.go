@@ -229,6 +229,11 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 		}
 	}
 	command := fmt.Sprintf("exec env %s/bin/bash -c %s -- %s %s %s", envPrefix, shellescape.Quote(linuxAccountDesktop), instance, code, scope)
+	if action == "restore-default" {
+		// The launcher's fourth argument is upstream's browser profile, which
+		// this fork does not pass; the fifth names the action.
+		command += " legacy restore-default"
+	}
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
 	cmd.Stdin = bytes.NewReader(key)
 	output, err := cmd.CombinedOutput()
