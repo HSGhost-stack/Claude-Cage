@@ -3829,5 +3829,10 @@
   "默认窗口 · 已发现，未加入": "Daaqadda caadiga ah · Waa la helay, lama darin",
   "默认窗口的登录已变化，请刷新后重试": "Gelitaanka daaqadda caadiga ah wuu isbeddelay; cusboonaysii oo isku day mar kale",
   "{0} 邮箱": "Iimaylka {0}",
-  "展开全部 {0} 项额度": "Muuji dhammaan {0} kootada"
+  "展开全部 {0} 项额度": "Muuji dhammaan {0} kootada",
+  "修改主机名": "Beddel magaca martida loo yahay",
+  "请输入 1–15 个字符，以字母开头，可包含字母、数字和连字符，末尾须为字母或数字。": "Geli 1 ilaa 15 xaraf. Ku bilow xaraf, isticmaal xarfo, tirooyin iyo jiitin, kuna dhammee xaraf ama tiro.",
+  "保存会重启 Cage 环境并中断运行中的终端和任务。项目文件和浏览器资料会保留。": "Kaydintu waxay dib u bilaabaysaa deegaanka Cage waxayna joojinaysaa terminalada iyo hawlaha socda. Faylasha mashruuca iyo xogta biraawsarka waa la haynayaa.",
+  "恢复上次主机名修改": "Soo celi beddelkii u dambeeyay ee magaca martida loo yahay",
+  "当前主机名为 {0}。": "Magaca martida loo yahay hadda waa {0}."
 }

@@ -3829,5 +3829,10 @@
   "默认窗口 · 已发现，未加入": "Ventana predeterminada · Detectada, no añadida",
   "默认窗口的登录已变化，请刷新后重试": "El inicio de sesión de la ventana predeterminada ha cambiado; actualiza e inténtalo de nuevo",
   "{0} 邮箱": "Correo de {0}",
-  "展开全部 {0} 项额度": "Mostrar las {0} cuotas"
+  "展开全部 {0} 项额度": "Mostrar las {0} cuotas",
+  "修改主机名": "Cambiar el nombre del host",
+  "请输入 1–15 个字符，以字母开头，可包含字母、数字和连字符，末尾须为字母或数字。": "Introduce de 1 a 15 caracteres. Empieza con una letra, usa letras, números y guiones, y termina con una letra o un número.",
+  "保存会重启 Cage 环境并中断运行中的终端和任务。项目文件和浏览器资料会保留。": "Al guardar, se reiniciará el entorno de Cage y se interrumpirán las terminales y tareas activas. Los archivos de proyectos y los datos del navegador se conservarán.",
+  "恢复上次主机名修改": "Recuperar el último cambio de nombre del host",
+  "当前主机名为 {0}。": "El nombre actual del host es {0}."
 }
