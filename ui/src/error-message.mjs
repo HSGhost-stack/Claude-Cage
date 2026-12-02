@@ -24,6 +24,7 @@ export function operationName(path = "", method = "GET") {
   if (path.startsWith("/environment/resources")) return reading ? "读取资源配置" : "应用资源配置";
   if (path === "/environment/initialization") return reading ? "读取初始化进度" : "保存初始化状态";
   if (path.startsWith("/environment/versions")) return "读取环境组件版本";
+  if (path === "/environment/disk-space") return "查看客机磁盘用量";
   if (path === "/environment/cache/inventory") return "盘点当前环境缓存";
   if (path === "/environment/cache/clean") return "清理所选缓存";
   if (path === "/environment/cache/restore") return "恢复缓存";
