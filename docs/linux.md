@@ -32,6 +32,8 @@ test -r /dev/kvm && test -w /dev/kvm
 sudo usermod -aG kvm "$USER"
 ```
 
+本机 Debian 13 环境以 UEFI 启动，还需要当前用户可读取的 x86_64 UEFI 固件（OVMF）。Debian/Ubuntu 用 `sudo apt install ovmf` 安装，固件位于 `/usr/share/OVMF/`。其他发行版安装对应的 OVMF（edk2）固件包。用 `QEMU_SYSTEM_X86_64` 指定自行构建的 QEMU 时，也可以使用其安装前缀下的 `share/qemu/edk2-x86_64-code.fd` 或 `~/.local/share/qemu/edk2-x86_64-code.fd`。`cage agent host.inspect` 与启动时随附的 Lima 按同一顺序查找固件，只接受能实际读取的非空文件；QEMU 与 KVM 都可用而没有可读取的固件时，`hostCheckPassed` 为 `false`，`detail` 给出安装方法。只连接 SSH 远程主机时不需要本机 QEMU、KVM 或 OVMF。
+
 Cage 日常以普通用户运行。不要用 `sudo cage-desktop` 启动工作台。
 
 ## 安装并开始工作
@@ -86,6 +88,7 @@ sudo apt remove claude-cage
 
   然后运行 `sudo apparmor_parser -r /etc/apparmor.d/claude-cage` 并重新打开 Cage。不建议用 `kernel.apparmor_restrict_unprivileged_userns=0` 放开整台机器的限制。背景见 [Ubuntu 24.04 发行说明](https://documentation.ubuntu.com/release-notes/24.04/)。
 - 提示 KVM 不可用：按安装前准备检查设备和权限。普通阿里云实例未必提供嵌套虚拟化。
+- 提示没有可读取的 UEFI 固件（OVMF）或 `could not find readable firmware`：Debian/Ubuntu 运行 `sudo apt install ovmf`；已安装时用 `ls -l /usr/share/OVMF/` 确认文件存在、非空且当前用户可读。
 - 提示找不到物理网卡：内置代理需要可识别的主机网络接口。Docker 容器的 veth、VPN 隧道和桥接接口不作为物理出口；桌面主机与容器测试的网络条件不同。
 - 能打开工作台但无法联网：在 Cage 内确认已选择代理节点并查看网络检查。主机浏览器能联网不能证明 Cage 代理已可用。
 
