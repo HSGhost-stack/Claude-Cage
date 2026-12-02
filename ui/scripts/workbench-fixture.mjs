@@ -327,6 +327,7 @@ export async function createWorkbench({
         result = { items: items.slice(0, body?.limit || 100) };
       }
     }
+    else if (path === "/host-tools") result = { plugins: [], catalog: [] };
     else if (path === "/vnc-credentials") result = { password: "fixture-only" };
     else if (path === "/terminals" && request.method() === "GET")
       result = state.terminals;

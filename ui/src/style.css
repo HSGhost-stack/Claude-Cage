@@ -2481,7 +2481,7 @@ svg {
    logo and title. */
 .welcome-content:has(> .welcome-status) {
   align-self: start;
-  margin-top: max(0px, calc(50vh - 195px));
+  margin-top: clamp(0px, 100vh - 535px, 50vh - 195px);
 }
 .welcome-logo {
   display: block;
