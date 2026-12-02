@@ -33,15 +33,4 @@ func TestCLIKeepsDefaultConfigForPreviouslyArchivedLogin(t *testing.T) {
 		t.Fatalf("another default identity took the archived account: %+v, %v", got, err)
 	}
 
-	// A browser-bound account keeps its independent profile.
-	browser := archived
-	browser.BrowserProfile, browser.DesktopInstanceID, browser.ProfileID = true, archived.ID, ""
-	if err = s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{browser}}); err != nil {
-		t.Fatal(err)
-	}
-	current = claudeGuestSnapshot{LoggedIn: true, Email: archived.Email, Organization: archived.Organization}
-	got, err = s.cliDefaultAccount(context.Background(), "")
-	if err != nil || got.GuestID != browser.ID {
-		t.Fatalf("browser profile account left its directory: %+v, %v", got, err)
-	}
 }

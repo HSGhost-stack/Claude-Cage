@@ -2,6 +2,7 @@ package proxyimport
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"

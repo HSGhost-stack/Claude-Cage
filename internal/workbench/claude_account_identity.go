@@ -182,9 +182,9 @@ func (a claudeAccount) signedInByDefault(defaultSubject string) bool {
 // record managed; the user's settings, plugins and local state remain in the
 // default directory for as long as it is signed in to the same subscription.
 // Records written before this rule carry nothing else, so the identity alone
-// decides. Browser-bound accounts keep their independent profile.
+// decides.
 func (a claudeAccount) keepsDefaultConfig(defaultSubject string) bool {
-	return a.Source == "managed" && !a.BrowserProfile && a.signedInByDefault(defaultSubject)
+	return a.Source == "managed" && a.signedInByDefault(defaultSubject)
 }
 
 // Preserve a file-backed default login in its own directory when first seen.
