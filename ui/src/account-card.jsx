@@ -147,7 +147,7 @@ export function AccountEgressSelect({ proxySources, nodeId, legacy = false, disp
         {nodeId && !sources.some((source) => source.nodes.some((node) => node.id === nodeId)) &&
           <option value={nodeId} disabled>{tr("已绑定节点不可用")}</option>}
         {sources.map((source) => <optgroup label={source.name} key={source.id}>
-          {source.nodes.map((node) => <option value={node.id} key={node.id} disabled={Boolean(node.blocked_reason)}>{node.blocked_reason ? tr("{0}（需迁移）", node.name) : node.name}</option>)}
+          {source.nodes.map((node) => <option value={node.id} key={node.id} disabled={Boolean(node.blocked_reason || node.relay_required)}>{node.blocked_reason ? tr("{0}（需迁移）", node.name) : node.name}</option>)}
         </optgroup>)}
       </InlineSelect>
     </label>

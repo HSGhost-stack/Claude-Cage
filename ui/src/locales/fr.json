@@ -3844,5 +3844,6 @@
   "当前主机名为 {0}。": "Le nom d’hôte actuel est {0}.",
   "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。": "Une stratégie WDAC ou AppLocker du système limite Windows PowerShell au mode de langage restreint (ConstrainedLanguage) ; la mise à jour ne peut donc pas être installée. L’application actuelle a été conservée. Demandez à l’administrateur de l’appareil d’ajuster la stratégie, puis réessayez.",
   "环境目录已不存在": "Le dossier de l'environnement n'existe plus",
-  "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "La session sur cet ordinateur est toujours ouverte. Choisissez un dossier local qui existe encore : Cage y recréera l'environnement. Les anciennes données d'environnement ne peuvent pas être récupérées."
+  "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "La session sur cet ordinateur est toujours ouverte. Choisissez un dossier local qui existe encore : Cage y recréera l'environnement. Les anciennes données d'environnement ne peuvent pas être récupérées.",
+  "请在代理链中为此节点配置中转": "Configurez un relais pour ce nœud dans la chaîne de proxys"
 }

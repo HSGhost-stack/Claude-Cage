@@ -88,6 +88,9 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 				// address. Credentials and other options are never returned.
 				node["server"], node["port"] = n.Config["server"], n.Config["port"]
 			}
+			if n.NeedsRelay() {
+				node["relay_required"] = true
+			}
 			if reason := blocked[n.ID]; reason != "" {
 				node["blocked_reason"] = reason
 			}
@@ -468,7 +471,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		}
 		candidate := p
 		if candidate.Selected == "" {
-			candidate.Selected = in.NodeID
+			candidate = p.ForNodeValidation(in.NodeID)
 		}
 		if err = validateProxyCore(ctx, s.profile, candidate); err != nil {
 			return err
@@ -570,9 +573,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			if index >= 0 && in.ID != "" {
 				added = p.Sources[index]
 			}
-			candidate.Selected = added.Nodes[0].ID
-			candidate.Chain = nil
-			candidate.RouteHops = nil
+			candidate = p.ForNodeValidation(added.Nodes[0].ID)
 		}
 		if err = validateProxyCore(ctx, s.profile, candidate); err != nil {
 			s.proxySourceFailure(in.ID, err)

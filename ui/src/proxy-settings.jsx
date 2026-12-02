@@ -609,6 +609,8 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
   };
   const hopIssueMessage = (code, index) => {
     switch (code) {
+      case "relay-required":
+        return tr("请在代理链中为此节点配置中转");
       case "missing-exit":
       case "missing-relay-node":
         return tr("请先选择{0}", hopLabel(index));
@@ -707,7 +709,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
   const measurable = nodes.filter((node) => !node.blocked_reason);
   const firstMissingHop = routeValidation.firstInvalidHop;
   const hop0EligibleVisible = isChainMode
-    ? nodes.filter((n) => !n.blocked_reason && !hop0Claimed.has(n.id))
+    ? nodes.filter((n) => !n.blocked_reason && !n.relay_required && !hop0Claimed.has(n.id))
     : [];
   const hop0AllVisibleSelected =
     isChainMode &&
@@ -753,7 +755,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
             : null;
       const disabledTitle = n.blocked_reason
         ? localizeBackendMessage(n.blocked_reason, tr)
-        : tr("选为最终出口，点击应用代理后生效");
+        : n.relay_required ? tr("请在代理链中为此节点配置中转") : tr("选为最终出口，点击应用代理后生效");
       return (
         <div
           className={`proxy-node ${isDraftExit ? "selected" : ""}`}
@@ -761,7 +763,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
         >
           <button
             className="proxy-node-choice"
-            disabled={busy || Boolean(n.blocked_reason) || !proxy.core_available}
+            disabled={busy || Boolean(n.blocked_reason || n.relay_required) || !proxy.core_available}
             title={disabledTitle}
             onClick={() => updateExitHop(n.id)}
             aria-pressed={isDraftExit}
@@ -773,7 +775,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
             <span>
               <strong>{n.blocked_reason ? tr("{0}（需迁移）", n.name) : n.name}</strong>
               <small>
-                {n.source} · {n.type.toUpperCase()}
+                {n.source} · {n.type.toUpperCase()}{n.relay_required && ` · ${tr("请在代理链中为此节点配置中转")}`}
               </small>
             </span>
           </button>
@@ -803,7 +805,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
             )}
           </div>
           <small>
-            {n.source} · {n.type.toUpperCase()}
+            {n.source} · {n.type.toUpperCase()}{n.relay_required && ` · ${tr("请在代理链中为此节点配置中转")}`}
           </small>
         </div>
         <div className="proxy-node-push-actions">
@@ -812,7 +814,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
             const inOtherTransit = transitCandidateSets.some((other, j) => j !== hopIdx && other.has(n.id));
             const atCap = !inThisHop && candSet.size >= MAX_RELAY_NODES;
             const disabledPush =
-              busy || Boolean(n.blocked_reason) || !proxy.core_available || isDraftExit || inOtherTransit || atCap;
+              busy || Boolean(n.blocked_reason || (hopIdx === 0 && n.relay_required)) || !proxy.core_available || isDraftExit || inOtherTransit || atCap;
             const pushTitle = blockedReason
               || (isDraftExit ? tr("此节点已用作最终出口")
                 : inOtherTransit ? tr("此节点已用作其他中转")
@@ -1401,7 +1403,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
                                     <option
                                       key={n.id}
                                       value={n.id}
-                                      disabled={Boolean(n.blocked_reason) || hopClaimed.has(n.id)}
+                                      disabled={Boolean(n.blocked_reason || (index === 0 && n.relay_required)) || hopClaimed.has(n.id)}
                                     >
                                       {n.blocked_reason ? tr("{0}（需迁移）", n.name) : n.name}
                                     </option>
@@ -1849,7 +1851,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
                 regionGroups.map((group) => {
                   const collapsed = Boolean(collapsedRegions[group.code]);
                   const regionEligible = isChainMode
-                    ? group.nodes.filter((n) => !n.blocked_reason && !hop0Claimed.has(n.id))
+                    ? group.nodes.filter((n) => !n.blocked_reason && !n.relay_required && !hop0Claimed.has(n.id))
                     : [];
                   const regionAllSelected =
                     isChainMode &&

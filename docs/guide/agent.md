@@ -90,7 +90,7 @@ cage agent call account.unlock --input -
 
 ### 导入代理并确认出口
 
-先读 `proxy.status`。有 `blocked_reason` 的旧节点须迁移：导入真实中转与最终出口，显式调用 `proxy.route` 应用新链，并核对出口和检查结果。其他已保存的可用来源可以复用。首次导入支持含 `proxies` 或 `payload` 的 Clash/Mihomo 配置，以及受支持的 v2rayN 明文节点分享链接。Cage 的节点地址必须指向具体代理服务器。迁移步骤见[把原客户端的代理链迁到 Cage](network.md#把原客户端的代理链迁到-cage)。
+先读 `proxy.status`。有 `blocked_reason` 的旧节点须迁移：导入真实中转与最终出口，显式调用 `proxy.route` 应用新链，并核对出口和检查结果。节点带有 `relay_required: true` 时，出口已导入，需通过 `proxy.route` 在该节点前指定中转。其他已保存的可用来源可以复用。首次导入支持含 `proxies` 或 `payload` 的 Clash/Mihomo 配置，以及受支持的 v2rayN 明文节点分享链接。Cage 的节点地址必须指向具体代理服务器。迁移步骤见[把原客户端的代理链迁到 Cage](network.md#把原客户端的代理链迁到-cage)。
 
 ```json
 {"name":"我的代理","url":"https://用户自己的订阅地址","interval_hours":0,"host_download":true}

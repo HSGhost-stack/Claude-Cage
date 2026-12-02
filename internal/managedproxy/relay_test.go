@@ -464,6 +464,49 @@ func TestRelayGroupRealMihomoValidationAndFailover(t *testing.T) {
 		}
 	}
 
+	if err := s.SetRouteHops([]RouteHop{
+		{Relay: &RelayGroup{Strategy: RelayStrategyFallback, NodeIDs: []string{r1, r2}}},
+		{NodeID: exitID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	verifyRelayFailover(t, mihomoPath, s, r1, r2, exitID)
+}
+
+func TestImportedDialerGroupRealMihomoFailover(t *testing.T) {
+	core := findTestMihomo(t)
+	if core == "" {
+		t.Skip("requires bundled Mihomo")
+	}
+	s, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const raw = `proxies:
+  - {name: relay-a, type: http, server: 203.0.113.10, port: 8080}
+  - {name: relay-b, type: http, server: 203.0.113.11, port: 8080}
+  - {name: exit, type: http, server: 203.0.113.12, port: 8080, dialer-proxy: RELAY}
+proxy-groups:
+  - {name: RELAY, type: fallback, proxies: [relay-a, relay-b]}
+`
+	if err := s.Import("routes", "", []byte(raw), "same-source", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	nodes := s.Sources[0].Nodes
+	if len(nodes) != 3 {
+		t.Fatalf("imported %d nodes", len(nodes))
+	}
+	s.Selected = nodes[2].ID
+	verifyRelayFailover(t, core, s, nodes[0].ID, nodes[1].ID, s.Selected)
+}
+
+func verifyRelayFailover(t *testing.T, mihomoPath string, s Store, r1, r2, exitID string) {
+	t.Helper()
+	hops, err := s.ResolveRoute()
+	if err != nil || len(hops) != 2 || hops[0].Relay == nil {
+		t.Fatalf("expected relay and exit, got %+v: %v", hops, err)
+	}
+	group := hops[0].GroupName
 	// 2. Live end-to-end failover: relay-1 -> exit -> target, then stop relay-1 -> relay-2 -> exit -> target, then stop relay-2 -> fail closed.
 	var r1Hits, r2Hits, exitHits, targetHits atomic.Int32
 	r1Addr, stopR1 := startTestConnectProxy(t, &r1Hits)
@@ -498,12 +541,6 @@ func TestRelayGroupRealMihomoValidationAndFailover(t *testing.T) {
 	sockPath := filepath.Join(sockDir, "c.sock")
 
 	s.Port = mixedPort
-	if err := s.SetRouteHops([]RouteHop{
-		{Relay: &RelayGroup{Strategy: RelayStrategyFallback, NodeIDs: []string{r1, r2}}},
-		{NodeID: exitID},
-	}); err != nil {
-		t.Fatal(err)
-	}
 	raw, err := s.runtimeWithSocket(sockPath)
 	if err != nil {
 		t.Fatal(err)
@@ -535,7 +572,7 @@ func TestRelayGroupRealMihomoValidationAndFailover(t *testing.T) {
 	}
 	for _, item := range doc["proxy-groups"].([]any) {
 		g := item.(map[string]any)
-		if g["name"] == "CAGE-RELAY-0" {
+		if g["name"] == group {
 			g["url"] = target.URL + "/probe"
 			g["interval"] = 1
 			g["timeout"] = 1000
@@ -566,12 +603,11 @@ func TestRelayGroupRealMihomoValidationAndFailover(t *testing.T) {
 	})
 
 	// Wait for Mihomo ApplyConfig to finish completely (control API, mixed-port,
-	// unified-delay, routing rules, CAGE group, and CAGE-RELAY-0 group).
+	// unified-delay, routing rules, CAGE group, and the relay group).
 	// Mihomo opens the Unix controller socket before ApplyConfig finishes loading
 	// rules and activating the tunnel; sending proxy traffic as soon as only
-	// /proxies/CAGE-RELAY-0 responds can race with rule/tunnel activation and
+	// the relay group responds can race with rule/tunnel activation and
 	// receive HTTP 502 on slower hosts.
-	hops, _ := s.ResolveRoute()
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		var cfg struct {
@@ -596,7 +632,7 @@ func TestRelayGroupRealMihomoValidationAndFailover(t *testing.T) {
 			len(rules.Rules) > 0 &&
 			apiOnSocket(ctx, sockPath, "GET", "/proxies/"+Group, nil, &mainGroup) == nil &&
 			mainGroup.Now == exitID &&
-			apiOnSocket(ctx, sockPath, "GET", "/proxies/CAGE-RELAY-0", nil, &pg) == nil {
+			apiOnSocket(ctx, sockPath, "GET", "/proxies/"+group, nil, &pg) == nil {
 			if !relayGroupMatches(pg.Type, pg.All, hops[0]) {
 				t.Fatalf("relayGroupMatches failed on live mihomo response: %+v\nmihomo logs:\n%s", pg, mihomoLogs.String())
 			}
@@ -649,7 +685,7 @@ func TestRelayGroupRealMihomoValidationAndFailover(t *testing.T) {
 		var pg struct {
 			Now string `json:"now"`
 		}
-		_ = apiOnSocket(ctx, sockPath, "GET", "/proxies/CAGE-RELAY-0", nil, &pg)
+		_ = apiOnSocket(ctx, sockPath, "GET", "/proxies/"+group, nil, &pg)
 		if pg.Now == r2 {
 			body, phase2Err = getTarget()
 			if phase2Err == nil && body == "via-fixed-exit" {

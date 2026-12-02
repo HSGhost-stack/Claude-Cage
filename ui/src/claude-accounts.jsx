@@ -416,7 +416,7 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
   const [adding, setAdding] = useState(false);
   const [schedulingOpen, setSchedulingOpen] = useState(false);
   const [node, setNode] = useState("");
-  const nodeAvailable = !node || proxySources.some(source => source.nodes.some(n => n.id === node && !n.blocked_reason));
+  const nodeAvailable = !node || proxySources.some(source => source.nodes.some(n => n.id === node && !n.blocked_reason && !n.relay_required));
   const [requestingUsage, setRequestingUsage] = useState(false);
   const [actionError, setActionError] = useState("");
   const [dragState, setDragState] = useState(null);
@@ -584,7 +584,7 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
     }}>
       {desktopNetwork && !!proxySources.length && <label>{tr("账号出口")}<InlineSelect inline aria-label={tr("新账号出口")} value={node} onValueChange={setNode}>
         <option value="">{tr("跟随环境出口")}</option>
-        {proxySources.map(source=><optgroup key={source.id} label={source.name}>{source.nodes.map(n=><option value={n.id} key={n.id} disabled={Boolean(n.blocked_reason)}>{n.blocked_reason ? tr("{0}（需迁移）", n.name) : n.name}</option>)}</optgroup>)}
+        {proxySources.map(source=><optgroup key={source.id} label={source.name}>{source.nodes.map(n=><option value={n.id} key={n.id} disabled={Boolean(n.blocked_reason || n.relay_required)}>{n.blocked_reason ? tr("{0}（需迁移）", n.name) : n.name}</option>)}</optgroup>)}
       </InlineSelect></label>}
       <div><button className="primary" disabled={busy || !!environment || !nodeAvailable}>{tr("开始授权")}</button>
         <button type="button" onClick={()=>setAdding(false)}>{tr("取消")}</button></div>
