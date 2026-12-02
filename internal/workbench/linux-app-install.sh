@@ -52,6 +52,24 @@ apt_files() {
 }
 apt_files > "$temporary/apt-before"
 
+# source_attempt runs one request to the vendor's site up to three times. A
+# residential or relay exit can refuse a burst of connections (HTTP 429) or
+# close a TLS handshake; waiting a few seconds is usually enough.
+source_attempt() {
+  local step="$1" label="$2" attempt attempts=3
+  for ((attempt=1; attempt<=attempts; attempt++)); do
+    if "$step"; then
+      return 0
+    fi
+    if (( attempt < attempts )); then
+      printf '%s失败，%s 秒后重试（%s/%s）…\n' "$label" "$((attempt * 5))" "$((attempt + 1))" "$attempts"
+      sleep $((attempt * 5))
+    fi
+  done
+  printf 'APP_SOURCE_FAILED step=%s attempts=%s\n' "$label" "$attempts" >&2
+  exit 1
+}
+
 # resolve prints the latest release as JSON. It runs as the ordinary user,
 # with only the download proxy and a clean environment, and must finish soon.
 resolve() {
@@ -60,9 +78,14 @@ resolve() {
   [[ $app_resolver_kind == py ]] && runner=(/usr/bin/python3 -I)
   mapfile -d '' -t arguments < <(python3 -I -c 'import json,sys
 for value in json.loads(sys.argv[1]): sys.stdout.write(value + "\0")' "$app_resolver_args")
-  (cd "$temporary" && timeout 90 env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 \
-    http_proxy="${http_proxy:-}" https_proxy="${https_proxy:-}" HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" \
-    "${runner[@]}" "$temporary/resolve" "$arch" ${arguments[@]+"${arguments[@]}"}) | head -c 65536 > "$temporary/release.json"
+  run_resolver() {
+    (cd "$temporary" && timeout 90 env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+      http_proxy="${http_proxy:-}" https_proxy="${https_proxy:-}" HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" \
+      "${runner[@]}" "$temporary/resolve" "$arch" ${arguments[@]+"${arguments[@]}"}) | head -c 65536 > "$temporary/release.json"
+  }
+  # The resolver asks the vendor once; a proxy exit that briefly limits or
+  # drops connections must not end the whole installation on the first try.
+  source_attempt run_resolver '获取最新版本信息'
   python3 -I - "$temporary/release.json" "$app_hosts" > "$temporary/release" <<'CHECK'
 import json, re, sys
 from urllib.parse import urlsplit
@@ -159,7 +182,10 @@ case "$app_source" in
     vendor_source=$(sudo grep -rlsF -- "$app_repository" /etc/apt/sources.list.d 2>/dev/null | grep -vxF "$list" || :)
     if [[ -z $vendor_source ]]; then
       printf '正在验证官方安装源…\n'
-      cage_curl_download "$temporary/key" --proto '=https' --proto-redir '=https' -fSL --connect-timeout 15 "$app_key" -o "$temporary/key"
+      fetch_key() {
+        cage_curl_download "$temporary/key" --proto '=https' --proto-redir '=https' -fSL --connect-timeout 15 "$app_key" -o "$temporary/key"
+      }
+      source_attempt fetch_key '下载官方签名密钥'
       mkdir -m 0700 "$temporary/gnupg"
       gpg --batch --quiet --homedir "$temporary/gnupg" --import "$temporary/key" 2>/dev/null
       fingerprints=$(gpg --batch --homedir "$temporary/gnupg" --with-colons --list-keys | awk -F: '$1 == "fpr" {print $10}')

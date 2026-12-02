@@ -7,21 +7,54 @@ cage_tool_version() {
   awk '$1 ~ /^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$/ && !found { print $1; found=1 }'
 }
 
+# cage_apt_progress prints how much of the packages being downloaded APT has
+# received, every 15 seconds while it grows by at least 1 MiB. A finished
+# package leaves the partial directory, so a smaller total starts over.
+cage_apt_progress() {
+  local partial="$1" last=0 size
+  while sleep 15; do
+    size=$(sudo find "$partial" -maxdepth 1 -type f -name '*.deb' -printf '%s\n' 2>/dev/null |
+      awk '{ total += $1 } END { printf "%.0f", total }') || continue
+    [[ $size =~ ^[0-9]+$ ]] || continue
+    if (( size < last )); then
+      last=0
+    fi
+    if (( size >= last + 1048576 )); then
+      printf '正在下载软件包：已收到 %s MiB…\n' "$((size / 1048576))"
+      last=$size
+    fi
+  done
+}
+
 # Both desktop installers use APT's own partial cache and signature checks.
 # Index refreshes keep the maintenance channel's shorter timeout. Only package
 # transfers need longer to recover from a stalled read.
 cage_desktop_apt() {
-  local status archives='' options=(-o DPkg::Lock::Timeout=60)
+  local status archives='' progress='' options=(-o DPkg::Lock::Timeout=60)
   if [[ $1 == install ]]; then
     options+=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+    eval "$(APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-config shell archives Dir::Cache::archives/d 2>/dev/null || :)"
+    # apt-get prints nothing while one large package downloads, so a vendor
+    # app of several hundred MiB looked like a stalled operation and was
+    # stopped. Report the received size until apt-get returns.
+    if [[ -n $archives ]]; then
+      cage_apt_progress "${archives%/}/partial" &
+      progress=$!
+    fi
   fi
   if sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get "${options[@]}" "$@" </dev/null; then
-    return 0
+    status=0
   else
     status=$?
   fi
+  if [[ -n $progress ]]; then
+    kill "$progress" 2>/dev/null || :
+    wait "$progress" 2>/dev/null || :
+  fi
+  if [[ $status == 0 ]]; then
+    return 0
+  fi
   if [[ $1 == install ]]; then
-    eval "$(APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-config shell archives Dir::Cache::archives/d 2>/dev/null || :)"
     if [[ -n $archives ]]; then
       sudo find "${archives%/}/partial" -maxdepth 1 -type f -name '*.deb' -exec wc -c {} \; 2>/dev/null |
         awk '{ total += $1 } END { if (total > 0) printf "APT_PARTIAL bytes=%.0f\n", total }' >&2 || :

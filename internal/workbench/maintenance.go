@@ -448,6 +448,9 @@ func runMaintenanceScript(ctx context.Context, configPath string, cfg cage.Confi
 		if failure := maintenanceProxyFailure("安装或更新环境软件", err, proxy.blockedDestinations(), opts.unreviewedPlugin, output.String()); failure != nil {
 			return failure
 		}
+		if failure := desktopAppSourceFailure("安装或更新环境软件", err, output.String()); failure != nil {
+			return failure
+		}
 		if failure := packageInstallFailure("安装或更新环境软件", err, output.String()); failure != nil {
 			return failure
 		}
