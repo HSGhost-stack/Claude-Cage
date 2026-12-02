@@ -105,8 +105,11 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 		name, _ := p["name"].(string)
 		typ, _ := p["type"].(string)
 		server, _ := p["server"].(string)
+		notice := subscriptionNoticeLabel(name, server, p)
 		issue := NodeIssue{Index: i + 1}
-		if len(name) <= 240 {
+		if notice != "" {
+			issue.Name = notice // Do not copy a subscription URL or token from the notice.
+		} else if len(name) <= 240 {
 			issue.Name = name
 		}
 		if types[typ] {
@@ -117,6 +120,8 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 			issue.Reason = presetReasons[i]
 		case keyErrors[i] != nil:
 			issue.Reason = keyErrors[i].Error()
+		case notice != "":
+			issue.Reason = "订阅信息占位节点"
 		case strings.TrimSpace(name) == "" || len(name) > 240:
 			issue.Reason = "节点名称为空或过长"
 		case counts[name] > 1:
@@ -341,6 +346,39 @@ func inlineProviderNodes(node *yaml.Node) ([]map[string]any, []string) {
 // Mihomo's decoder matches keys case-insensitively and treats '_' as '-'.
 func optionKey(key string) string {
 	return strings.ToLower(strings.ReplaceAll(key, "_", "-"))
+}
+
+// Some subscriptions encode notices as proxies at this exact endpoint.
+// Require both signals; the endpoint and descriptive names are valid on their own.
+func subscriptionNoticeLabel(name, server string, config map[string]any) string {
+	if server != "8.8.8.8" {
+		return ""
+	}
+	foundPort := false
+	for key, value := range config {
+		if !strings.EqualFold(key, "port") {
+			continue
+		}
+		if foundPort || (value != 8 && value != "8") {
+			return ""
+		}
+		foundPort = true
+	}
+	if !foundPort {
+		return ""
+	}
+	name = strings.TrimSpace(name)
+	if strings.HasPrefix(name, "强烈推荐使用官方客户端") {
+		return "强烈推荐使用官方客户端"
+	}
+	if i := strings.IndexAny(name, ":："); i >= 0 {
+		label := strings.TrimSpace(name[:i])
+		switch label {
+		case "剩余流量", "距离下次重置剩余", "套餐到期", "官网":
+			return label
+		}
+	}
+	return ""
 }
 
 func normalizeImportKeys(p map[string]any, keys ...string) error {

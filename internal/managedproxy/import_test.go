@@ -358,3 +358,53 @@ func TestRealityNodesDefaultToChromeFingerprint(t *testing.T) {
 		}
 	}
 }
+
+func TestImportSubscriptionNotices(t *testing.T) {
+	const data = `proxies:
+ - {name: '剩余流量：10 GB', type: http, server: 8.8.8.8, port: 8}
+ - {name: '距离下次重置剩余: 3 天', type: http, server: 8.8.8.8, port: '8'}
+ - {name: '套餐到期：2027-01-01', type: http, server: 8.8.8.8, port: 8}
+ - {name: '强烈推荐使用官方客户端！', type: http, server: 8.8.8.8, port: 8}
+ - {name: '官网：https://example.invalid/private-token', type: http, server: 8.8.8.8, port: 8}
+ - {name: 'dependent', type: http, server: 192.0.2.1, port: 8080, dialer-proxy: '剩余流量：10 GB'}
+ - {name: '普通节点', type: http, server: 8.8.8.8, port: 8}
+ - {name: '官网：备用线路', type: http, server: 192.0.2.1, port: 8}
+ - {name: '剩余流量：测试线路', type: http, server: 8.8.8.8, port: 8080}
+`
+	s, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"initial import", "refresh"} {
+		if err := s.Import("fixture", "", []byte(data), "fixture", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		src := s.Sources[0]
+		if len(src.Nodes) != 3 || len(src.Skipped) != 6 {
+			t.Fatalf("%s: got %d selectable, %d skipped; want 3 and 6", name, len(src.Nodes), len(src.Skipped))
+		}
+		for i, n := range src.Nodes {
+			if n.Name != []string{"普通节点", "官网：备用线路", "剩余流量：测试线路"}[i] {
+				t.Fatalf("unexpected selectable node %q", n.Name)
+			}
+		}
+		for _, issue := range src.Skipped[:5] {
+			if !strings.Contains(issue.Reason, "订阅信息") || strings.Contains(issue.Name, "private-token") {
+				t.Fatalf("unexpected notice report: %+v", issue)
+			}
+		}
+		if !strings.Contains(src.Skipped[5].Reason, "代理链") {
+			t.Fatalf("missing dependent-chain rejection: %+v", src.Skipped[5])
+		}
+	}
+	// An all-notice refresh must leave the last usable subscription intact.
+	onlyNotice := []byte(`proxies: [{name: '官网：https://example.invalid/private-token', type: http, server: 8.8.8.8, PORT: 8}]`)
+	err = s.Import("fixture", "", onlyNotice, "fixture", 0, "")
+	if err == nil || !strings.Contains(err.Error(), "订阅信息") || strings.Contains(err.Error(), "private-token") {
+		t.Fatalf("unexpected all-notice diagnostic: %v", err)
+	}
+	if len(s.Sources) != 1 || len(s.Sources[0].Nodes) != 3 {
+		t.Fatal("failed refresh replaced the last usable source")
+	}
+
+}
