@@ -29,6 +29,15 @@ type windowsTerminal struct {
 }
 
 func startTerminal(cmd *exec.Cmd, cols, rows uint16) (terminalPTY, error) {
+	return startWindowsTerminal(cmd, cols, rows, openPseudoConsole)
+}
+
+// startWindowsTerminal opens a pseudoconsole with open, then runs cmd on it.
+// Production passes openPseudoConsole, which keeps the inbox host on builds
+// that already forward mouse reports. The bundled-host test passes the module
+// loaded from the built runtime/conpty pair, because those CI images would
+// not otherwise call it.
+func startWindowsTerminal(cmd *exec.Cmd, cols, rows uint16, open func(size windows.Coord, in, out windows.Handle) (windows.Handle, conptyHost, error)) (terminalPTY, error) {
 	inputRead, inputWrite, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -54,7 +63,7 @@ func startTerminal(cmd *exec.Cmd, cols, rows uint16) (terminalPTY, error) {
 	// a failed load, or a failed CreatePseudoConsole is returned here; the
 	// inbox host is not a substitute on those builds.
 	size := windows.Coord{X: int16(cols), Y: int16(rows)}
-	p.console, p.host, err = openPseudoConsole(size, windows.Handle(inputRead.Fd()), windows.Handle(outputWrite.Fd()))
+	p.console, p.host, err = open(size, windows.Handle(inputRead.Fd()), windows.Handle(outputWrite.Fd()))
 	if err != nil {
 		return nil, err
 	}
