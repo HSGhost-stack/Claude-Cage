@@ -419,18 +419,19 @@ func startTestConnectProxy(t *testing.T, hits *atomic.Int32) (addr string, stop 
 }
 
 // Mihomo opens both protocols on its mixed port. Reserve the pair until its
-// configuration is ready so a busy UDP port cannot disable the TCP listener.
+// configuration is ready. Let TCP pick the port so Windows excludes its
+// reserved TCP ranges before we check UDP.
 func reserveRelayTestPort(t *testing.T) (int, func()) {
 	t.Helper()
 	var bindErr error
 	for range 32 {
-		udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		tcp, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
-		tcp, err := net.Listen("tcp4", udp.LocalAddr().String())
+		udp, err := net.ListenPacket("udp4", tcp.Addr().String())
 		if err != nil {
-			_ = udp.Close()
+			_ = tcp.Close()
 			bindErr = err
 			continue
 		}
@@ -553,16 +554,12 @@ func verifyRelayFailover(t *testing.T, mihomoPath string, s Store, r1, r2, exitI
 
 	mixedPort, releasePort := reserveRelayTestPort(t)
 
-	// Keep the Unix socket path short on every supported host.
-	sockDir, err := os.MkdirTemp("", "relay-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-	sockPath := filepath.Join(sockDir, "c.sock")
+	profile := t.TempDir()
+	prepareCoreSocket(t, profile)
+	sockPath := Socket(profile)
 
 	s.Port = mixedPort
-	raw, err := s.runtimeWithSocket(sockPath)
+	raw, err := s.Runtime(profile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,19 +596,19 @@ func verifyRelayFailover(t *testing.T, mihomoPath string, s Store, r1, r2, exitI
 			g["timeout"] = 1000
 		}
 	}
-	liveCfgPath := filepath.Join(sockDir, "config.yaml")
+	liveCfgPath := filepath.Join(Dir(profile), "config.yaml")
 	liveBytes, err := yaml.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(liveCfgPath, liveBytes, 0600); err != nil {
+	if err := Write(liveCfgPath, liveBytes); err != nil {
 		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, mihomoPath, "-d", sockDir, "-f", liveCfgPath)
-	cmd.Env = coreEnvironment(sockDir)
+	cmd := exec.CommandContext(ctx, mihomoPath, "-d", Dir(profile), "-f", liveCfgPath)
+	cmd.Env = coreEnvironment(Dir(profile))
 	var mihomoLogs lockedBuffer
 	cmd.Stdout = &mihomoLogs
 	cmd.Stderr = &mihomoLogs
