@@ -604,10 +604,9 @@ func run() int {
 	}
 	// Profiles created before the current built-in DoH still have the old
 	// default on disk. Upgrade it before this process reads the file (#470).
+	// Failure leaves the existing file in place; Load reports a damaged one.
 	if migrateErr := cage.MigrateLegacyDefaultDNS(path); migrateErr != nil && !os.IsNotExist(migrateErr) {
-		if management := args[0] == "stop" || args[0] == "list" || args[0] == "info"; !management {
-			return fail(migrateErr)
-		}
+		diagnostics.Log("error", "dns", "升级旧的默认加密 DNS 失败："+migrateErr.Error())
 	}
 	cfg, err := cage.Load(path)
 	management := args[0] == "stop" || args[0] == "list" || args[0] == "info"

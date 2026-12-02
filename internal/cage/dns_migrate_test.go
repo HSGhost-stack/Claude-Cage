@@ -177,3 +177,54 @@ func TestLegacyDefaultMigrationPreservesARoundTrip(t *testing.T) {
 		t.Fatal("second upgrade rewrote the config", err)
 	}
 }
+
+func TestLegacyDefaultMigrationFollowsSymlinkAndSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.json")
+	link := filepath.Join(dir, "config.json")
+	body := []byte(`{
+  "proxy_url": "socks5://127.0.0.1:17896",
+  "dns_url": "https://1.1.1.1/dns-query",
+  "timezone": "Etc/UTC",
+  "locale": "en_US.UTF-8",
+  "browser_language": "en-US",
+  "exit_policy": {"mode": "dynamic", "scope": "country"}
+}
+`)
+	if err := os.WriteFile(real, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("symlinks are unavailable:", err)
+	}
+	snapshot := filepath.Join(dir, previousProfileFile)
+	snap := `{"config":{"proxy_url":"socks5://127.0.0.1:17896","dns_url":"https://1.1.1.1/dns-query","timezone":"Etc/UTC","locale":"en_US.UTF-8","browser_language":"en-US","exit_policy":{"mode":"dynamic","scope":"country"}},"preferences":{"keyboard":"mac","kept":true}}`
+	if err := os.WriteFile(snapshot, []byte(snap), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateLegacyDefaultDNS(link); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(link)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink was replaced: %v", err)
+	}
+	loaded, err := Load(link)
+	if err != nil || loaded.DNSURL != DefaultConfig().DNSURL || loaded.Timezone != "Etc/UTC" {
+		t.Fatalf("target not upgraded: %+v %v", loaded, err)
+	}
+	raw, err := os.ReadFile(snapshot)
+	if err != nil || !strings.Contains(string(raw), DefaultConfig().DNSURL) || strings.Contains(string(raw), legacyDefaultDNSURL) || !strings.Contains(string(raw), `"kept": true`) {
+		t.Fatalf("snapshot: %s %v", raw, err)
+	}
+	if err := os.WriteFile(snapshot, []byte(snap), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateLegacyDefaultDNS(link); err != nil {
+		t.Fatal(err)
+	}
+	again, err := os.ReadFile(snapshot)
+	if err != nil || string(again) != snap {
+		t.Fatalf("snapshot rewritten after the one upgrade: %s %v", again, err)
+	}
+}

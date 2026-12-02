@@ -1,9 +1,9 @@
 package cage
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,21 +20,28 @@ const legacyDefaultDNSURL = "https://1.1.1.1/dns-query"
 // later explicit choice of legacyDefaultDNSURL is kept.
 const legacyDNSMigratedFile = "dns-default-migrated"
 
+// previousProfileFile is the settings snapshot restored by the workbench.
+const previousProfileFile = "previous-profile.json"
+
 // MigrateLegacyDefaultDNS rewrites a persisted guest DoH value that is still
 // the old built-in default. Older versions saved that default into
 // config.json, so changing DefaultConfig alone left existing profiles on an
 // address whose HTTPS port is often discarded (#470). Each profile is
-// upgraded once. Other saved endpoints, and any saved node-resolver list in
-// dns.json, are left as they are.
+// upgraded once, including the rollback snapshot, so restoring it does not
+// bring the old address back. Other saved endpoints, and any saved
+// node-resolver list in dns.json, are left as they are. The path is opened
+// the same way as Load, so a symlink is followed.
 func MigrateLegacyDefaultDNS(path string) error {
-	info, err := os.Lstat(path)
+	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
-		return errors.New("invalid cage JSON configuration")
+	f, err := os.Open(target)
+	if err != nil {
+		return err
 	}
-	cfg, err := decodeConfigFile(path)
+	cfg, err := decodeConfig(f)
+	f.Close()
 	if err != nil {
 		return err
 	}
@@ -45,12 +52,15 @@ func MigrateLegacyDefaultDNS(path string) error {
 	}
 	if strings.TrimSpace(cfg.DNSURL) == legacyDefaultDNSURL && !done {
 		cfg.DNSURL = DefaultConfig().DNSURL
-		if err := writeConfigFile(path, cfg); err != nil {
+		if err := host.WritePrivateJSON(target, cfg); err != nil {
 			return err
 		}
 	}
 	if done {
 		return nil
+	}
+	if err := migrateLegacySnapshot(filepath.Join(filepath.Dir(path), previousProfileFile)); err != nil {
+		return err
 	}
 	if err := host.CreatePrivateFile(marker, []byte("1\n")); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
@@ -72,46 +82,36 @@ func migratedMarker(path string) (bool, error) {
 	return true, nil
 }
 
-func decodeConfigFile(path string) (Config, error) {
-	f, err := os.Open(path)
+// migrateLegacySnapshot upgrades dns_url inside a rollback snapshot when it
+// is still the old built-in default. A missing snapshot is left absent.
+func migrateLegacySnapshot(path string) error {
+	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return Config{}, err
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
 	}
-	defer f.Close()
-	var c Config
-	d := json.NewDecoder(io.LimitReader(f, 64<<10))
-	d.DisallowUnknownFields()
-	if err = d.Decode(&c); err != nil {
-		return Config{}, errors.New("invalid cage JSON configuration")
-	}
-	var extra any
-	if d.Decode(&extra) != io.EOF {
-		return Config{}, errors.New("cage configuration must contain one JSON object")
-	}
-	return c, nil
-}
-
-func writeConfigFile(path string, c Config) error {
-	b, err := json.MarshalIndent(c, "", "  ")
+	b, err := os.ReadFile(target)
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".cage-config-*")
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(b, &doc) != nil || len(doc["config"]) == 0 {
+		return errors.New("invalid cage JSON configuration")
+	}
+	cfg, err := decodeConfig(bytes.NewReader(doc["config"]))
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
-	if err = host.ProtectFile(f.Name()); err == nil {
-		_, err = f.Write(append(b, '\n'))
+	if strings.TrimSpace(cfg.DNSURL) != legacyDefaultDNSURL {
+		return nil
 	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
+	cfg.DNSURL = DefaultConfig().DNSURL
+	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	doc["config"] = raw
+	return host.WritePrivateJSON(target, doc)
 }
