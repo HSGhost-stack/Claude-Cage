@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -500,8 +501,16 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	(&start{app: e, ctx: ctx, name: building}).printResources(e.io.Stdout)
 
 	fmt.Fprintln(e.io.Stdout, "Starting the selected base system...")
-	if !windowed(func(w io.Writer) error { return e.startVM(vm.WithFirstBoot(ctx), b, building, w) }) {
+	var startErr error
+	if !windowed(func(w io.Writer) error {
+		startErr = e.startVM(vm.WithFirstBoot(ctx), b, building, w)
+		return startErr
+	}) {
 		ha := filepath.Join(LimaHome(e.state), building, "ha.stderr.log")
+		if errors.Is(startErr, vm.ErrStartPending) {
+			fmt.Fprintf(e.io.Stderr, "Waiting for the base VM to start. Check %s for progress before retrying.\n", ha)
+			return 1
+		}
 		fmt.Fprintf(e.io.Stderr, "Error: Failed to start base VM. Full log: %s\nLima's own log: %s\n", logPath, ha)
 		host.WindowsStartHint(e.io.Stderr, logPath, ha)
 		return 1

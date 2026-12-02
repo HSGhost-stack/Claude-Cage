@@ -600,6 +600,9 @@ func (l *Lima) Edit(ctx context.Context, name string, s Settings) error {
 	if inst.Status == limatype.StatusRunning {
 		return fmt.Errorf("cannot edit the running VM %s", name)
 	}
+	if err := pendingHostAgent(inst); err != nil {
+		return err
+	}
 	e, err := exprs(s)
 	if err != nil || len(e) == 0 {
 		return err
@@ -741,6 +744,22 @@ func withLog(log io.Writer, fn func() error) error {
 	return fn()
 }
 
+// ErrStartPending means a hostagent already launched and may still boot the
+// instance. Callers must leave that start in place.
+var ErrStartPending = store.ErrHostAgentStarting
+
+func pendingHostAgent(inst *limatype.Instance) error {
+	for _, err := range inst.Errors {
+		if errors.Is(err, ErrStartPending) {
+			return err
+		}
+	}
+	if inst.Status != limatype.StatusRunning && inst.HostAgentPID != 0 {
+		return fmt.Errorf("%w: %s (PID %d)", ErrStartPending, inst.Name, inst.HostAgentPID)
+	}
+	return nil
+}
+
 func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 	share, err := l.prepare()
 	if err != nil {
@@ -752,6 +771,9 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 	}
 	if inst.Status == limatype.StatusRunning {
 		return nil
+	}
+	if err := pendingHostAgent(inst); err != nil {
+		return err
 	}
 	if inst.Config == nil {
 		return errors.Join(inst.Errors...)
@@ -817,6 +839,9 @@ func (l *Lima) Stop(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	if err := errors.Join(inst.Errors...); errors.Is(err, ErrStartPending) {
+		return err
+	}
 	switch {
 	case inst.Status == limatype.StatusRunning:
 		return withLog(io.Discard, func() error {
@@ -836,6 +861,9 @@ func (l *Lima) Stop(ctx context.Context, name string) error {
 func (l *Lima) Delete(ctx context.Context, name string) error {
 	inst, err := l.inspect(ctx, name)
 	if err != nil {
+		return err
+	}
+	if err := errors.Join(inst.Errors...); errors.Is(err, ErrStartPending) {
 		return err
 	}
 	return withLog(io.Discard, func() error {

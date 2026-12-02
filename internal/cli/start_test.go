@@ -35,12 +35,14 @@ func (g *guest) shell(name string, o vm.ShellOpts) int {
 		b, _ := io.ReadAll(o.Stdin)
 		g.payloads = append(g.payloads, string(b))
 		fmt.Fprintln(o.Stdout, "env-ok")
-		if o.Args[6] != "" && !g.lost {
+		if o.Args[7] != "" && !g.lost {
 			fmt.Fprintln(o.Stdout, "share-ok")
 		}
 		v := g.fake.VMs[name]
 		if g.lost || v == nil || len(v.Mounts) == 0 && !strings.Contains(name, "scratch") || len(v.Mounts) > 0 && !v.Mounts[0].Writable {
-			return 1
+			fmt.Fprintln(o.Stdout, "probe-not-writable")
+		} else {
+			fmt.Fprintln(o.Stdout, "probe-writable")
 		}
 		return 0
 	}
