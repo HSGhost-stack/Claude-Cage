@@ -66,15 +66,15 @@ func TestExitProbeReportsCoreRealityAuthFailure(t *testing.T) {
 		name     string
 		selected bool
 		hops     []string
-		want     string
+		want     []string
 		unwanted []string
 	}{
-		{"relay on applied route", true, []string{managedproxy.RouteHopRelay}, "代理链中的中转节点", []string{"最终出口节点"}},
-		{"exit on applied route", true, []string{managedproxy.RouteHopExit}, "代理链中的最终出口节点", []string{"中转节点"}},
-		{"single node", true, []string{managedproxy.RouteHopSingle}, "所选代理节点", []string{"中转节点", "最终出口节点"}},
-		{"conflicting hops", true, []string{managedproxy.RouteHopRelay, managedproxy.RouteHopExit}, "代理核心与代理节点握手", []string{"中转节点", "最终出口节点"}},
-		{"unconfirmed hop", true, []string{""}, "代理核心与代理节点握手", []string{"中转节点", "最终出口节点"}},
-		{"other route", false, []string{managedproxy.RouteHopRelay}, "代理核心与代理节点握手", []string{"中转节点", "最终出口节点"}},
+		{"relay on applied route", true, []string{managedproxy.RouteHopRelay}, []string{"代理链中的中转节点"}, []string{"最终出口节点", "SNI 嗅探"}},
+		{"exit on applied route", true, []string{managedproxy.RouteHopExit}, []string{"代理链中的最终出口节点", "SNI 嗅探"}, []string{"中转节点"}},
+		{"single node", true, []string{managedproxy.RouteHopSingle}, []string{"所选代理节点"}, []string{"中转节点", "最终出口节点", "SNI 嗅探"}},
+		{"conflicting hops", true, []string{managedproxy.RouteHopRelay, managedproxy.RouteHopExit}, []string{"代理核心与代理节点握手"}, []string{"中转节点", "最终出口节点", "SNI 嗅探"}},
+		{"unconfirmed hop", true, []string{""}, []string{"代理核心与代理节点握手"}, []string{"中转节点", "最终出口节点", "SNI 嗅探"}},
+		{"other route", false, []string{managedproxy.RouteHopRelay}, []string{"代理核心与代理节点握手"}, []string{"中转节点", "最终出口节点", "SNI 嗅探"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := useDiagnosticStore(t)
@@ -99,7 +99,7 @@ func TestExitProbeReportsCoreRealityAuthFailure(t *testing.T) {
 				t.Fatalf("expected ErrRealityAuthFailed only, got ip=%q err=%v", ip, err)
 			}
 			message := err.Error()
-			for _, want := range []string{"代理节点 REALITY 认证失败", tc.want, "public-key", "short-id", "servername", "不是目标网站的 TLS 问题", "不会有帮助", "外网保持关闭", "备用检测服务", "（代码 node.handshake.reality）"} {
+			for _, want := range append([]string{"代理节点 REALITY 认证失败", "public-key", "short-id", "servername", "不是目标网站的 TLS 问题", "不会有帮助", "外网保持关闭", "备用检测服务", "（代码 node.handshake.reality）"}, tc.want...) {
 				if !strings.Contains(message, want) {
 					t.Fatalf("missing %q: %s", want, message)
 				}

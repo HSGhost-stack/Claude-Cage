@@ -190,28 +190,32 @@ func failedHop(line, runtimePath string) string {
 		return ""
 	}
 	endpoint := endpoints[len(endpoints)-1][1]
-	route := runtimeRouteEndpoints(runtimePath)
+	hops := runtimeRouteHops(runtimePath)
 	failed, found := -1, 0
-	for i, hop := range route {
-		if strings.EqualFold(hop, endpoint) {
-			failed, found = i, found+1
+	for i, candidates := range hops {
+		for _, hop := range candidates {
+			if strings.EqualFold(hop, endpoint) {
+				failed, found = i, found+1
+				break
+			}
 		}
 	}
 	switch {
 	case found != 1:
 		return ""
-	case len(route) == 1:
+	case len(hops) == 1:
 		return RouteHopSingle
-	case failed == len(route)-1:
+	case failed == len(hops)-1:
 		return RouteHopExit
 	default:
 		return RouteHopRelay
 	}
 }
 
-// runtimeRouteEndpoints lists the server endpoints from entry to exit of the
-// group's selected node, following dialer-proxy as the core does.
-func runtimeRouteEndpoints(path string) []string {
+// runtimeRouteHops lists the candidate server endpoints for each hop from entry
+// to exit of the group's selected node, following dialer-proxy across both
+// individual nodes and relay proxy-groups (such as CAGE-RELAY-*).
+func runtimeRouteHops(path string) [][]string {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
@@ -231,29 +235,66 @@ func runtimeRouteEndpoints(path string) []string {
 	if yaml.Unmarshal(data, &config) != nil {
 		return nil
 	}
+	type proxyInfo struct {
+		endpoint string
+		dialer   string
+	}
+	proxies := make(map[string]proxyInfo, len(config.Proxies))
+	for _, p := range config.Proxies {
+		proxies[p.Name] = proxyInfo{
+			endpoint: net.JoinHostPort(strings.Trim(p.Server, "[]"), fmt.Sprint(p.Port)),
+			dialer:   p.Dialer,
+		}
+	}
+	groups := make(map[string][]string, len(config.Groups))
 	selected := ""
 	for _, group := range config.Groups {
+		groups[group.Name] = group.Proxies
 		if group.Name == Group && len(group.Proxies) == 1 {
 			selected = group.Proxies[0]
 		}
 	}
-	var reversed []string
+	var reversed [][]string
 	seen := map[string]bool{}
 	for name := selected; name != "" && !seen[name]; {
 		seen[name] = true
+		if p, ok := proxies[name]; ok {
+			reversed = append(reversed, []string{p.endpoint})
+			name = p.dialer
+			continue
+		}
+		members, ok := groups[name]
+		if !ok {
+			break
+		}
+		var hopEndpoints []string
 		next := ""
-		for _, proxy := range config.Proxies {
-			if proxy.Name == name {
-				reversed = append(reversed, net.JoinHostPort(strings.Trim(proxy.Server, "[]"), fmt.Sprint(proxy.Port)))
-				next = proxy.Dialer
-				break
+		haveNext, sameNext := false, true
+		for _, member := range members {
+			p, ok := proxies[member]
+			if !ok {
+				continue
+			}
+			hopEndpoints = append(hopEndpoints, p.endpoint)
+			if !haveNext {
+				next, haveNext = p.dialer, true
+			} else if p.dialer != next {
+				sameNext = false
 			}
 		}
-		name = next
+		if len(hopEndpoints) == 0 {
+			break
+		}
+		reversed = append(reversed, hopEndpoints)
+		if sameNext {
+			name = next
+		} else {
+			name = ""
+		}
 	}
-	route := make([]string, len(reversed))
-	for i, endpoint := range reversed {
-		route[len(reversed)-1-i] = endpoint
+	hops := make([][]string, len(reversed))
+	for i, candidates := range reversed {
+		hops[len(reversed)-1-i] = candidates
 	}
-	return route
+	return hops
 }
