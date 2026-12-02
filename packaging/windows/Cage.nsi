@@ -82,14 +82,23 @@ Var BusyImage
 !include "CageInstallerLanguageSelection.nsh"
 
 Function WriteInstallDiagnostic
-  ${If} $DiagnosticFile != ""
-    Push $2
-    Push $3
+  Push $2
+  Push $3
+  Push $4
+  StrCpy $4 $DiagnosticFile
+  ; /S and /UPDATE have no installer window. Without /DIAGNOSTICS=, still
+  ; leave this same one-line record under TEMP. An interactive install stays
+  ; quiet unless that option was passed.
+  ${If} $4 == ""
+  ${AndIf} ${Silent}
+    StrCpy $4 "$TEMP\Cage-setup-diagnostics.json"
+  ${EndIf}
+  ${If} $4 != ""
     StrCpy $3 0
     IfErrors 0 +2
       StrCpy $3 1
     ClearErrors
-    FileOpen $2 "$DiagnosticFile" w
+    FileOpen $2 "$4" w
     ${IfNot} ${Errors}
       FileWrite $2 '{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"}$\r$\n'
       FileClose $2
@@ -99,9 +108,10 @@ Function WriteInstallDiagnostic
     ${Else}
       ClearErrors
     ${EndIf}
-    Pop $3
-    Pop $2
   ${EndIf}
+  Pop $4
+  Pop $3
+  Pop $2
 FunctionEnd
 
 !macro InstallPhase NAME
@@ -524,12 +534,28 @@ Section "Cage" Main
     SetErrorLevel 2
     Abort "$(CageSetupStage)"
   ${EndIf}
+  ; File returns EXEC_ERROR when it cannot create or decompress a payload
+  ; file, and the section stops before the next instruction. A check after
+  ; File /r never runs for that abort, which is why the record stayed on
+  ; unpacking_application with an empty helperExit (#488). Mark the step
+  ; first so .onInstFailed can write it. WriteUninstaller only sets the
+  ; error flag and continues, so its check is separate and does run.
+  StrCpy $HelperExit "unpack_files"
   !insertmacro InstallPhase "unpacking_application"
 !ifdef NSIS_WIN32_MAKENSIS
   File /r "${APP_DIR}\*"
 !else
   File /r "${APP_DIR}/*"
 !endif
+  ${If} ${Errors}
+    SetOutPath "$TEMP"
+    RMDir /r "$StageDir"
+    SetErrorLevel 2
+    Abort "$(CageSetupUnpack)"
+  ${EndIf}
+  ClearErrors
+  StrCpy $HelperExit "write_uninstaller"
+  !insertmacro InstallPhase "writing_uninstaller"
   WriteUninstaller "$StageDir\Uninstall.exe"
   ${If} ${Errors}
     SetOutPath "$TEMP"
@@ -537,6 +563,7 @@ Section "Cage" Main
     SetErrorLevel 2
     Abort "$(CageSetupUnpack)"
   ${EndIf}
+  StrCpy $HelperExit ""
 
   ; Install the bundled offline runtime only when WebView2 is absent.
   !insertmacro InstallPhase "detecting_webview_runtime"
