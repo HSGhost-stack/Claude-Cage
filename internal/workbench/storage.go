@@ -105,6 +105,13 @@ func (s *Server) recoverEnvironmentStorage(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+type storageChangeRequest struct {
+	Directory string `json:"directory"`
+	Previous  string `json:"previous"`
+	Migrate   bool   `json:"migrate"`
+	Missing   bool   `json:"missing"`
+}
+
 func (s *Server) environmentStorage(w http.ResponseWriter, r *http.Request) {
 	if !s.localVMStorage() {
 		http.Error(w, "仅本机虚拟机支持调整存储位置", http.StatusConflict)
@@ -150,12 +157,7 @@ func (s *Server) environmentStorage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var input struct {
-		Directory string `json:"directory"`
-		Previous  string `json:"previous"`
-		Migrate   bool   `json:"migrate"`
-		Missing   bool   `json:"missing"`
-	}
+	var input storageChangeRequest
 	if !readJSON(w, r, &input) {
 		return
 	}

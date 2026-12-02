@@ -116,7 +116,7 @@ func TestStorageChangeIsLocalAndRequiresUnlockedSession(t *testing.T) {
 // A storage directory deleted by hand must not leave settings unable to pick
 // a new one. An unplugged disk (parent gone too) keeps the reconnect error.
 func TestDeletedStorageDirectoryCanBeReplaced(t *testing.T) {
-	s := testServer(t)
+	s := agentTestController(t)
 	const endpoint = "/api/environment/storage"
 	type view struct {
 		cage.StorageLocation
@@ -154,7 +154,22 @@ func TestDeletedStorageDirectoryCanBeReplaced(t *testing.T) {
 	if job := write(map[string]any{"directory": next, "previous": gone.Directory, "migrate": false}); job.Error == "" {
 		t.Fatal("a request unaware of the deleted directory was accepted")
 	}
-	if job := write(map[string]any{"directory": next, "previous": gone.Directory, "migrate": false, "missing": true}); job.Error != "" {
+	observed, err := AgentCall(t.Context(), s.configPath, "storage.get", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var previous cage.StorageLocation
+	if err := json.Unmarshal(observed, &previous); err != nil || !previous.Missing {
+		t.Fatalf("agent did not report the deleted storage: %s, %v", observed, err)
+	}
+	input, err := json.Marshal(map[string]any{"directory": next, "previous": previous.Directory, "migrate": previous.HasEnvironment, "missing": previous.Missing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AgentCall(t.Context(), s.configPath, "storage.set", input); err != nil {
+		t.Fatal(err)
+	}
+	if job := awaitJobIdle(t, &s.jobs); job.Error != "" {
 		t.Fatal(job)
 	}
 	code, replaced, raw := query()
