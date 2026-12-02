@@ -3301,6 +3301,8 @@
   "测试或修改加密 DNS": "Probar o cambiar DNS cifrado",
   "经所选节点解析 {0}": "Resolviendo {0} mediante el nodo seleccionado",
   "可用 · {0}": "Disponible · {0}",
+  "如果节点测速或出口验证正常，可改用 Quad9 等其他加密 DNS，再测试一次。": "Si la prueba del nodo o la verificación de salida funciona, prueba otro DNS cifrado, como Quad9, y vuelve a comprobarlo.",
+  "备用加密 DNS": "DNS cifrado de respaldo",
   "TLS 握手失败": "Error en el intercambio TLS",
   "本机网卡无法连接节点": "La tarjeta de red del equipo no puede conectarse al nodo",
   "连接超时": "Tiempo de conexión agotado",

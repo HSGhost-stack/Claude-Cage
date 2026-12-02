@@ -3301,6 +3301,8 @@
   "测试或修改加密 DNS": "Tester ou modifier le DNS chiffré",
   "经所选节点解析 {0}": "Résolution de {0} via le nœud sélectionné",
   "可用 · {0}": "Disponible · {0}",
+  "如果节点测速或出口验证正常，可改用 Quad9 等其他加密 DNS，再测试一次。": "Si le test du nœud ou la vérification de la sortie réussit, essayez un autre DNS chiffré, par exemple Quad9, puis relancez le test.",
+  "备用加密 DNS": "DNS chiffré de secours",
   "TLS 握手失败": "Échec de la négociation TLS",
   "本机网卡无法连接节点": "La carte réseau de l’hôte ne peut pas se connecter au nœud",
   "连接超时": "Délai de connexion dépassé",

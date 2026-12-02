@@ -3301,6 +3301,8 @@
   "测试或修改加密 DNS": "Tijaabi ama beddel DNS la sireeyay",
   "经所选节点解析 {0}": "Xallinta {0} iyadoo loo marayo node-ka la doortay",
   "可用 · {0}": "La heli karo · {0}",
+  "如果节点测速或出口验证正常，可改用 Quad9 等其他加密 DNS，再测试一次。": "Haddii tijaabada noodhka ama xaqiijinta bixitaanku guulaysato, dooro DNS kale oo siraysan sida Quad9 oo mar kale tijaabi.",
+  "备用加密 DNS": "DNS siraysan oo kayd ah",
   "TLS 握手失败": "Is-gacan-qaadka TLS wuu fashilmay",
   "本机网卡无法连接节点": "Kaadhka shabakadda ee martigeliyaha kuma xidhmi karo barta",
   "连接超时": "Waqtiga xidhiidhka wuu dhammaaday",

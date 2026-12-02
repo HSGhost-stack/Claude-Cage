@@ -1,3 +1,4 @@
+import { DNSPreset, SettingsDNSCheck } from "./dns-preset";
 import { MobilePairSettings } from "./mobile-pair-settings";
 import { ArchivedSessions } from "./cli-sessions";
 import { Smartphone } from "lucide-react";
@@ -460,6 +461,7 @@ export function SettingsPanel({
                         spellCheck="false"
                       />
                     </label>
+                    <DNSPreset draft={draft} update={update} disabled={busy} />
                     <label>
                       {tr("备用加密 DNS（每行一个，最多 4 个）")}
                       <textarea
@@ -470,6 +472,9 @@ export function SettingsPanel({
                         placeholder="https://…/dns-query"
                       />
                     </label>
+                    <DNSPreset fallback draft={draft} update={update} disabled={busy} />
+                    <SettingsDNSCheck key={JSON.stringify([draft.dns_url, draft.dns_fallback_urls, draft.dns_public_fallback, draft.dns_bootstrap_urls, current.proxy_revision])}
+                        draft={draft} disabled={busy} />
                     <label>
                       {tr("节点域名解析（每行一个数字 IP 的 DoH，留空使用默认）")}
                       <textarea
