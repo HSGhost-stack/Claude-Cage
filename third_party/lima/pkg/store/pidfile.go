@@ -171,7 +171,7 @@ func CheckHostAgentLaunch(dir string) error {
 	var pid int
 	var started string
 	if _, err := fmt.Sscan(string(b), &pid, &started); err != nil || pid <= 0 || started == "" {
-		return fmt.Errorf("%w: invalid hostagent launch record", ErrHostAgentStarting)
+		return nil // Only an interrupted write leaves such a record: it names no live process.
 	}
 	if !processExited(pid) && osutil.ProcessStartToken(pid) == started {
 		return fmt.Errorf("%w: PID %d", ErrHostAgentStarting, pid)

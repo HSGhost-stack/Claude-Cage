@@ -18,6 +18,8 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
+	"github.com/lima-vm/lima/v2/pkg/store"
 )
 
 type StorageLocation struct {
@@ -480,6 +482,14 @@ func stoppedStorage(source string) error {
 		for _, entry := range entries {
 			name := entry.Name()
 			if !strings.HasSuffix(name, ".pid") && name != "cage-running.json" {
+				continue
+			}
+			if name == filenames.HostAgentStartingPID {
+				// This record also carries the start token; its owner decides
+				// whether the launch it names is still alive.
+				if store.CheckHostAgentLaunch(dir) != nil {
+					return fmt.Errorf("请先停止虚拟机 %s，再迁移环境", inst.Name())
+				}
 				continue
 			}
 			data, err := os.ReadFile(filepath.Join(dir, name))
