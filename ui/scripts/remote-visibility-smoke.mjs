@@ -25,6 +25,27 @@ try {
   while (report.frames < 5 && Date.now() < deadline)
     await new Promise((resolve) => setTimeout(resolve, 20));
   assert.ok(report.frames >= 5, "display did not deliver its first frames");
+  // #1211: briefly visiting settings should suspend input without paying for
+  // another RFB handshake on return.
+  const firstConnection = report.connections;
+  await page.getByRole("button", {name: /^设置/}).click();
+  const settings = page.getByRole("region", {name:"设置",exact:true});
+  await settings.waitFor();
+  await page.keyboard.press("Escape");
+  await settings.waitFor({state:"hidden"});
+  await page.getByText("正在连接画面", {exact:true}).waitFor({state:"hidden"});
+  await page.waitForFunction(() => document.querySelector(".remote-canvas canvas")?.width > 0);
+  assert.equal(report.connections, firstConnection, "a quick view switch recreated the browser display");
+  const closedBeforeIdle = report.closed;
+  await page.getByRole("button", {name:/^设置/}).click();
+  await settings.waitFor();
+  const idleDeadline = Date.now() + 5000;
+  while (report.closed === closedBeforeIdle && Date.now() < idleDeadline)
+    await new Promise(resolve => setTimeout(resolve, 50));
+  assert.ok(report.closed > closedBeforeIdle, "idle display was not released");
+  await page.keyboard.press("Escape");
+  await settings.waitFor({state:"hidden"});
+  await page.getByText("正在连接画面",{exact:true}).waitFor({state:"hidden"});
   const originalTabs = structuredClone(state.tabs);
   const before = report.frames;
   await page.waitForFunction(() => document.querySelector(".remote-canvas canvas")?.width > 0);
