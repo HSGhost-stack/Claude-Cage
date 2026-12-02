@@ -109,14 +109,6 @@ func publicIP(ip netip.Addr) bool {
 	return ip.Is4() && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && !netip.MustParsePrefix("198.18.0.0/15").Contains(ip)
 }
 
-// DefaultGuestDNSURL is the DoH endpoint guest lookups and the core's own
-// nameserver use when no endpoint has been chosen. It is an IP literal, so
-// dialing it does not take another resolver. The previous built-in value,
-// https://1.1.1.1/dns-query, is still accepted when chosen explicitly; it is
-// no longer the default because that address's HTTPS port is often discarded
-// on networks where the addresses below still answer (#470).
-const DefaultGuestDNSURL = "https://223.5.5.5/dns-query"
-
 // BootstrapDNSURLs is shared by host downloads and the core's node resolver.
 // Numeric HTTPS endpoints need neither the host resolver nor a working proxy.
 // Callers query the list together and keep the first usable answer, so one

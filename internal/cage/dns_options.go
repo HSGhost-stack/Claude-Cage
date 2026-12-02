@@ -119,7 +119,7 @@ func (o DNSOptions) Validate() error {
 			return fmt.Errorf("节点域名解析需要 HTTPS DoH 地址：%w", err)
 		}
 		if net.ParseIP(d.Hostname()) == nil {
-			return fmt.Errorf("节点域名解析的 DoH 地址必须使用数字 IP，例如 %s；它在没有其他解析器时运行", managedproxy.DefaultGuestDNSURL)
+			return errors.New("节点域名解析的 DoH 地址必须使用数字 IP，例如 https://223.5.5.5/dns-query；它在没有其他解析器时运行")
 		}
 	}
 	return nil

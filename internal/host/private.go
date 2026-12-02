@@ -1,7 +1,6 @@
 package host
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -23,38 +22,6 @@ func EnsurePrivateDir(path string) error {
 		return errors.New("private storage must be a real directory")
 	}
 	return protectPrivate(path, true)
-}
-
-// WritePrivateJSON replaces path with the indented JSON encoding of v.
-// The bytes are flushed under a temporary name first, so a crash never leaves
-// a partial file at path.
-func WritePrivateJSON(path string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err = EnsurePrivateDir(filepath.Dir(path)); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".cage-write-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err = ProtectFile(f.Name()); err == nil {
-		_, err = f.Write(append(b, '\n'))
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), path)
 }
 
 // ProtectFile restricts an existing file or local socket to the current user.

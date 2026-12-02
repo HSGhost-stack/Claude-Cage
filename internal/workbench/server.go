@@ -334,13 +334,6 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 				return err
 			}
 		}
-		// Existing profiles stored the old built-in DoH. Upgrade that one
-		// value before the environment or the proxy core reads it (#470).
-		// A damaged configuration stays readable from the settings screen;
-		// startup itself does not depend on parsing it.
-		if migrateErr := cage.MigrateLegacyDefaultDNS(configPath); migrateErr != nil && !os.IsNotExist(migrateErr) {
-			diagnostics.Log("error", "dns", "升级旧的默认加密 DNS 失败："+migrateErr.Error())
-		}
 		s.ensureDefaultPlugins()
 		if e := s.retireLocalProxyCore(); e != nil {
 			// Revoke the gate even if the old process cannot be stopped.

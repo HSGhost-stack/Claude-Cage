@@ -16,7 +16,6 @@ import (
 	_ "time/tzdata"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
-	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
 const ConfigEnv = "CLAUDE_CAGE_CONFIG"
@@ -38,18 +37,24 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{ProxyURL: "socks5://127.0.0.1:17896", DNSURL: managedproxy.DefaultGuestDNSURL, Timezone: "Etc/UTC", Locale: "en_US.UTF-8", BrowserLanguage: "en-US"}
+	return Config{ProxyURL: "socks5://127.0.0.1:17896", DNSURL: "https://1.1.1.1/dns-query", Timezone: "Etc/UTC", Locale: "en_US.UTF-8", BrowserLanguage: "en-US"}
 }
 
 func Load(path string) (Config, error) {
+	var c Config
 	f, err := os.Open(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("cannot read cage configuration: %w", err)
+		return c, fmt.Errorf("cannot read cage configuration: %w", err)
 	}
 	defer f.Close()
-	c, err := decodeConfig(f)
-	if err != nil {
-		return Config{}, err
+	d := json.NewDecoder(io.LimitReader(f, 64<<10))
+	d.DisallowUnknownFields()
+	if err = d.Decode(&c); err != nil {
+		return c, errors.New("invalid cage JSON configuration")
+	}
+	var extra any
+	if d.Decode(&extra) != io.EOF {
+		return c, errors.New("cage configuration must contain one JSON object")
 	}
 	c.ExitPolicy = c.ExitPolicy.Normalized()
 	if err = c.Validate(); err != nil {
@@ -61,22 +66,6 @@ func Load(path string) (Config, error) {
 	c.TLSClientHelloSplit = loadTLSClientHelloSplit(filepath.Dir(path))
 	c.GuestProfile, err = guestprofile.Load(filepath.Dir(path))
 	return c, err
-}
-
-// decodeConfig reads one configuration object. It follows the same rules as
-// Load and does not apply defaults or sidecars.
-func decodeConfig(r io.Reader) (Config, error) {
-	var c Config
-	d := json.NewDecoder(io.LimitReader(r, 64<<10))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&c); err != nil {
-		return Config{}, errors.New("invalid cage JSON configuration")
-	}
-	var extra any
-	if d.Decode(&extra) != io.EOF {
-		return Config{}, errors.New("cage configuration must contain one JSON object")
-	}
-	return c, nil
 }
 
 func loadTLSClientHelloSplit(dir string) bool {
