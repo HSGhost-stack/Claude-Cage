@@ -306,7 +306,7 @@ func (s *Server) runGuestHostnameScript(ctx context.Context, action string, chan
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	command := []string{"sudo", "-n", "python3", "-", action, change.GuestHostname, change.Target}
-	cmd := s.link().inputCommand(ctx, shellescape.QuoteCommand(command))
+	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", shellescape.QuoteCommand(command))
 	cmd.Stdin = strings.NewReader(guestHostnameScript)
 	var stderr fileControlStderr
 	cmd.Stderr = &stderr
