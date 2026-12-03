@@ -260,7 +260,15 @@ func TestDiscoveryRunningStateUpdatesCatalogAndClearsMissingHistory(t *testing.T
 func TestClearedCLISessionReleasesTerminalFromOldHistory(t *testing.T) {
 	s, oldID, project := metadataFixture(t)
 	home, _ := filepath.EvalSymlinks(t.TempDir())
-	mobileTestSSH(t, s, home, []string{"HOME=" + home, "PATH=/usr/bin:/bin:/usr/local/bin"})
+	if err := writePrivate(filepath.Join(s.profile, "environment.json"), map[string]string{"directory": project}); err != nil {
+		t.Fatal(err)
+	}
+	mobileTestSSHRewrite(t, s, home, []string{"HOME=" + home, "PATH=/usr/bin:/bin:/usr/local/bin"}, func(command string) string {
+		if strings.Contains(command, "exec env TERM=xterm-256color") {
+			return "exec cat"
+		}
+		return command
+	})
 	connection := uuid.NewString()
 	record, err := s.mobileCLI.record(s.profile, oldID)
 	if err != nil {
@@ -275,18 +283,27 @@ func TestClearedCLISessionReleasesTerminalFromOldHistory(t *testing.T) {
 	terminal := s.terminals.get(record.TerminalID)
 	terminalID := terminal.id
 	terminal.closed, terminal.connectionID = false, connection
-	terminal.done = make(chan struct{})
+	terminal.done = nil // The original PTY has no reader goroutine in this fixture.
 	if _, err := s.mobileCLI.summaries(s.profile, map[string]bool{project: true}, false); err != nil {
 		t.Fatal(err)
 	}
 	// Keep the host bootstrap and SSH path; substitute the guest's answers.
-	// Any launch request stops at the guest boundary instead of starting a CLI.
 	observation, view := filepath.Join(home, "observation.json"), filepath.Join(home, "view.json")
 	helper := filepath.Join(home, ".local/share/cage/cli-channel-code", cliChannelDigest()+".py")
 	if err := os.MkdirAll(filepath.Dir(helper), 0700); err != nil {
 		t.Fatal(err)
 	}
-	code := fmt.Sprintf("import json,sys\njson.load(sys.stdin)\nif sys.argv[1]=='discover': print(open(%q).read())\nelif sys.argv[1]=='view': print(open(%q).read())\nelse: print(json.dumps({'error':'fixture stops before launching a CLI'}))\n", observation, view)
+	code := fmt.Sprintf(`import json, sys
+json.load(sys.stdin)
+if sys.argv[1] == 'discover':
+    print(open(%q).read())
+elif sys.argv[1] == 'view':
+    print(open(%q).read())
+elif sys.argv[1] == 'active':
+    print(json.dumps({'running': False}))
+else:
+    sys.exit(1)
+`, observation, view)
 	if err := os.WriteFile(helper, []byte(code), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -351,13 +368,21 @@ func TestClearedCLISessionReleasesTerminalFromOldHistory(t *testing.T) {
 	if err := writePrivate(view, terminalConversation{CLIID: oldCLI, Workspace: guestPath(project), Config: config, HasHistory: true, Title: "旧会话", UpdatedAt: 1000}); err != nil {
 		t.Fatal(err)
 	}
+	for _, action := range []string{"archive", "restore"} {
+		if w := request(s, "POST", "/api/cli/sessions/"+oldID+"/"+action, s.origin, `{}`, true); w.Code != http.StatusOK {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
 	w := request(s, "POST", "/api/cli/sessions/"+oldID+"/open", s.origin, `{}`, true)
-	if w.Code == http.StatusOK || strings.Contains(w.Body.String(), terminalID) {
-		t.Fatalf("opening the old history returned the current PTY: %d %s", w.Code, w.Body.String())
+	var opened mobileSession
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &opened) != nil || opened.ID != oldID || opened.DesktopTerminalID == "" || opened.DesktopTerminalID == terminalID {
+		t.Fatalf("explicitly opening the old history did not create its terminal: %d %s", w.Code, w.Body.String())
 	}
-	if w := request(s, "POST", "/api/cli/sessions/"+oldID+"/archive", s.origin, `{}`, true); w.Code != http.StatusOK {
-		t.Fatal(w.Code, w.Body.String())
+	reopened := s.terminals.get(opened.DesktopTerminalID)
+	if reopened == nil || reopened.summary()["cli_session_id"] != oldID {
+		t.Fatal("the new terminal is not bound to the old history")
 	}
+	s.terminals.remove(opened.DesktopTerminalID)
 	if s.terminals.get(terminalID) != terminal || terminal.closed || !terminal.ownsConversation() {
 		t.Fatal("an old history action closed or detached the current PTY")
 	}

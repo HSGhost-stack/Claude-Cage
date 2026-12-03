@@ -224,3 +224,52 @@ func TestUnboundCodeLoginNeedsItsOwnRequestWhenSharingProfile(t *testing.T) {
 		t.Fatal("new login attributed to the wrong terminal")
 	}
 }
+
+func TestObservedLoginDoesNotActOnAReassignedTerminal(t *testing.T) {
+	for _, source := range []string{"sibling", "owner"} {
+		t.Run(source, func(t *testing.T) {
+			s, id, _ := metadataFixture(t)
+			a, b := strings.Repeat("a", 24), strings.Repeat("b", 24)
+			if err := s.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{
+				{ID: a, Email: "a@example.org", Source: "managed", Status: "ready"},
+				{ID: b, Email: "b@example.org", Source: "managed", Status: "ready"},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			record, err := s.mobileCLI.record(s.profile, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record.Launcher, record.Connection = "claude", "22222222-2222-4222-8222-222222222222"
+			record.Account = claudeSelection{ID: a, GuestID: a, Subject: claudeIdentityHash("a@example.org", "")}
+			if err := writePrivate(mobileRecordPath(s.profile, id), record); err != nil {
+				t.Fatal(err)
+			}
+			tab := s.terminals.get(record.TerminalID)
+			tab.closed, tab.connectionID, tab.claudeAccountID = false, record.Connection, a
+			// Discovery reassigns the same PTY on /clear while auth status is in flight.
+			s.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) {
+				tab.mu.Lock()
+				tab.sharedID = "11111111-1111-4111-8111-111111111111"
+				tab.mu.Unlock()
+				return claudeGuestSnapshot{LoggedIn: true, Email: "b@example.org"}, nil
+			}
+			hint := codeLoginHint{Stamp: "2", Subject: claudeIdentityHash("b@example.org", ""), Owner: "sibling"}
+			if source == "owner" {
+				hint.Owner = record.Connection
+			}
+			state := codeLoginObservation{current: hint, connection: record.Connection}
+			s.observeCodeLogin(t.Context(), record.snapshot(), &state)
+			got, err := s.mobileCLI.record(s.profile, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Account != record.Account || tab.loginNotice != "" || tab.claudeAccountID != a {
+				t.Fatalf("stale login changed history or terminal: account=%+v terminal=%v", got.Account, tab.summary())
+			}
+			if err := tab.enqueueInput(t.Context(), "hello"); err != nil {
+				t.Fatalf("the new session cannot accept input: %v", err)
+			}
+		})
+	}
+}
