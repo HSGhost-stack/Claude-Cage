@@ -214,6 +214,73 @@ func TestArchivedCLIHistoryIsNotRediscovered(t *testing.T) {
 	}
 }
 
+func TestInstallInProgressReachesHistoryListAndOpen(t *testing.T) {
+	s, id, project := metadataFixture(t)
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	config := filepath.Join(home, ".claude")
+	bin := filepath.Join(home, "bin")
+	if err := os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := shellescape.Quote(bin) + ":/usr/bin:/bin"
+	if err := os.WriteFile(filepath.Join(home, ".bash_profile"), []byte("export PATH="+path+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mobileTestSSH(t, s, home, []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "CLAUDE_CONFIG_DIR=" + config})
+	record, err := s.mobileCLI.record(s.profile, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Resume, record.GuestConfig, record.GuestWorkspace, record.TerminalID = true, config, guestPath(project), ""
+	if err := writePrivate(mobileRecordPath(s.profile, id), record); err != nil {
+		t.Fatal(err)
+	}
+	history := filepath.Join(config, "projects", "fixture", record.CLIID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(history), 0700); err != nil {
+		t.Fatal(err)
+	}
+	row, _ := json.Marshal(map[string]any{"cwd": guestPath(project), "uuid": uuid.NewString(), "type": "user", "message": map[string]string{"content": "old session"}})
+	if err := os.WriteFile(history, append(row, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.ready = true
+	lockDir := filepath.Join(home, ".cache", "cage", "claude-install")
+	if err := os.MkdirAll(lockDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.Open(lockDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := lockController(lock); err != nil {
+		t.Fatal(err)
+	}
+	list := request(s, "GET", "/api/cli/sessions", s.origin, "", true)
+	var catalog struct {
+		Notice   string          `json:"notice"`
+		Sessions []mobileSession `json:"sessions"`
+	}
+	if err := json.Unmarshal(list.Body.Bytes(), &catalog); err != nil || list.Code != 200 || catalog.Notice != claudeInstallPendingMessage || len(catalog.Sessions) != 1 || catalog.Sessions[0].ID != id {
+		t.Fatalf("history list: %d %s", list.Code, list.Body.String())
+	}
+	for _, body := range []string{`{}`, `{"automatic":true}`} {
+		w := request(s, "POST", "/api/cli/sessions/"+id+"/open", s.origin, body, true)
+		if w.Code != http.StatusServiceUnavailable || strings.TrimSpace(w.Body.String()) != claudeInstallPendingMessage {
+			t.Fatalf("open %s: %d %s", body, w.Code, w.Body.String())
+		}
+	}
+	// A published CLI that fails its own query must retain its original error.
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// The non-automatic open uses the uncached active-session check.
+	w := request(s, "POST", "/api/cli/sessions/"+id+"/open", s.origin, "{}", true)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "电脑未能读取会话状态") {
+		t.Fatalf("published CLI failure: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestDiscoveryRunningStateUpdatesCatalogAndClearsMissingHistory(t *testing.T) {
 	s, id, project := metadataFixture(t)
 	home, _ := filepath.EvalSymlinks(t.TempDir())

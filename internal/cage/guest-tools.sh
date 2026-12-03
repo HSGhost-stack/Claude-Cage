@@ -202,6 +202,19 @@ cage_configure_claude_npm_prefix() {
 
 cage_install_tool() (
   set -euo pipefail
+  if [ "$1" = claude ]; then
+    mkdir -p -m 700 "$HOME/.cache/cage/claude-install"
+    exec 8<"$HOME/.cache/cage/claude-install"
+    flock 8
+    # Keep the lock in this supervisor. Neither npm nor its descendants may
+    # retain it after the synchronous install step finishes.
+    (exec 8<&-; cage_install_tool_package "$@")
+  else
+    cage_install_tool_package "$@"
+  fi
+)
+
+cage_install_tool_package() {
   local tool="$1" arch current='' wanted url checksum artifact mirror=''
   arch="$(dpkg --print-architecture)"
   case "$arch" in arm64|amd64) ;; *) echo 'Cage tool packages support arm64 and amd64.' >&2; exit 1 ;; esac
@@ -229,11 +242,6 @@ cage_install_tool() (
       artifact=mise.tar.gz
       ;;
     claude)
-      # Held for this whole step; cage-claude-account reports "installing" only
-      # while it is held. The kernel releases it on exit, kill or reboot.
-      mkdir -p -m 700 "$HOME/.cache/cage/claude-install"
-      exec 8<"$HOME/.cache/cage/claude-install"
-      flock 8
       if [ "$arch" = amd64 ] && [ -r /proc/cpuinfo ] && ! grep -Eq '^flags[[:space:]]*:.*[[:space:]]sse4_2([[:space:]]|$)' /proc/cpuinfo; then
         echo 'Claude Code 需要 SSE4.2 指令。当前 x86_64 客机未提供该指令，请检查宿主 CPU、虚拟化平台和虚拟 CPU 配置后重启环境。' >&2
         exit 1
@@ -281,4 +289,4 @@ cage_install_tool() (
   cage_download_tool "$url" "$checksum" "$cache/$artifact" sha256sum "$mirror"
   if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then printf 'Installing %s...\n' "$tool"; fi
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o Acquire::Retries=3 install -y --no-install-recommends "$cache/$artifact" </dev/null
-)
+}

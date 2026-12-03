@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -502,6 +503,9 @@ func TestAccountHelperSeesClaudeInstallOnlyWhileTheStepRuns(t *testing.T) {
 	install := exec.Command("bash", "-c", ToolInstallPrelude()+`
 dpkg() { echo arm64; }
 npm() {
+  # A background process may survive npm's synchronous install command.
+  sleep 120 </dev/null >/dev/null 2>&1 &
+  echo $! > "$HOME/child-pid"
   : > "$HOME/resolving"
   while [ ! -e "$HOME/release" ]; do sleep 0.05; done
   return 1
@@ -520,6 +524,19 @@ cage_install_tool claude`)
 			t.Fatal("install step did not start")
 		}
 	}
+	pidBytes, err := os.ReadFile(filepath.Join(dir, "child-pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(pidBytes)))
+	if err != nil || pid <= 0 {
+		t.Fatalf("invalid installer child PID %q: %v", pidBytes, err)
+	}
+	child, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Kill(); _ = child.Release() })
 	if out := probe(); !strings.Contains(out, installing) || strings.Contains(out, missing) {
 		t.Fatalf("during install: %s", out)
 	}

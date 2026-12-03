@@ -28,7 +28,8 @@ def client_runtime():
     global _runtime
     if _runtime is None:
         helper = Path(shutil.which("cage-claude-account") or "/usr/local/bin/cage-claude-account").resolve()
-        paths = (Path(__file__).with_name("client_runtime.py"),
+        # A digest-installed channel can run before guest components are updated.
+        paths = (Path(__file__).with_suffix(".runtime.py"), Path(__file__).with_name("client_runtime.py"),
                  helper.with_name("client_runtime.py"), helper.parent.parent / "client_runtime.py",
                  Path("/usr/local/bin/client_runtime.py"),
                  Path(__file__).parent.parent / "cage/client_runtime.py")
@@ -738,7 +739,13 @@ def running_sessions(config=""):
     env = dict(os.environ)
     if config:
         env["CLAUDE_CONFIG_DIR"] = config
-    listing = subprocess.run(["claude", "agents", "--json"], env=env, capture_output=True, text=True, timeout=10)
+    try:
+        listing = subprocess.run(["claude", "agents", "--json"], env=env, capture_output=True, text=True, timeout=10)
+    except FileNotFoundError:
+        if os.name != "nt" and not shutil.which("claude") and client_runtime()["claude_installing"]():
+            # The controller distinguishes this from transport and CLI failures.
+            raise SystemExit(76)
+        raise
     if listing.returncode != 0:
         raise ValueError("无法检查原会话是否仍在运行")
     return [row for row in json.loads(listing.stdout) if live(row.get("pid"))]

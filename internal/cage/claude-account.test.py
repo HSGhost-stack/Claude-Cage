@@ -458,7 +458,7 @@ printf '%s\\n' "$@"
         binary = self.home / ".local/bin/claude"
         fixture = binary.read_text()
         binary.unlink()
-        lock_path = self.home / helper.CLAUDE_INSTALL_LOCK
+        lock_path = self.home / helper._runtime["CLAUDE_INSTALL_LOCK"]
         env = {**self.env, "PATH": str(self.home / "no-tools")}  # ignore a host-wide claude
         missing = "未找到官方 Claude Code CLI"
         installing = "Claude Code 正在安装或更新"
