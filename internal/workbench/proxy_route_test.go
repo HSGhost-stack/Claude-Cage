@@ -17,10 +17,17 @@ import (
 )
 
 func TestLocalProfilesAllocateIndependentProxyPorts(t *testing.T) {
-	oldValidate, oldStart := validateProxyCore, startProxyCore
-	t.Cleanup(func() { validateProxyCore, startProxyCore = oldValidate, oldStart })
+	oldValidate, oldStart, oldStop := validateProxyCore, startProxyCore, stopProxyCore
+	t.Cleanup(func() { validateProxyCore, startProxyCore, stopProxyCore = oldValidate, oldStart, oldStop })
 	validateProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
 	listeners := make(map[string]net.Listener)
+	stopProxyCore = func(profile string) error {
+		if listener := listeners[profile]; listener != nil {
+			delete(listeners, profile)
+			return listener.Close()
+		}
+		return nil
+	}
 	startProxyCore = func(_ context.Context, profile string, store managedproxy.Store) error {
 		listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", store.Port))
 		if err == nil {
@@ -56,10 +63,19 @@ func TestLocalProfilesAllocateIndependentProxyPorts(t *testing.T) {
 	if applied[0].Port == applied[1].Port {
 		t.Fatal("profiles shared a proxy port")
 	}
-	// A stopped profile can lose its previous automatic port to another
-	// app. Keep the settings coherent when restarting its proxy elsewhere.
 	s := profiles[0]
-	_ = listeners[s.profile].Close()
+	// Reapplying an owned endpoint must retain its port even when the core's
+	// readiness check fails. Ordinary application stops that core before rebinding.
+	if err := s.changeProxy("restart", proxyInput{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if port := listeners[s.profile].Addr().(*net.TCPAddr).Port; port != applied[0].Port {
+		t.Fatalf("restarting our own proxy moved its port from %d to %d", applied[0].Port, port)
+	}
+	// A stopped profile can also lose its port to an unrelated listener.
+	if err := stopProxyCore(s.profile); err != nil {
+		t.Fatal(err)
+	}
 	occupied, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", applied[0].Port))
 	if err != nil {
 		t.Fatal(err)

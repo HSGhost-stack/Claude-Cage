@@ -17,8 +17,7 @@ type controllerPortRecord struct {
 	Port int `json:"port"`
 }
 
-// listenController remembers the workbench origin per profile. Starting or
-// stopping other profiles cannot move it to an earlier free port.
+// Reuse this profile's previous origin when its port is still available.
 func listenController(profile string) (net.Listener, int, error) {
 	path := filepath.Join(profile, "control-port.json")
 	var record controllerPortRecord

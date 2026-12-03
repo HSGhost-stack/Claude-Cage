@@ -24,6 +24,7 @@ import (
 var (
 	validateProxyCore    = managedproxy.Validate
 	startProxyCore       = managedproxy.Start
+	stopProxyCore        = managedproxy.Stop
 	fetchProxySource     = managedproxy.Fetch
 	proxyCorePath        = managedproxy.CorePath
 	readRelayGroupActive = func(ctx context.Context, profile, groupName string) string {
@@ -657,18 +658,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 		return err
 	}
 	vmRunning := s.vmRunning()
-	var releasePort func()
-	if p.AutoPort && (p.Revision == "" || !vmRunning && !proxyCoreRunning(ctx, s.profile, p)) {
-		preferred := p.Port
-		if p.Revision == "" {
-			preferred = 0
-		}
-		p.Port, releasePort, err = managedproxy.ReserveMixedPort(preferred)
-		if err != nil {
-			return fmt.Errorf("无法为内置代理分配独立端口：%w", err)
-		}
-		defer releasePort()
-	}
+	firstAutoPort := p.AutoPort && p.Revision == ""
 	s.setMessage("正在验证节点配置…")
 	// The core resolves with the same endpoints as guest DNS and the DNS check.
 	p.GuestDNS, p.BootstrapDNS = old.DNSEndpoints(), old.BootstrapEndpoints()
@@ -677,7 +667,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	}
 	// Changing the endpoint requires an environment restart; node-only switches
 	// keep its SSH sessions and VM alive and revoke the gate synchronously.
-	restartVM := vmRunning && old.ProxyURL != p.Endpoint()
+	restartVM := vmRunning && (firstAutoPort || old.ProxyURL != p.Endpoint())
 	if err := s.closeProxyGate("代理节点切换中，旧连接及检测授权已关闭"); err != nil {
 		return err
 	}
@@ -687,8 +677,22 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 		}
 	}
 	s.setMessage("正在应用内置代理节点…")
-	if err := managedproxy.Stop(s.profile); err != nil {
+	if err := stopProxyCore(s.profile); err != nil {
 		return err
+	}
+	// Only test the preferred port after this profile has released its own
+	// listeners. Its old route may differ from the one being applied.
+	var releasePort func()
+	if p.AutoPort && (firstAutoPort || !vmRunning) {
+		preferred := p.Port
+		if firstAutoPort {
+			preferred = 0
+		}
+		p.Port, releasePort, err = managedproxy.ReserveMixedPort(preferred)
+		if err != nil {
+			return fmt.Errorf("无法为内置代理分配独立端口：%w", err)
+		}
+		defer releasePort()
 	}
 	committed := false
 	defer func() {
