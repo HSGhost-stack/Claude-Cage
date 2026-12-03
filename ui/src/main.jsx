@@ -1175,10 +1175,9 @@ function App() {
               kind: "terminal",
             })),
           ];
-          // An existing client preference can select a tab on application launch.
-          // Within the same window, restore each environment's own selection.
-          const initialTab = !initialized.current && all.some(tab => tab.id === activeRef.current && !tab.incognito);
-          const restoredTab = !initialTab && receivedScope && receivedScope !== terminalTabsScopeRef.current
+          // The legacy client-wide tab remains the fallback when the environment
+          // has no saved selection or its saved tab no longer exists.
+          const restoredTab = receivedScope && receivedScope !== terminalTabsScopeRef.current
             ? savedLayoutTab(receivedScope, all) : "";
           terminalTabsScopeRef.current = receivedScope;
           setTabs((previous) => mergeTabs(previous, all));

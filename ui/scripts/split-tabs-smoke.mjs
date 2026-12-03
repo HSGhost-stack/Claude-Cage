@@ -192,6 +192,19 @@ try {
   await horizontal.waitFor({ state: "hidden" });
   assert.equal(await workspace.locator("[data-terminal-pane]:visible").count(), 1);
   assert.equal(state.terminals.length, 2);
+
+  // Both tabs still exist. A global preference from a different environment
+  // must not replace this environment's last focused pane on reload.
+  const thirdTitle = state.terminals.find(tab => tab.id === thirdID).title;
+  await page.evaluate(id => localStorage.setItem("cage-active", "terminal:" + id), term.id);
+  await page.reload();
+  await page.waitForFunction(title => document.title === title + " · Cage", thirdTitle);
+
+  // A first visit after an upgrade can still use the old client preference.
+  state.status.environment_directory = "/never-visited";
+  await page.evaluate(id => localStorage.setItem("cage-active", "terminal:" + id), term.id);
+  await page.reload();
+  await page.waitForFunction(title => document.title === title + " · Cage", term.title);
   assert.deepEqual(errors, []);
   console.log("Passed: cancel, left/right drops, pane focus, native split, independent headers and navigation, nested terminal splits, pointer/keyboard resize, move, close, exit, stale-list rejection and per-environment pane focus");
 } finally {
