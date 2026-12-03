@@ -1014,7 +1014,8 @@ class ChannelTests(unittest.TestCase):
                 channel.save(self.root / old / "state.json", {"cli_id": self.session, "turn_done": 4, "updated_at": now - 600,
                                                              "approvals": [{"id": "a-old"}]})
                 watcher = self.watcher({"connections": [active, old, late], "heartbeat": 30, "inotify": inotify})
-                first = self.read_event(watcher)
+                # The first event also waits for the guest Python interpreter to start.
+                first = self.read_event(watcher, timeout=15)
                 self.assertEqual(first["id"], f"{active}:turn:1")
                 self.assertEqual(first["event"], "turn_completed")
                 channel.save(self.root / active / "state.json", {"cli_id": self.session, "turn_done": 2, "updated_at": time.time()})
