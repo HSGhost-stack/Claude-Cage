@@ -100,6 +100,14 @@ class LifecycleTest(unittest.TestCase):
         self.profile.write_text("{}", encoding="ascii")
         self.assertEqual(self.lifecycle("aarch64", "probe").returncode, 123)
 
+    def test_owned_incomplete_install_resumes_even_with_another_cage_on_path(self):
+        self.host_root.mkdir(parents=True)
+        (self.host_root / "owner").write_text(str(self.profile), encoding="ascii")
+        self.profile.write_text("{}", encoding="ascii")
+        self.stub("cage", "exit 123")
+        result = self.lifecycle("aarch64", "probe")
+        self.assertEqual((result.returncode, result.stdout), (0, b"missing:arm64"), result.stderr)
+
     def test_existing_entry_can_use_an_alternate_config_name(self):
         self.profile.parent.mkdir()
         self.profile.with_name("control.json").write_text("{}", encoding="ascii")

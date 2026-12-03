@@ -79,7 +79,9 @@ extract_engine() {
 }
 case "$action" in
 probe)
-  if [[ "$exe" == cage ]] && installed; then printf managed
+  if [[ "$exe" == cage ]] && owned; then
+    # Resume our incomplete installation even if another cage is on PATH.
+    if [[ -e "$root/ready" ]]; then printf managed; else missing; fi
   elif binary=$(manual); then
     # Match the service's exact profile before starting a manual installation.
     if [[ " $(systemctl --user show cage-server.service -p Environment --value) " == *" CLAUDE_CAGE_CONFIG=$config "* ]] &&
