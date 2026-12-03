@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
-	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 const browserResponseLimit = 1 << 20
@@ -107,13 +106,15 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 	}
 	response, err := c.open(ctx, token, method, path, "application/json", reader, int64(len(body)), timeout)
 	if err != nil {
-		diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s transport=%v", path, err))
-		return nil, browserTransportError(browserOperation(path), err, "请确认环境仍在运行，并重新连接浏览器；持续失败时在设置中导出诊断包。")
+		failure := browserTransportError(browserOperation(path), err, "请确认环境仍在运行，并重新连接浏览器；持续失败时在设置中导出诊断包。")
+		route, _, _ := strings.Cut(path, "?")
+		diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s transport=%v", route, failure))
+		return nil, failure
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, browserResponseLimit+1))
 	if err != nil {
-		return nil, usererror.Wrap(browserOperation(path), err, "浏览器结果没有完整返回，请重新连接后核对本次操作是否已生效。")
+		return nil, browserTransportError(browserOperation(path), err, "浏览器结果没有完整返回，请重新连接后核对本次操作是否已生效。")
 	}
 	if len(data) > browserResponseLimit {
 		return nil, errors.New(browserOperation(path) + "失败：浏览器返回的数据超过 1 MiB，已停止读取。请关闭不再使用的标签页或扩展后再试；持续出现时导出诊断包。")

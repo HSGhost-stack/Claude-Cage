@@ -52,7 +52,11 @@ func (s *Server) browserUpload(w http.ResponseWriter, r *http.Request) {
 			ID string `json:"id"`
 		} `json:"uploads"`
 	}
-	if err != nil || json.Unmarshal(snapshot, &state) != nil {
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	if json.Unmarshal(snapshot, &state) != nil {
 		http.Error(w, "无法连接上传窗口", 502)
 		return
 	}
@@ -92,8 +96,19 @@ func (s *Server) proxyBrowserFile(w http.ResponseWriter, r *http.Request, token,
 		return
 	}
 	if method == "POST" {
+		// The file may already have arrived. Only acknowledge a complete reply.
+		const maxReceipt = 4096
+		receipt, err := io.ReadAll(io.LimitReader(response.Body, maxReceipt+1))
+		if err != nil {
+			http.Error(w, browserTransportError("传递浏览器文件", err, "请恢复环境连接后核对文件是否已收到，再重新选择文件。").Error(), http.StatusBadGateway)
+			return
+		}
+		if len(receipt) > maxReceipt {
+			http.Error(w, "浏览器上传响应过大，请先核对文件是否已收到。", http.StatusBadGateway)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.Copy(w, io.LimitReader(response.Body, 4096))
+		_, _ = w.Write(receipt)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")

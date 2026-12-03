@@ -202,6 +202,8 @@ func classifyBrowserSSH(stderr string, waitErr error) *browserSSHFailure {
 		return failure("forward", "环境已连接，但浏览器组件没有接受转发，可能仍在启动或已停止", "请等待环境启动完成后重新连接浏览器；持续失败时重启环境。")
 	case has("host key verification failed", "remote host identification has changed"):
 		return failure("host_key", "环境的 SSH 主机密钥校验未通过", "请在设置中重新检测环境；持续失败时导出诊断包。")
+	case has("can't open user config file", "bad owner or permissions on", "bad configuration option", "terminating,"):
+		return failure("config", "环境的 SSH 配置缺失或无效", "请在设置中重新检测或修复环境；持续失败时导出诊断包。")
 	case has("permission denied", "too many authentication failures", "no supported authentication methods"):
 		return failure("auth", "环境拒绝了 SSH 认证", "请在设置中重新检测环境或重启环境；持续失败时导出诊断包。")
 	case has("connection refused"):
@@ -210,10 +212,10 @@ func classifyBrowserSSH(stderr string, waitErr error) *browserSSHFailure {
 		return failure("timeout", "连接环境的 SSH 超时", browserSSHRetry)
 	case has("no route to host", "network is unreachable", "could not resolve hostname"):
 		return failure("unreachable", "无法到达环境的 SSH 地址", browserSSHRetry)
-	case has("connection closed by", "connection reset", "kex_exchange_identification", "broken pipe"):
+	case has("kex_exchange_identification", "banner exchange"):
 		return failure("handshake", "环境的 SSH 在建立连接时断开", browserSSHRetry)
-	case has("can't open user config file", "bad configuration option", "terminating,"):
-		return failure("config", "环境的 SSH 配置缺失或无效", "请在设置中重新检测或修复环境；持续失败时导出诊断包。")
+	case has("connection closed by", "connection reset", "broken pipe"):
+		return failure("interrupted", "浏览器与环境之间的 SSH 连接已中断", "请重新连接浏览器，核对刚才的操作是否已完成后再重试。")
 	}
 	// OpenSSH exits with 255 for its own errors. A stopped process has no
 	// exit code and a closed channel exits 0: both are ordinary ends.

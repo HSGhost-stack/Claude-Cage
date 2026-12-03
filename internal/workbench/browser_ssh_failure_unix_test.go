@@ -5,6 +5,8 @@ package workbench
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"al.essio.dev/pkg/shellescape"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
@@ -68,6 +71,7 @@ func TestBrowserSSHFailureNamesItsReason(t *testing.T) {
 		name, stderr, code, reason string
 	}{
 		{"refused", "ssh: connect to host 127.0.0.1 port 60022: Connection refused", "browser.ssh.refused", "拒绝连接"},
+		{"unreadable config", "Can't open user config file /secret/ssh.config: Permission denied", "browser.ssh.config", "SSH 配置"},
 		{"auth", "cage@127.0.0.1: Permission denied (publickey).", "browser.ssh.auth", "拒绝了 SSH 认证"},
 		{"host key", "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.", "browser.ssh.host_key", "主机密钥"},
 		{"forward", "channel 0: open failed: connect failed: Connection refused\nstdio forwarding failed", "browser.ssh.forward", "浏览器组件没有接受转发"},
@@ -78,7 +82,7 @@ func TestBrowserSSHFailureNamesItsReason(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := ""
 			for _, line := range strings.Split(tc.stderr, "\n") {
-				lines += "printf '%s\\n' '" + line + "' >&2\n"
+				lines += "printf '%s\\n' " + shellescape.Quote(line) + " >&2\n"
 			}
 			count := standInSSH(t, lines+"exit 255")
 			s := browserSSHTestServer(t)
@@ -238,5 +242,54 @@ func TestClassifyBrowserSSHOrdinaryEnds(t *testing.T) {
 		t.Skip("could not produce a stopped process")
 	} else if f := classifyBrowserSSH("", err); f != nil {
 		t.Fatalf("a stopped process was classified: %v", f)
+	}
+}
+
+func TestBrowserSSHFailureReachesUploadEntrypoints(t *testing.T) {
+	for _, path := range []string{
+		"/api/browser/files/uploads/" + testBrowserFileID + "?name=example.txt",
+		"/api/browser/extensions/upload",
+	} {
+		t.Run(path, func(t *testing.T) {
+			count := standInSSH(t, "echo 'private@host: Permission denied (publickey)' >&2; exit 255")
+			s := browserSSHTestServer(t)
+			resp := request(s, http.MethodPost, path, s.origin, "fixture", true)
+			if resp.Code != http.StatusBadGateway || !strings.Contains(resp.Body.String(), "browser.ssh.auth") || strings.Contains(resp.Body.String(), "private@host") {
+				t.Fatalf("upload error %d: %s", resp.Code, resp.Body.String())
+			}
+			if n := starts(t, count); n != 1 {
+				t.Fatalf("unexpected SSH starts: %d", n)
+			}
+		})
+	}
+}
+
+func TestBrowserSSHInterruptedResponse(t *testing.T) {
+	// An action may already have taken effect once its HTTP response starts.
+	count := standInSSH(t, `while IFS= read -r line && [ "$line" != $'\r' ]; do :; done
+if [ "$(wc -l < "$(dirname "$0")/starts")" -eq 3 ]; then
+  printf 'HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{"ok":true}'
+  exit 0
+fi
+printf 'HTTP/1.1 200 OK\r\nContent-Length: 30\r\n\r\n{"partial":'
+echo 'Connection reset by peer private-host' >&2
+exit 255`)
+	s := browserSSHTestServer(t)
+	resp := request(s, http.MethodPost, "/api/browser/wheel", s.origin, `{"x":1,"y":1,"deltaY":10}`, true)
+	if resp.Code != http.StatusBadGateway || !strings.Contains(resp.Body.String(), "browser.ssh.interrupted") || strings.Contains(resp.Body.String(), "private-host") {
+		t.Fatalf("partial action response %d: %s", resp.Code, resp.Body.String())
+	}
+	upload := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	s.proxyBrowserFile(upload, req, "guest-token", http.MethodPost, "/upload-file", nil, 0)
+	if upload.Code != http.StatusBadGateway || !strings.Contains(upload.Body.String(), "browser.ssh.interrupted") || strings.Contains(upload.Body.String(), "partial") {
+		t.Fatalf("partial upload acknowledgement %d: %s", upload.Code, upload.Body.String())
+	}
+	if n := starts(t, count); n != 2 {
+		t.Fatalf("unexpected SSH starts: %d", n)
+	}
+	retry := request(s, http.MethodPost, "/api/browser/wheel", s.origin, `{"x":1,"y":1,"deltaY":10}`, true)
+	if retry.Code != http.StatusOK || strings.TrimSpace(retry.Body.String()) != `{"ok":true}` || starts(t, count) != 3 {
+		t.Fatalf("manual retry %d: %s", retry.Code, retry.Body.String())
 	}
 }

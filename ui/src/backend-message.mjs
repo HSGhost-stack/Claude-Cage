@@ -53,6 +53,7 @@ export const browserSSHFailureCodes = [
   "browser.ssh.timeout",
   "browser.ssh.unreachable",
   "browser.ssh.handshake",
+  "browser.ssh.interrupted",
   "browser.ssh.config",
   "browser.ssh.failed",
 ];

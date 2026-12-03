@@ -198,6 +198,7 @@ test("browser SSH failure codes are localized once per code in every language, w
     "browser.ssh.timeout": "连接环境的 SSH 超时。请确认环境已启动并运行正常后重新连接浏览器；持续失败时在设置中导出诊断包。",
     "browser.ssh.unreachable": "无法到达环境的 SSH 地址。请确认环境已启动并运行正常后重新连接浏览器；持续失败时在设置中导出诊断包。",
     "browser.ssh.handshake": "环境的 SSH 在建立连接时断开。请确认环境已启动并运行正常后重新连接浏览器；持续失败时在设置中导出诊断包。",
+    "browser.ssh.interrupted": "浏览器与环境之间的 SSH 连接已中断。请重新连接浏览器，核对刚才的操作是否已完成后再重试。",
     "browser.ssh.config": "环境的 SSH 配置缺失或无效。请在设置中重新检测或修复环境；持续失败时导出诊断包。",
     "browser.ssh.failed": "SSH 连接异常结束，未返回可识别的原因。请确认环境已启动并运行正常后重新连接浏览器；持续失败时在设置中导出诊断包。",
   };
