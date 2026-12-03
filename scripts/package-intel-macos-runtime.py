@@ -9,10 +9,16 @@ import subprocess
 import sys
 import urllib.request
 
+from intel_qemu_patches import built_patches, sha256
+
+QEMU_ARCHIVE_SHA256 = "5a8289c7940dc77d3873c81a6c29ba3afe1446fc9d36e77fa1658cdbecb84b22"
 cache, dest = map(lambda s: Path(s).resolve(), sys.argv[1:3])
 identity = sys.argv[3]
 if dest.exists():
     raise SystemExit("Runtime destination must not exist")
+# The binaries must come from the pinned archive with exactly the patches
+# shipped below as corresponding source.
+qemu_patches = built_patches(cache, QEMU_ARCHIVE_SHA256)
 prefix = cache / "prefix"
 runtime = dest / "runtime"
 licenses = dest / "licenses"
@@ -79,7 +85,7 @@ for source, (target, references) in files.items():
 for name in ("edk2-x86_64-code.fd", "edk2-i386-vars.fd", "bios-256k.bin", "kvmvapic.bin", "vgabios-stdvga.bin", "efi-virtio.rom", "linuxboot_dma.bin", "multiboot_dma.bin", "pvh.bin"):
     shutil.copy2(prefix / "share/qemu" / name, runtime / "share/qemu" / name)
 
-provenance = {"qemu": "11.1.3", "dependencies": [], "sources": []}
+provenance = {"qemu": "11.1.3", "patches": [], "dependencies": [], "sources": []}
 
 
 def https_context():
@@ -107,7 +113,11 @@ def source_archive(name, url, digest=None):
     provenance["sources"].append(dict(name=name, url=url, sha256=actual))
 
 
-source_archive("qemu-11.1.3.tar.xz", "https://download.qemu.org/qemu-11.1.3.tar.xz", "5a8289c7940dc77d3873c81a6c29ba3afe1446fc9d36e77fa1658cdbecb84b22")
+source_archive("qemu-11.1.3.tar.xz", "https://download.qemu.org/qemu-11.1.3.tar.xz", QEMU_ARCHIVE_SHA256)
+(licenses / "sources/patches/qemu-intel-macos").mkdir(parents=True)
+for patch in qemu_patches:
+    shutil.copy2(patch, licenses / "sources/patches/qemu-intel-macos" / patch.name)
+    provenance["patches"].append(dict(name=patch.name, sha256=sha256(patch)))
 source_archive("glib-2.88.3-source.tar.xz", "https://download.gnome.org/sources/glib/2.88/glib-2.88.3.tar.xz", "ab24d24e698dfa1e408b7bcdb508f4aafc906185a8b8ce72fdf79bbbdc9b383b")
 source_archive("pcre2-10.47.tar.bz2", "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.47/pcre2-10.47.tar.bz2", "47fe8c99461250d42f89e6e8fdaeba9da057855d06eb7fc08d9ca03fd08d7bc7")
 for keg, formula in formulae.items():
@@ -125,7 +135,8 @@ for keg, formula in formulae.items():
     provenance["dependencies"].append(dict(name=keg.parent.name, version=keg.name))
 shutil.copy2(Path(__file__), licenses / "sources/package-intel-macos-runtime.py")
 shutil.copy2(Path(__file__).with_name("build-intel-macos-runtime.sh"), licenses / "sources/build-intel-macos-runtime.sh")
-(licenses / "NOTICE").write_text("QEMU is distributed under GPL-2.0. Corresponding source archives and build scripts are included in sources/. Firmware notices are supplied with QEMU's source archive. This runtime contains no guest system image.\n")
+shutil.copy2(Path(__file__).with_name("intel_qemu_patches.py"), licenses / "sources/intel_qemu_patches.py")
+(licenses / "NOTICE").write_text("QEMU is distributed under GPL-2.0. Corresponding source archives and build scripts are included in sources/; QEMU is built from qemu-11.1.3.tar.xz with the patches in sources/patches/qemu-intel-macos/ applied in name order. Firmware notices are supplied with QEMU's source archive. This runtime contains no guest system image.\n")
 (dest / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
 for executable in (runtime / "bin").iterdir():
     run("codesign", "--verify", "--strict", executable)

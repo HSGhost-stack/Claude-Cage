@@ -58,6 +58,62 @@ prepare_qemu_python_wheels() {
     export PIP_NO_INDEX=1 PIP_FIND_LINKS
 }
 
+# Cage's QEMU patches for the Intel Mac runtime only. The Windows runtime
+# applies patches/qemu; Apple Silicon ships no QEMU.
+INTEL_QEMU_PATCH_DIR=patches/qemu-intel-macos
+QEMU_ARCHIVE_SHA256=5a8289c7940dc77d3873c81a6c29ba3afe1446fc9d36e77fa1658cdbecb84b22
+
+# The identity of a prepared QEMU tree: the source archive and each patch
+# in application order. Written into the tree and the build directory.
+qemu_source_identity() {
+    local archive_digest=$1 patch_dir=$2 patch digest found=false LC_ALL=C
+    printf 'source %s\n' "$archive_digest"
+    for patch in "$patch_dir"/*.patch; do
+        [[ -f $patch ]] || continue
+        found=true
+        digest=$(shasum -a 256 "$patch" | cut -d' ' -f1) || return 1
+        printf 'patch %s %s\n' "$digest" "${patch##*/}"
+    done
+    $found || { printf 'No QEMU patches in %s.\n' "$patch_dir" >&2; return 1; }
+}
+
+apply_qemu_patches() {
+    local source_dir=$1 patch_dir=$2 patch found=false LC_ALL=C
+    for patch in "$patch_dir"/*.patch; do
+        [[ -f $patch ]] || continue
+        found=true
+        # Exact context only (-F 0); an already applied patch fails (-N -t).
+        patch -p1 -N -t -F 0 -d "$source_dir" < "$patch" || {
+            printf 'Failed to apply %s to the QEMU source.\n' "$patch" >&2
+            return 1
+        }
+    done
+    $found || { printf 'No QEMU patches in %s.\n' "$patch_dir" >&2; return 1; }
+}
+
+# Extract the archive's top directory NAME into PARENT with every patch
+# applied. A tree with the same identity is reused; any other tree there
+# (including an unpatched one from an earlier build) is replaced as a whole
+# and never patched a second time. Interrupted runs leave no stamped tree.
+prepare_qemu_source() {
+    local archive=$1 parent=$2 name=$3 patch_dir=$4 digest identity stage
+    digest=$(shasum -a 256 "$archive" | cut -d' ' -f1) || return 1
+    [[ $digest =~ ^[0-9a-f]{64}$ ]] || return 1
+    identity=$(qemu_source_identity "$digest" "$patch_dir") || return 1
+    if [[ -f $parent/$name/.cage-qemu-patches && $(<"$parent/$name/.cage-qemu-patches") == "$identity" ]]; then
+        return 0
+    fi
+    mkdir -p "$parent" || return 1
+    stage=$(mktemp -d "$parent/.$name.XXXXXX") || return 1
+    if ! tar -xf "$archive" -C "$stage" || [[ ! -d $stage/$name ]] ||
+        ! apply_qemu_patches "$stage/$name" "$patch_dir" ||
+        ! printf '%s\n' "$identity" > "$stage/$name/.cage-qemu-patches"; then
+        rm -rf "$stage"
+        return 1
+    fi
+    rm -rf "${parent:?}/$name" && mv "$stage/$name" "$parent/$name" && rm -rf "$stage"
+}
+
 if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
     return 0
 fi
@@ -70,10 +126,11 @@ mkdir -p "$cache/downloads" "$cache/source"
 download() {
     download_to "$cache/downloads" "$@"
 }
-download qemu-11.1.3.tar.xz https://download.qemu.org/qemu-11.1.3.tar.xz 5a8289c7940dc77d3873c81a6c29ba3afe1446fc9d36e77fa1658cdbecb84b22
+download qemu-11.1.3.tar.xz https://download.qemu.org/qemu-11.1.3.tar.xz "$QEMU_ARCHIVE_SHA256"
 download glib-2.88.3-source.tar.xz https://download.gnome.org/sources/glib/2.88/glib-2.88.3.tar.xz ab24d24e698dfa1e408b7bcdb508f4aafc906185a8b8ce72fdf79bbbdc9b383b
 download pcre2-10.47.tar.bz2 https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.47/pcre2-10.47.tar.bz2 47fe8c99461250d42f89e6e8fdaeba9da057855d06eb7fc08d9ca03fd08d7bc7
-if [[ ! -d $cache/source/qemu-11.1.3 ]]; then tar -xf "$cache/downloads/qemu-11.1.3.tar.xz" -C "$cache/source"; fi
+prepare_qemu_source "$cache/downloads/qemu-11.1.3.tar.xz" "$cache/source" qemu-11.1.3 "$PWD/$INTEL_QEMU_PATCH_DIR"
+qemu_identity=$(<"$cache/source/qemu-11.1.3/.cage-qemu-patches")
 python=${CAGE_BUILD_PYTHON:-python3}
 "$python" -c 'import sys; assert sys.version_info >= (3, 11), "QEMU build needs Python 3.11 or newer"'
 command -v ninja >/dev/null
@@ -117,6 +174,12 @@ fi
 ninja -C "$cache/glib-build" -j "${CAGE_BUILD_JOBS:-8}"
 ninja -C "$cache/glib-build" install
 export PKG_CONFIG_PATH="$cache/dependencies/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+# Objects from another source identity (an unpatched tree from an earlier
+# build, or other patches) must not be reused: a re-extracted file keeps the
+# archive's older timestamp, which ninja would not rebuild.
+if [[ ! -f $cache/build/.cage-qemu-patches || $(<"$cache/build/.cage-qemu-patches") != "$qemu_identity" ]]; then
+    rm -rf "$cache/build" "$cache/prefix"
+fi
 mkdir -p "$cache/build"
 (
     cd "$cache/build"
@@ -128,6 +191,7 @@ mkdir -p "$cache/build"
             --enable-hvf --enable-pvg --enable-pixman --enable-install-blobs \
             --disable-docs --disable-guest-agent --disable-werror
         touch .cage-private-glib
+        printf '%s\n' "$qemu_identity" > .cage-qemu-patches
     fi
     ninja -j "${CAGE_BUILD_JOBS:-8}"
     ninja install
