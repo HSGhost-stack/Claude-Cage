@@ -45,9 +45,17 @@ internal static class Program
         TaskScheduler.UnobservedTaskException += (_, e) => _ = Backend.Report(e.Exception.ToString());
         ApplicationConfiguration.Initialize();
         InterfaceLanguage.Refresh().GetAwaiter().GetResult();
-        if (RuntimeInformation.OSArchitecture != Architecture.X64 || Environment.OSVersion.Version.Build < 19045)
+        var architecture = RuntimeInformation.OSArchitecture;
+        var minimumBuild = architecture switch
         {
-            MessageBox.Show(InterfaceLanguage.Text("Cage 需要 Windows 10 22H2（19045）或 Windows 11，x64（Intel/AMD）系统。"), "Cage");
+            Architecture.X64 => 19045,
+            Architecture.Arm64 => 26100,
+            _ => int.MaxValue,
+        };
+        if (RuntimeInformation.ProcessArchitecture != architecture || Environment.OSVersion.Version.Build < minimumBuild)
+        {
+            if (SmokeOutput == null)
+                MessageBox.Show(InterfaceLanguage.Text("Cage 需要匹配的原生 Windows 架构。x64 需要 Windows 10 22H2 或更高版本，ARM64 需要 Windows 11 24H2 或更高版本。"), "Cage");
             return 1;
         }
         var key = InstanceKey();
