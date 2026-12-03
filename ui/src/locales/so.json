@@ -1,4 +1,13 @@
 {
+  "browser.ssh.forward": "Ku xidhidda browser-ka way fashilantay: deegaanka waa lagu xidhay, laakiin qaybta browser-ku ma aqbalin gudbinta; waxa laga yaabaa inay weli bilaabanayso ama joogsatay. Sug ilaa deegaanku dhammeeyo bilaabashada, kadibna dib ugu xidh browser-ka; haddii ay sii socoto, dib u bilow deegaanka.",
+  "browser.ssh.host_key": "Ku xidhidda browser-ka way fashilantay: xaqiijinta furaha martigeliyaha SSH ee deegaanka way fashilantay. Dib u hubi deegaanka gudaha Dejinta; haddii ay sii socoto, dhoofi xidhmada baadhista.",
+  "browser.ssh.auth": "Ku xidhidda browser-ka way fashilantay: deegaanku wuu diiday aqoonsiga SSH. Dib u hubi deegaanka gudaha Dejinta ama dib u bilow; haddii ay sii socoto, dhoofi xidhmada baadhista.",
+  "browser.ssh.refused": "Ku xidhidda browser-ka way fashilantay: dekedda SSH ee deegaanku way diiday xidhiidhka; deegaanku waxa laga yaabaa inuusan shaqaynayn ama weli bilaabanayo. Hubi in deegaanku shidan yahay oo si caadi ah u shaqaynayo, kadibna dib ugu xidh browser-ka; haddii ay sii socoto, ka dhoofi xidhmada baadhista Dejinta.",
+  "browser.ssh.timeout": "Ku xidhidda browser-ka way fashilantay: waqtiga xidhiidhka SSH ee deegaanka wuu dhammaaday. Hubi in deegaanku shidan yahay oo si caadi ah u shaqaynayo, kadibna dib ugu xidh browser-ka; haddii ay sii socoto, ka dhoofi xidhmada baadhista Dejinta.",
+  "browser.ssh.unreachable": "Ku xidhidda browser-ka way fashilantay: cinwaanka SSH ee deegaanka lama gaadhi karo. Hubi in deegaanku shidan yahay oo si caadi ah u shaqaynayo, kadibna dib ugu xidh browser-ka; haddii ay sii socoto, ka dhoofi xidhmada baadhista Dejinta.",
+  "browser.ssh.handshake": "Ku xidhidda browser-ka way fashilantay: SSH-ka deegaanku wuu jaray xidhiidhka intii la samaynayay. Hubi in deegaanku shidan yahay oo si caadi ah u shaqaynayo, kadibna dib ugu xidh browser-ka; haddii ay sii socoto, ka dhoofi xidhmada baadhista Dejinta.",
+  "browser.ssh.config": "Ku xidhidda browser-ka way fashilantay: dejinta SSH ee deegaanku way maqan tahay ama sax ma aha. Dib u hubi ama dayactir deegaanka gudaha Dejinta; haddii ay sii socoto, dhoofi xidhmada baadhista.",
+  "browser.ssh.failed": "Ku xidhidda browser-ka way fashilantay: xidhiidhka SSH si aan caadi ahayn ayuu u dhammaaday iyada oo aan sabab la garan karo jirin. Hubi in deegaanku shidan yahay oo si caadi ah u shaqaynayo, kadibna dib ugu xidh browser-ka; haddii ay sii socoto, ka dhoofi xidhmada baadhista Dejinta.",
   "本次瞬时采样：可用物理内存 {0}，系统提交余量（提交上限减已提交量）{1}": "Waqtiga cabbirka, xusuusta jireed ee bannaan waxay ahayd {0}, inta ka hadhay xadka ballanqaadka xusuusta nidaamkuna waxay ahayd {1}.",
   "启动 Linux 基础环境": "Bilow deegaanka aasaasiga ah ee Linux",
   "准备 Linux 环境": "Diyaari deegaanka Linux",

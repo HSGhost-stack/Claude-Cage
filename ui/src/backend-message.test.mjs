@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { backendMessageKeys, localizeBackendMessage } from "./backend-message.mjs";
+import { backendMessageKeys, browserSSHFailureCodes, localizeBackendMessage } from "./backend-message.mjs";
 import { formatMessage } from "./message-catalog.mjs";
 import { httpErrorMessage, nativeFailureMessage } from "./error-message.mjs";
 
@@ -185,4 +185,38 @@ test("a coded failure is translated under its code and keeps the code", () => {
   // Without a translation for the code, the message stays as the backend wrote it.
   assert.equal(localizeBackendMessage(message, formatMessage), message);
   assert.equal(localizeBackendMessage(message.replace("node.connect.refused", "node.connect.timeout"), localize), message.replace("node.connect.refused", "node.connect.timeout"));
+});
+
+test("browser SSH failure codes are localized once per code in every language, whatever operation failed", () => {
+  // As internal/workbench/browser_ssh.go and usererror.Coded write them; the
+  // operation in front varies, the code at the end does not.
+  const reasons = {
+    "browser.ssh.forward": "环境已连接，但浏览器组件没有接受转发，可能仍在启动或已停止。请等待环境启动完成后重新连接浏览器；持续失败时重启环境。",
+    "browser.ssh.host_key": "环境的 SSH 主机密钥校验未通过。请在设置中重新检测环境；持续失败时导出诊断包。",
+    "browser.ssh.auth": "环境拒绝了 SSH 认证。请在设置中重新检测环境或重启环境；持续失败时导出诊断包。",
+    "browser.ssh.refused": "环境的 SSH 端口拒绝连接，环境可能未运行或仍在启动。请确认环境已启动并运行正常后重新连接浏览器；持续失败时在设置中导出诊断包。",
+    "browser.ssh.timeout": "连接环境的 SSH 超时。请确认环境已启动并运行正常后重新连接浏览器；持续失败时在设置中导出诊断包。",
+    "browser.ssh.unreachable": "无法到达环境的 SSH 地址。请确认环境已启动并运行正常后重新连接浏览器；持续失败时在设置中导出诊断包。",
+    "browser.ssh.handshake": "环境的 SSH 在建立连接时断开。请确认环境已启动并运行正常后重新连接浏览器；持续失败时在设置中导出诊断包。",
+    "browser.ssh.config": "环境的 SSH 配置缺失或无效。请在设置中重新检测或修复环境；持续失败时导出诊断包。",
+    "browser.ssh.failed": "SSH 连接异常结束，未返回可识别的原因。请确认环境已启动并运行正常后重新连接浏览器；持续失败时在设置中导出诊断包。",
+  };
+  assert.deepEqual(Object.keys(reasons).sort(), [...browserSSHFailureCodes].sort());
+  for (const code of browserSSHFailureCodes) assert.ok(backendMessageKeys.includes(code), `${code} is not registered`);
+  const operations = ["读取浏览器标签页", "滚动浏览器页面", "传递浏览器文件"];
+  // zh-CN has no catalog: the backend's message is shown as written.
+  const zhMessage = `${operations[0]}失败：${reasons["browser.ssh.refused"]}（代码 browser.ssh.refused）`;
+  assert.equal(localizeBackendMessage(zhMessage, formatMessage), zhMessage);
+  for (const { id } of languages) {
+    const catalog = JSON.parse(read(`./locales/${id}.json`));
+    const localize = (source, ...values) => formatMessage(Object.hasOwn(catalog, source) ? catalog[source] : source, ...values);
+    for (const [code, reason] of Object.entries(reasons)) {
+      assert.ok(catalog[code]?.trim() && catalog[code] !== code, `${id}: missing ${code}`);
+      for (const operation of operations) {
+        const localized = localizeBackendMessage(`${operation}失败：${reason}（代码 ${code}）`, localize);
+        assert.equal(localized, `${catalog[code]} (${code})`, `${id}: ${operation} ${code}`);
+        if (id !== "zh-TW") assert.doesNotMatch(localized, /\p{Script=Han}/u, `${id}: Han leak for ${code}`);
+      }
+    }
+  }
 });

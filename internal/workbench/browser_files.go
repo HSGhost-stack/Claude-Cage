@@ -15,7 +15,6 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 	"github.com/Lee-xeo/Claude-Cage/internal/transfermeta"
-	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 const browserFileLimit int64 = 2 << 30
@@ -84,7 +83,7 @@ func (s *Server) browserUpload(w http.ResponseWriter, r *http.Request) {
 func (s *Server) proxyBrowserFile(w http.ResponseWriter, r *http.Request, token, method, path string, body io.Reader, length int64) {
 	response, err := s.browserClient().file(r.Context(), token, method, path, body, length)
 	if err != nil {
-		http.Error(w, usererror.Wrap("传递浏览器文件", err, "请恢复环境连接后核对文件是否已收到，再重新选择文件。").Error(), 502)
+		http.Error(w, browserTransportError("传递浏览器文件", err, "请恢复环境连接后核对文件是否已收到，再重新选择文件。").Error(), 502)
 		return
 	}
 	defer response.Body.Close()

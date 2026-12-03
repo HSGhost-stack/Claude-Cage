@@ -104,8 +104,19 @@ func (s *Server) sshCommandWithForwarding(ctx context.Context, args ...string) *
 	return s.sshCommandOptions(ctx, true, args...)
 }
 func (s *Server) sshCommandOptions(ctx context.Context, maintenance bool, args ...string) *exec.Cmd {
+	return s.sshProgram(ctx, sshExecutable(), "-q", maintenance, args...)
+}
+
+// sshReporting is sshCommand for a connection whose caller explains its
+// failure: some OpenSSH versions report handshake failures at INFO. The
+// caller classifies the bounded output rather than exposing raw diagnostics.
+func (s *Server) sshReporting(ctx context.Context, program string, args ...string) *exec.Cmd {
+	return s.sshProgram(ctx, program, "-oLogLevel=INFO", false, args...)
+}
+
+func (s *Server) sshProgram(ctx context.Context, program, verbosity string, maintenance bool, args ...string) *exec.Cmd {
 	cfg := filepath.Join(s.instanceDir(), "ssh.config")
-	base := []string{"-q", "-e", "none", "-F", cfg, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "PermitLocalCommand=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "ProxyCommand=none", "-o", "ProxyJump=none", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "-o", "ForwardAgent=no", "-o", "IdentityAgent=none", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none"}
+	base := []string{verbosity, "-e", "none", "-F", cfg, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "PermitLocalCommand=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "ProxyCommand=none", "-o", "ProxyJump=none", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "-o", "ForwardAgent=no", "-o", "IdentityAgent=none", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none"}
 	if maintenance {
 		for index, value := range base {
 			if value == "ClearAllForwardings=yes" {
@@ -114,7 +125,7 @@ func (s *Server) sshCommandOptions(ctx context.Context, maintenance bool, args .
 		}
 	}
 	base = append(base, args...)
-	cmd := exec.CommandContext(ctx, sshExecutable(), base...)
+	cmd := exec.CommandContext(ctx, program, base...)
 	cmd.Env = sshEnvironment()
 	host.HideCommandWindow(cmd)
 	return cmd

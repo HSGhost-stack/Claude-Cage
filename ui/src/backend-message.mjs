@@ -42,6 +42,21 @@ const deviceValueMessages = [
 
 const memorySnapshot = "本次瞬时采样：可用物理内存 {0}，系统提交余量（提交上限减已提交量）{1}";
 
+// Codes of the browser's SSH connection failures (internal/workbench/
+// browser_ssh.go). Each is translated once as a whole message, whatever
+// operation failed; see the coded failure rule in localizeBackendMessage.
+export const browserSSHFailureCodes = [
+  "browser.ssh.forward",
+  "browser.ssh.host_key",
+  "browser.ssh.auth",
+  "browser.ssh.refused",
+  "browser.ssh.timeout",
+  "browser.ssh.unreachable",
+  "browser.ssh.handshake",
+  "browser.ssh.config",
+  "browser.ssh.failed",
+];
+
 export const backendMessageKeys = [
   // Accounts of apps that plugins add (item 7)
   "账号不存在，请刷新后重试",
@@ -71,6 +86,7 @@ export const backendMessageKeys = [
   "没有找到随 Cage 安装的搜索程序 rg，请重新安装 Cage。在此之前 Claude 会用它自己的搜索方式。",
   "内置搜索按能力表里的「读项目文件」授权，请在设置的能力表里修改",
   "没有这个搜索提供者：只能选内置搜索，或已安装并声明了搜索角色的插件",
+  ...browserSSHFailureCodes,
   "正在执行自动完整重检，通过后恢复联网",
   "自动重检正在等待当前操作完成",
   "自动重检正在等待环境就绪",
@@ -472,7 +488,7 @@ export function localizeBackendMessage(message, localize = translate) {
   }
   // A failure that carries a code is translated as a whole under that code;
   // the code stays visible, as it names the failure in any language.
-  if ((m = trimmed.match(/（代码 ([a-z0-9]+(?:[.-][a-z0-9]+)*)）$/))) {
+  if ((m = trimmed.match(/（代码 ([a-z0-9_]+(?:[.-][a-z0-9_]+)*)）$/))) {
     const coded = translateTemplate(localize, m[1]);
     if (coded) return `${coded} (${m[1]})`;
   }

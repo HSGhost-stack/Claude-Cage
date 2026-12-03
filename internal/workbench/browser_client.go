@@ -108,7 +108,7 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 	response, err := c.open(ctx, token, method, path, "application/json", reader, int64(len(body)), timeout)
 	if err != nil {
 		diagnostics.Log("warn", "browser", fmt.Sprintf("operation=%s transport=%v", path, err))
-		return nil, usererror.Wrap(browserOperation(path), err, "请确认环境仍在运行，并重新连接浏览器；持续失败时在设置中导出诊断包。")
+		return nil, browserTransportError(browserOperation(path), err, "请确认环境仍在运行，并重新连接浏览器；持续失败时在设置中导出诊断包。")
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, browserResponseLimit+1))
