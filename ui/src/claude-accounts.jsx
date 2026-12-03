@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { GripVertical, Plus, RefreshCw, SlidersHorizontal, TerminalSquare, Timer } from "lucide-react";
+import { Globe2, GripVertical, Plus, RefreshCw, SlidersHorizontal, TerminalSquare, Timer } from "lucide-react";
 import { api } from "./api";
 import { InlineSelect } from "./inline-select";
 import crabIcon from "./claude-account-crab.svg";
