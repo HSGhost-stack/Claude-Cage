@@ -6,6 +6,19 @@ import { applyTerminalLayoutChanges, changeTerminalLayoutState, createTerminalLa
   failTerminalLayoutStorage, reconcileTerminalLayout, rebaseTerminalLayoutState, terminalLayoutView, terminalPaneIDs } from "./workspace-layout-state.mjs";
 import { transactPreference } from "./preference-store.mjs";
 
+function activeLayoutKey(scope) {
+  return `${clientStorageKey("cage-active")}:${encodeURIComponent(scope)}`;
+}
+
+export function savedLayoutTab(scope, tabs) {
+  try {
+    const id = localStorage.getItem(activeLayoutKey(scope));
+    return tabs.some(tab => tab.id === id && !tab.incognito) ? id : "";
+  } catch {
+    return "";
+  }
+}
+
 function storedPaneIDs(groups) {
   const ids = new Set();
   const visit = node => {
@@ -45,9 +58,13 @@ export function useWorkspaceLayout({ tabs, scope, tabsScope, ready }) {
   terminalGroupsRef.current = terminalGroups;
   const setActive = useCallback(id => setLayout(previous => focusTab(previous, id)), []);
   const rememberActive = useCallback(id => {
-    try { localStorage.setItem(activeKey, id); }
+    if (scope && tabsScope !== scope) return;
+    try {
+      localStorage.setItem(activeKey, id);
+      if (scope) localStorage.setItem(activeLayoutKey(scope), id);
+    }
     catch { /* Workbench navigation still works when storage is unavailable. */ }
-  }, [activeKey]);
+  }, [activeKey, scope, tabsScope]);
 
   useEffect(() => {
     if (ownership.current === visit) setTerminalState(previous => previous.scope === scope ? previous : createTerminalLayoutState());

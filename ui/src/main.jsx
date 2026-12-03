@@ -1,7 +1,7 @@
 import { TerminalSplitView } from "./terminal-split-view";
 import { adjacentTerminal, containsPane, resizeTerminalSplit, splitTerminal } from "./terminal-splits.mjs";
 import { canPlaceTerminalSplit, terminalLayoutScope } from "./workspace-layout-state.mjs";
-import { useWorkspaceLayout } from "./workspace-layout.js";
+import { savedLayoutTab, useWorkspaceLayout } from "./workspace-layout.js";
 import { isMac, shortcut, primaryModifier } from "./platform.mjs";
 import { resolveWorkbenchShortcut } from "./workbench-shortcuts.mjs";
 import {
@@ -227,10 +227,11 @@ function App() {
   layoutScopeRef.current = layoutScope;
   const terminalTabsScopeRef = useRef(terminalTabsScope);
   terminalTabsScopeRef.current = terminalTabsScope;
+  const terminalListRevision = useRef(0);
   const layoutTabsRef = useRef(tabs);
   layoutTabsRef.current = tabs;
   const { layout, active, setLayout, setActive, layoutRef, activeRef, terminalGroups, setTerminalGroups,
-    terminalGroupsRef, rememberActive, canEditTerminalLayout, layoutStorageError, retryLayoutStorage } = useWorkspaceLayout({
+    terminalGroupsRef, rememberActive, canEditTerminalLayout, layoutStorageError } = useWorkspaceLayout({
     tabs, scope: layoutScope, tabsScope: terminalTabsScope, ready: status?.ready,
   });
   useEffect(() => {
@@ -664,7 +665,6 @@ function App() {
     setHome(false);
     if (tab?.kind === "browser-settings") setLayout({ active: id });
     else setActive(id);
-    if (!tab?.incognito) rememberActive(id);
     if (tab?.kind === "terminal") setSelectedProject(tab.workspace);
     if (tab && tab.kind !== "terminal") {
       try {
@@ -878,6 +878,7 @@ function App() {
       ...result, id: "terminal:" + result.id, sessionId: result.id,
       terminalKind: result.kind, kind: "terminal",
     };
+    terminalListRevision.current++;
     const replacingScope = terminalTabsScopeRef.current !== layoutScope;
     if (replacingScope) {
       terminalTabsScopeRef.current = layoutScope;
@@ -925,6 +926,7 @@ function App() {
     await confirm({title:"归档这段会话？", body:"归档会关闭关联终端。历史将保留，可从设置中的已归档会话恢复。", confirm:"归档会话", pendingLabel:"正在归档…", anchor,
       submit: async () => {
         await api("/cli/sessions/" + session.id + "/archive", {});
+        terminalListRevision.current++;
         setTabs(list => list.filter(tab => tab.cli_session_id !== session.id));
         sessionsChanged();
         refreshStatus.current?.();
@@ -988,6 +990,7 @@ function App() {
         return;
       try {
         await api("/terminals/" + tab.sessionId, undefined, "DELETE");
+        terminalListRevision.current++;
       } catch (e) {
         notify(e.message);
         return;
@@ -1095,7 +1098,7 @@ function App() {
       if (!live || polling) return;
       clearTimeout(timer);
       polling = true;
-      let jobRunning = false;
+      let jobRunning = false, refreshTerminals = false;
       try {
         const next = await api("/status");
         if (!live) return;
@@ -1114,6 +1117,7 @@ function App() {
         }
         if (next.ready) {
           const receivedScope = terminalLayoutScope(next, clientStorageKey("cage-terminal-splits"));
+          const listRevision = terminalListRevision.current;
           const fetchBrowser = !next.environment_update_required && (!browserStreamReady.current || !initialized.current);
           const [browserResult, t] = await Promise.all([
             fetchBrowser ? api("/browser/tabs").then(result => {
@@ -1139,6 +1143,11 @@ function App() {
             } catch { /* Keep the existing local label until the host accepts it. */ }
           }
           if (!live) return;
+          // A local edit confirmed after this GET started already owns newer tabs.
+          if (listRevision !== terminalListRevision.current) {
+            refreshTerminals = true;
+            return;
+          }
           browserSnapshot.current = b;
           setBrowser((previous) => (sameState(previous, b) ? previous : b));
           const enrollment = t.find(item => item.background_login);
@@ -1166,6 +1175,11 @@ function App() {
               kind: "terminal",
             })),
           ];
+          // An existing client preference can select a tab on application launch.
+          // Within the same window, restore each environment's own selection.
+          const initialTab = !initialized.current && all.some(tab => tab.id === activeRef.current && !tab.incognito);
+          const restoredTab = !initialTab && receivedScope && receivedScope !== terminalTabsScopeRef.current
+            ? savedLayoutTab(receivedScope, all) : "";
           terminalTabsScopeRef.current = receivedScope;
           setTabs((previous) => mergeTabs(previous, all));
           setTerminalTabsScope(receivedScope);
@@ -1174,7 +1188,9 @@ function App() {
             setDesktopOpen(false);
             setHome(false);
           }
-          if (
+          if (restoredTab) {
+            setLayout({ active: restoredTab });
+          } else if (
             !activeRef.current ||
             !all.some((item) => item.id === activeRef.current) ||
             (!browserDismissed.current && initialized.current &&
@@ -1222,7 +1238,7 @@ function App() {
         if (live)
           timer = setTimeout(
             poll,
-            jobRunning ? 1200 : windowVisibleRef.current ? 3000 : 15000,
+            refreshTerminals ? 0 : jobRunning ? 1200 : windowVisibleRef.current ? 3000 : 15000,
           );
       }
     };
@@ -1447,8 +1463,8 @@ function App() {
       (current?.title && current.title !== "新标签页"
         ? current.title + " · "
         : "") + "Cage";
-    if (active && !current?.incognito) rememberActive(active);
-  }, [current?.url, current?.title, current?.incognito, active, rememberActive]);
+    if (current && !current.incognito) rememberActive(active);
+  }, [current?.id, current?.url, current?.title, current?.incognito, active, rememberActive]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(""), 4500);
@@ -1754,6 +1770,7 @@ function App() {
     setRename({ id: tab.id, title: tabName({ ...tab, incognito: false }, metadata, project, tr) });
   const updateSharedMetadata = async (tab, changes) => {
     const updated = await api("/terminals/" + tab.sessionId + "/metadata", changes);
+    terminalListRevision.current++;
     setTabs(list => list.map(item => item.id === tab.id ? {
       ...item, title:updated.title, custom_title:updated.custom_title, pinned:updated.pinned, metadata_set:true,
     } : item));
