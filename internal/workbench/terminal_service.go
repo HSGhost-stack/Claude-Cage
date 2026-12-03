@@ -365,10 +365,11 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 		}
 		// The guest can be unreadable or not yet started while its host PTY
 		// already owns this conversation. A stale snapshot cannot start a copy.
-		if existing := s.terminals.get(record.TerminalID); existing != nil && existing.ownsConversation() {
+		// A PTY that now serves another CLI session is neither reused nor removed.
+		if existing := s.recordTerminal(record); existing != nil && existing.ownsConversation() {
 			return existing, nil
 		}
-		if existing := s.terminals.get(record.TerminalID); existing != nil && existing.ended() {
+		if existing := s.recordTerminal(record); existing != nil && existing.ended() {
 			s.terminals.remove(record.TerminalID)
 		}
 	}

@@ -176,7 +176,7 @@ func (s *Server) observeCodeLogin(ctx context.Context, view mobileSession, state
 	if guest == "" {
 		guest = "default"
 	}
-	terminal := s.terminals.get(record.TerminalID)
+	terminal := s.recordTerminal(record)
 	if terminal == nil {
 		return true
 	}
@@ -248,7 +248,7 @@ func (s *Server) observeCodeLogin(ctx context.Context, view mobileSession, state
 	if err != nil {
 		return true
 	}
-	terminal = s.terminals.get(current.TerminalID)
+	terminal = s.recordTerminal(current)
 	if terminal != nil {
 		terminal.mu.Lock()
 		matches := terminal.connectionID == record.Connection

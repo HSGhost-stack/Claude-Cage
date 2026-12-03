@@ -254,6 +254,115 @@ func TestDiscoveryRunningStateUpdatesCatalogAndClearsMissingHistory(t *testing.T
 	}
 }
 
+// /clear keeps the PTY and guest connection but gives the CLI a new session
+// ID. The terminal must follow the new history; the old history keeps its
+// metadata and can no longer open, view or archive the current PTY.
+func TestClearedCLISessionReleasesTerminalFromOldHistory(t *testing.T) {
+	s, oldID, project := metadataFixture(t)
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	mobileTestSSH(t, s, home, []string{"HOME=" + home, "PATH=/usr/bin:/bin:/usr/local/bin"})
+	connection := uuid.NewString()
+	record, err := s.mobileCLI.record(s.profile, oldID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Connection, record.GuestWorkspace, record.Resume = connection, guestPath(project), true
+	record.CustomTitle, record.Pinned, record.MetadataSet = "旧会话命名", true, true
+	if err := writePrivate(mobileRecordPath(s.profile, oldID), record); err != nil {
+		t.Fatal(err)
+	}
+	oldCLI, newCLI := record.CLIID, uuid.NewString()
+	terminal := s.terminals.get(record.TerminalID)
+	terminalID := terminal.id
+	terminal.closed, terminal.connectionID = false, connection
+	terminal.done = make(chan struct{})
+	if _, err := s.mobileCLI.summaries(s.profile, map[string]bool{project: true}, false); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the host bootstrap and SSH path; substitute the guest's answers.
+	// Any launch request stops at the guest boundary instead of starting a CLI.
+	observation, view := filepath.Join(home, "observation.json"), filepath.Join(home, "view.json")
+	helper := filepath.Join(home, ".local/share/cage/cli-channel-code", cliChannelDigest()+".py")
+	if err := os.MkdirAll(filepath.Dir(helper), 0700); err != nil {
+		t.Fatal(err)
+	}
+	code := fmt.Sprintf("import json,sys\njson.load(sys.stdin)\nif sys.argv[1]=='discover': print(open(%q).read())\nelif sys.argv[1]=='view': print(open(%q).read())\nelse: print(json.dumps({'error':'fixture stops before launching a CLI'}))\n", observation, view)
+	if err := os.WriteFile(helper, []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.ready = true
+	config := filepath.Join(home, ".claude")
+	oldItem := terminalConversation{CLIID: oldCLI, Workspace: guestPath(project), Config: config, Connection: connection, Running: true, UpdatedAt: 1000}
+	if err := writePrivate(observation, []terminalConversation{oldItem}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.discoverTerminalConversations(context.Background(), []string{project}); err != nil {
+		t.Fatal(err)
+	}
+	if terminal.sharedID != oldID {
+		t.Fatal("terminal did not belong to the first CLI session", terminal.sharedID)
+	}
+	// SessionEnd(A) then SessionStart(B) on the same connection.
+	oldItem.Connection, oldItem.Running, oldItem.HasHistory = "", false, true
+	newItem := terminalConversation{CLIID: newCLI, Workspace: guestPath(project), Config: config, Connection: connection, Running: true, UpdatedAt: 2000}
+	for _, found := range [][]terminalConversation{{oldItem, newItem}, {newItem, oldItem}} {
+		if err := writePrivate(observation, found); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.discoverTerminalConversations(context.Background(), []string{project}); err != nil {
+			t.Fatal(err)
+		}
+		list, err := s.mobileCLI.summaries(s.profile, map[string]bool{project: true}, false)
+		if err != nil || len(list) != 2 {
+			t.Fatalf("summaries = %+v, %v", list, err)
+		}
+		var newID string
+		for _, item := range list {
+			if item.ID != oldID {
+				newID = item.ID
+			}
+			if item.Running != (item.ID == newID) {
+				t.Fatalf("running state follows the wrong history: %+v", list)
+			}
+		}
+		current, err := s.mobileCLI.record(s.profile, newID)
+		if err != nil || current.CLIID != newCLI || current.TerminalID != terminalID {
+			t.Fatalf("new history does not own the PTY: %+v %v", current, err)
+		}
+		old, err := s.mobileCLI.record(s.profile, oldID)
+		if err != nil || old.CLIID != oldCLI || old.TerminalID != "" || old.Archived {
+			t.Fatalf("old history still points at the PTY: %+v %v", old, err)
+		}
+		if old.CustomTitle != "旧会话命名" || !old.Pinned || !old.UpdatedAt.Equal(time.UnixMilli(1000*1000).UTC()) {
+			t.Fatalf("old history lost metadata or order: %+v", old)
+		}
+		if len(s.terminals.sessions) != 1 || s.terminals.get(terminalID) != terminal || terminal.closed ||
+			terminal.sharedID != newID || terminal.connectionID != connection || terminal.workspace != project || terminal.kind != "claude" {
+			t.Fatalf("current PTY identity changed: %+v", terminal.summary())
+		}
+	}
+	// A record restored from an older state file still names the PTY; it is
+	// not the terminal's session, so no action may treat it as its owner.
+	stale, _ := s.mobileCLI.record(s.profile, oldID)
+	stale.TerminalID = terminalID
+	if err := writePrivate(mobileRecordPath(s.profile, oldID), stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(view, terminalConversation{CLIID: oldCLI, Workspace: guestPath(project), Config: config, HasHistory: true, Title: "旧会话", UpdatedAt: 1000}); err != nil {
+		t.Fatal(err)
+	}
+	w := request(s, "POST", "/api/cli/sessions/"+oldID+"/open", s.origin, `{}`, true)
+	if w.Code == http.StatusOK || strings.Contains(w.Body.String(), terminalID) {
+		t.Fatalf("opening the old history returned the current PTY: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(s, "POST", "/api/cli/sessions/"+oldID+"/archive", s.origin, `{}`, true); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if s.terminals.get(terminalID) != terminal || terminal.closed || !terminal.ownsConversation() {
+		t.Fatal("an old history action closed or detached the current PTY")
+	}
+}
+
 // Session lists reuse a discovery for a few seconds; a write request, a
 // finished terminal or the reuse limit makes the next list observe the guest.
 func TestCachedDiscoveryReuseIsBoundedAndInvalidatedByWrites(t *testing.T) {

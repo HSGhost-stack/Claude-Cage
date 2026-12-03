@@ -185,7 +185,7 @@ func TestObservedLoginPreservesSiblingSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		terminal := newTerminalSession(nil)
-		terminal.id, terminal.connectionID, terminal.claudeAccountID = rec.TerminalID, rec.Connection, a
+		terminal.id, terminal.sharedID, terminal.connectionID, terminal.claudeAccountID = rec.TerminalID, rec.ID, rec.Connection, a
 		terminal.closed = true
 		close(terminal.done)
 		s.terminals.sessions[rec.TerminalID] = terminal

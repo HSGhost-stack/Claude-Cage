@@ -355,6 +355,7 @@ func (s *Server) discoverConversations(ctx context.Context, paths []string, reus
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	known := map[string]*mobileRecord{}
+	byID := map[string]*mobileRecord{}
 	running := map[string]bool{}
 	desktop := map[string]bool{}
 	for id := range m.catalog {
@@ -362,6 +363,7 @@ func (s *Server) discoverConversations(ctx context.Context, paths []string, reus
 		if err != nil {
 			return err
 		}
+		byID[record.ID] = record
 		known[record.CLIID] = record
 		for _, execution := range record.Executions {
 			known[execution.CLIID] = record
@@ -438,6 +440,35 @@ func (s *Server) discoverConversations(ctx context.Context, paths []string, reus
 		running[record.ID] = running[record.ID] || item.Running
 		desktop[record.ID] = desktop[record.ID] || item.Running && item.ClaudeDesktop
 		known[record.CLIID] = record
+		byID[record.ID] = record
+	}
+	// One PTY and guest connection can move to another CLI session, as with
+	// /clear. The terminal names the record it now serves; an older record
+	// keeps its history and metadata but no longer refers to that PTY, so
+	// opening, switching or archiving it cannot reach the current session.
+	for _, record := range byID {
+		if record.TerminalID == "" {
+			continue
+		}
+		terminal := s.terminals.get(record.TerminalID)
+		if terminal == nil {
+			continue
+		}
+		terminal.mu.Lock()
+		owner := terminal.sharedID
+		terminal.mu.Unlock()
+		if owner == "" || owner == record.ID {
+			continue
+		}
+		next := *record
+		next.TerminalID = ""
+		// Revision only: the history keeps its place in the list.
+		next.Revision++
+		if err := writePrivate(mobileRecordPath(s.profile, next.ID), &next); err != nil {
+			return err
+		}
+		*record = next
+		m.catalog[record.ID] = record.summary()
 	}
 	m.running = running
 	m.desktop = desktop
@@ -447,6 +478,22 @@ func (s *Server) discoverConversations(ctx context.Context, paths []string, reus
 
 func (s *Server) terminalConversationView(ctx context.Context, id string) (mobileSession, error) {
 	return s.readTerminalConversation(ctx, id, nil)
+}
+
+// A record's TerminalID is only a pointer; the terminal's sharedID names the
+// session it serves now. After one PTY moves on to another CLI session the
+// older record must not act on it, even before discovery has released it.
+func (s *Server) recordTerminal(record *mobileRecord) *terminalSession {
+	terminal := s.terminals.get(record.TerminalID)
+	if terminal == nil {
+		return nil
+	}
+	terminal.mu.Lock()
+	defer terminal.mu.Unlock()
+	if terminal.sharedID != record.ID {
+		return nil
+	}
+	return terminal
 }
 
 // A hand-started CLI may reuse the transcript after the managed job exits.
@@ -533,7 +580,7 @@ func (s *Server) readTerminalConversation(ctx context.Context, id string, observ
 	if !cliWorkspaceWithin(current.Workspace, root) {
 		return mobileSession{}, errors.New("终端的项目已变化，请重新读取会话列表")
 	}
-	if terminal := s.terminals.get(record.TerminalID); terminal != nil && current.Connection != "" && current.Workspace != "" {
+	if terminal := s.recordTerminal(record); terminal != nil && current.Connection != "" && current.Workspace != "" {
 		terminal.mu.Lock()
 		if terminal.connectionID == current.Connection {
 			terminal.conversationEnded = !current.Running
@@ -791,7 +838,7 @@ func (s *Server) stopTerminalConversation(ctx context.Context, view mobileSessio
 	if err != nil {
 		return view, err
 	}
-	terminal := s.terminals.get(record.TerminalID)
+	terminal := s.recordTerminal(record)
 	if terminal == nil {
 		return view, errors.New("请在电脑终端停止这次运行")
 	}
