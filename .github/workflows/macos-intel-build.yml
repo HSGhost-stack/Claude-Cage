@@ -148,6 +148,15 @@ jobs:
           for firmware in linuxboot_dma.bin multiboot_dma.bin pvh.bin; do
             test -s "$runtime/share/qemu/$firmware"
           done
+      - name: Verify the build scripts shipped with the Intel runtime
+        run: |
+          cache="$PWD/_output/intel-runtime"
+          cd _output/Cage.app/Contents/Resources/intel-macos/licenses/sources
+          source scripts/build-intel-macos-runtime.sh
+          qemu_source_identity "$QEMU_ARCHIVE_SHA256" "$INTEL_QEMU_PATCH_DIR" | cmp - "$cache/build/.cage-qemu-patches"
+          cd scripts
+          test -s package-intel-macos-runtime.py
+          python3 -B -c 'import sys; from intel_qemu_patches import built_patches; built_patches(*sys.argv[1:])' "$cache" "$QEMU_ARCHIVE_SHA256"
       - name: Archive a complete development App with executable permissions
         if: ${{ !inputs.release }}
         run: |

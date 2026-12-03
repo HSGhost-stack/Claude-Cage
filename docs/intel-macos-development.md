@@ -29,6 +29,8 @@ Intel 运行时在固定的 `qemu-11.1.3.tar.xz` 上应用 `patches/qemu-intel-m
 
 构建脚本把归档摘要与各补丁的 SHA-256 写入 `_output/intel-runtime/source/qemu-11.1.3/.cage-qemu-patches`，并在配置时写入构建目录。补丁集变化时源码树整体重新解压并打补丁（从不在已打补丁的树上重复应用），构建目录与安装前缀一并丢弃后重新配置；CI 缓存键同时包含补丁目录。打包时核对两处标记与随附补丁一致，补丁复制到运行时 `licenses/sources/patches/qemu-intel-macos/` 并记入 `provenance.json`。
 
+从安装包重建 Intel 运行时时，将 `Cage.app/Contents/Resources/intel-macos/licenses/sources/` 整个复制到可写目录。进入该目录后，将随包源码归档放入 `_output/intel-runtime/downloads/` 可复用已下载的文件。准备好上文列出的 Intel Mac 构建依赖后，运行 `bash scripts/build-intel-macos-runtime.sh "$PWD/rebuilt-runtime"`，输出目录须为尚不存在的路径。
+
 受控回归（不使用 Hypervisor.framework，不启动客体）：
 
 ```sh
