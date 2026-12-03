@@ -1,0 +1,1 @@
+findstr . ~\.ssh\id_ed25519

@@ -137,6 +137,12 @@ func (c *classifier) classifyProgram(display, program string, args []word) {
 		c.result.add(display, Egress, "安装或发布软件包需要联网")
 		return
 	}
+	if fileReaders[base] {
+		c.readFileArgs(display, base, args)
+	}
+	if sshFamily[base] && !c.classifySSHArgs(display, base, args) {
+		return
+	}
 	if capability, ok := programCapabilities[base]; ok {
 		note := ""
 		if capability == Unrecognized {

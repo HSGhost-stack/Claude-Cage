@@ -172,6 +172,14 @@ func TestClassifyPowerShellFixtures(t *testing.T) {
 		"allow_dotnet_build":        {"allow", []Capability{DevTools}},
 		"deny_network_with_info":    {"deny", []Capability{Egress, HostInfo}},
 		"deny_hashtable_hidden":     {"deny", []Capability{HostInfo}},
+		// Programs that print the files they read, and ssh's local files.
+		"ask_findstr_ssh_key":   {"ask", []Capability{OutsideFiles}},
+		"ask_rg_outside":        {"ask", []Capability{OutsideFiles}},
+		"allow_rg_project":      {"allow", []Capability{DevTools, ReadProject}},
+		"ask_read_ssh_config":   {"ask", []Capability{OutsideFiles}},
+		"ask_ssh_dump_config":   {"ask", []Capability{Egress, OutsideFiles}},
+		"deny_ssh_proxycommand": {"deny", []Capability{Unrecognized}},
+		"deny_scp_home_key":     {"deny", []Capability{HostInfo}},
 	}
 	commands, _ := filepath.Glob(filepath.Join("testdata", "commands", "*.ps1"))
 	var names []string
