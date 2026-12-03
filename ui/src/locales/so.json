@@ -2814,6 +2814,8 @@
   "Cage 无法保留此连接设置：{0}": "Cage ma hayn karo dejintan xiriirka: {0}",
   "Cage 网页输入": "Gelinta bogga webka ee Cage",
   "Claude Desktop 尚未启动": "Claude Desktop weli lama bilaabin",
+  "Claude Code 正在安装或更新，请等待完成后重试": "Claude Code waa la rakibayaa ama waa la cusboonaysiinayaa. Sug inta uu dhammaanayo, kadibna isku day mar kale",
+  "未找到官方 Claude Code CLI，请先在环境中安装后重试": "Claude Code CLI-ga rasmiga ah lama helin. Marka hore ku rakib deegaanka, kadibna isku day mar kale",
   "Claude Desktop 输入": "Gelinta Claude Desktop",
   "Clipboard content unavailable": "Waxa ku jira sabuuradda koobiga lama heli karo",
   "Clipboard files were not read": "Faylasha sabuuradda koobiga lama akhrin",

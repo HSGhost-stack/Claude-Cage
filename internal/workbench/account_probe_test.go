@@ -287,6 +287,12 @@ func TestClassifyAccountProbeError(t *testing.T) {
 			want:   "命名空间或 sudo 权限受限",
 		},
 		{
+			name:   "claude CLI being installed",
+			err:    exit1,
+			stderr: "Claude Code 正在安装或更新，请等待完成后重试。\n",
+			want:   "Claude Code 正在安装或更新，请等待完成后重试",
+		},
+		{
 			name:   "claude CLI missing",
 			err:    exit1,
 			stderr: "未找到官方 Claude Code CLI，请先在环境中安装后重试。\n",

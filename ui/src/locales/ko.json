@@ -2814,6 +2814,8 @@
   "Cage 无法保留此连接设置：{0}": "Cage에서 이 연결 설정을 유지할 수 없습니다: {0}",
   "Cage 网页输入": "Cage 웹 입력",
   "Claude Desktop 尚未启动": "Claude Desktop이 아직 시작되지 않았습니다",
+  "Claude Code 正在安装或更新，请等待完成后重试": "Claude Code를 설치하거나 업데이트하는 중입니다. 완료된 후 다시 시도하세요",
+  "未找到官方 Claude Code CLI，请先在环境中安装后重试": "공식 Claude Code CLI를 찾을 수 없습니다. 환경에 먼저 설치한 후 다시 시도하세요",
   "Claude Desktop 输入": "Claude Desktop 입력",
   "Clipboard content unavailable": "클립보드 내용을 가져올 수 없습니다",
   "Clipboard files were not read": "클립보드 파일을 읽지 못했습니다",

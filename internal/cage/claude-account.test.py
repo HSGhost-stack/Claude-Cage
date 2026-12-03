@@ -440,6 +440,7 @@ printf '%s\\n' "$@"
             (helper.SubscriptionStatusTimeout(private), "读取 Claude 订阅状态超时"),
             (helper.SubscriptionStatusError(private), "无法读取 Claude 订阅状态"),
             (helper.ClaudeCLINotInstalled(private), "未找到官方 Claude Code CLI"),
+            (helper.ClaudeCLIInstalling(private), "Claude Code 正在安装或更新"),
             (helper._runtime["RuntimePathConflict"](Path(private), Path(private)), "运行路径"),
             (OSError(private), "准备终端"),
         ]
@@ -450,6 +451,37 @@ printf '%s\\n' "$@"
                     self.assertEqual(helper.entrypoint(["run", FIRST]), 1)
                 self.assertIn(message, output.getvalue())
                 self.assertNotIn(private, output.getvalue())
+
+    @unittest.skipIf(os.name == "nt", "the guest installer lock is POSIX flock")
+    def test_missing_cli_is_installing_only_while_the_installer_holds_its_lock(self):
+        import fcntl
+        binary = self.home / ".local/bin/claude"
+        fixture = binary.read_text()
+        binary.unlink()
+        lock_path = self.home / helper.CLAUDE_INSTALL_LOCK
+        env = {**self.env, "PATH": str(self.home / "no-tools")}  # ignore a host-wide claude
+        missing = "未找到官方 Claude Code CLI"
+        installing = "Claude Code 正在安装或更新"
+        probe = lambda check=False: self.run_helper("snapshot", FIRST, env=env, check=check)
+        # No installer has run.
+        self.assertIn(missing, probe().stderr)
+        lock_path.mkdir(parents=True)
+        lock = os.open(lock_path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            result = probe()
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(installing, result.stderr)
+            self.assertNotIn(missing, result.stderr)
+            # The new CLI is linked before the step ends: it opens normally.
+            binary.write_text(fixture)
+            binary.chmod(0o700)
+            self.assertTrue(json.loads(probe(check=True).stdout)["logged_in"])
+            binary.unlink()
+        finally:
+            os.close(lock)
+        # A finished, failed or killed installer releases the lock.
+        self.assertIn(missing, probe().stderr)
 
     def test_subscription_probe_distinguishes_timeout_from_invalid_response(self):
         with patch.object(helper.subprocess, "run", side_effect=subprocess.TimeoutExpired("private-command", 10)):

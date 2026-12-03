@@ -229,6 +229,11 @@ cage_install_tool() (
       artifact=mise.tar.gz
       ;;
     claude)
+      # Held for this whole step; cage-claude-account reports "installing" only
+      # while it is held. The kernel releases it on exit, kill or reboot.
+      mkdir -p -m 700 "$HOME/.cache/cage/claude-install"
+      exec 8<"$HOME/.cache/cage/claude-install"
+      flock 8
       if [ "$arch" = amd64 ] && [ -r /proc/cpuinfo ] && ! grep -Eq '^flags[[:space:]]*:.*[[:space:]]sse4_2([[:space:]]|$)' /proc/cpuinfo; then
         echo 'Claude Code 需要 SSE4.2 指令。当前 x86_64 客机未提供该指令，请检查宿主 CPU、虚拟化平台和虚拟 CPU 配置后重启环境。' >&2
         exit 1

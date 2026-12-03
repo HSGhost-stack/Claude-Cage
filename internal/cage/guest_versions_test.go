@@ -448,6 +448,7 @@ dpkg() {
   test "$*" = '--compare-versions 9.9.9 ge 9.8.7'
 }
 claude() { echo '9.9.9 (Claude Code)'; }
+flock() { :; }
 npm() {
   printf '%s\n' "$*" >> "$HOME/npm-calls"
   test "$*" = 'view --registry=https://registry.npmjs.org @anthropic-ai/claude-code@latest version --json' || return 98
@@ -468,6 +469,66 @@ cage_install_tool claude`)
 				t.Fatalf("bad metadata accepted: %s", out)
 			}
 		})
+	}
+}
+
+// #1363: the account helper reports "installing" only while the real Claude
+// install step runs; once it ends, a still-missing CLI is reported as missing.
+func TestAccountHelperSeesClaudeInstallOnlyWhileTheStepRuns(t *testing.T) {
+	skipGuestScriptOnWindows(t)
+	for _, tool := range []string{"flock", "python3"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " unavailable")
+		}
+	}
+	dir := t.TempDir()
+	helper, err := filepath.Abs("claude-account.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := func() string {
+		cmd := exec.Command("python3", "-I", helper, "snapshot", strings.Repeat("1", 24))
+		cmd.Dir = dir
+		cmd.Env = []string{"HOME=" + dir, "PATH=" + filepath.Join(dir, "no-tools")}
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+	const installing, missing = "Claude Code 正在安装或更新", "未找到官方 Claude Code CLI"
+	if out := probe(); !strings.Contains(out, missing) {
+		t.Fatalf("before any install: %s", out)
+	}
+	// Resolving the release blocks until the test lets it fail, as a dropped
+	// download or a cancelled update would.
+	install := exec.Command("bash", "-c", ToolInstallPrelude()+`
+dpkg() { echo arm64; }
+npm() {
+  : > "$HOME/resolving"
+  while [ ! -e "$HOME/release" ]; do sleep 0.05; done
+  return 1
+}
+cage_install_tool claude`)
+	install.Env = append(os.Environ(), "HOME="+dir)
+	if err := install.Start(); err != nil {
+		t.Fatal(err)
+	}
+	release := func() { _ = os.WriteFile(filepath.Join(dir, "release"), nil, 0600) }
+	t.Cleanup(func() { release(); _ = install.Process.Kill() })
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(dir, "resolving")); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal("install step did not start")
+		}
+	}
+	if out := probe(); !strings.Contains(out, installing) || strings.Contains(out, missing) {
+		t.Fatalf("during install: %s", out)
+	}
+	release()
+	if err := install.Wait(); err == nil {
+		t.Fatal("failed install step reported success")
+	}
+	if out := probe(); !strings.Contains(out, missing) {
+		t.Fatalf("after the step failed: %s", out)
 	}
 }
 
@@ -503,6 +564,7 @@ dpkg() {
   if [ "$1" = --print-architecture ]; then echo arm64; return; fi
   test "$*" = '--compare-versions 9.9.9 ge 9.8.7'
 }
+flock() { :; }
 npm() {
   if [ "$1" = view ]; then printf '"9.8.7"'; return; fi
   if [ "$1" = config ]; then printf 'config\n' >> "$HOME/config-writes"; fi

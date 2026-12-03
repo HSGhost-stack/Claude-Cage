@@ -2814,6 +2814,8 @@
   "Cage 无法保留此连接设置：{0}": "Cage ነዚ ቅንብር ርክብ ክዕቅቦ ኣይክእልን፦ {0}",
   "Cage 网页输入": "ናይ ዌብ እታው Cage",
   "Claude Desktop 尚未启动": "Claude Desktop ገና ኣይተጀመረን",
+  "Claude Code 正在安装或更新，请等待完成后重试": "Claude Code ይጽዓን ወይ ይሕደስ ኣሎ። ክሳብ ዝውዳእ ተጸበዩ ድሕሪኡ ደጊምኩም ፈትኑ",
+  "未找到官方 Claude Code CLI，请先在环境中安装后重试": "ወግዓዊ Claude Code CLI ኣይተረኽበን። ቅድሚ ኹሉ ኣብ ከባቢ ጽዓንዎ ድሕሪኡ ደጊምኩም ፈትኑ",
   "Claude Desktop 输入": "እታው Claude Desktop",
   "Clipboard content unavailable": "ትሕዝቶ ክሊፕቦርድ ኣይርከብን",
   "Clipboard files were not read": "ፋይላት ክሊፕቦርድ ኣይተነብቡን",

@@ -8,6 +8,7 @@ import { ClaudeUnknownFields } from "./claude-unknown-fields";
 import { AccountCommand, AccountConfigChips, AccountConfigToggle, AccountDeleteButton, AccountDetails, AccountEgressSelect, AccountGroupForm, AccountHeading,
   AccountNameForm as SharedNameForm, accountNumber, useNodeName } from "./account-card";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
+import { localizeBackendMessage } from "./backend-message.mjs";
 
 // Ordinary reads never start an upstream usage query.
 export function useClaudeAccounts() {
@@ -637,7 +638,7 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
     {(actionError || error) && <p className="account-error" role="alert">{actionError || error}</p>}
     {loginNotice && <p className="claude-profile-note" role="status">{loginNotice}</p>}
     <ClaudeUnknownFields fields={store.unknownFields} />
-    {detectionError && <p className="account-error" role="alert">{detectionError}</p>}
+    {detectionError && <p className="account-error" role="alert">{localizeBackendMessage(detectionError, tr)}</p>}
     {usageUnavailable && !environment && <p className="claude-profile-note" role="status">{usageUnavailable}</p>}
     {!running ? <p className="claude-profile-note">{tr("启动 Cage 环境后可检测普通终端的登录，也可登录新账号。")}</p> :
       detectionStatus === "offline" ? <p className="claude-profile-note">{tr("工作环境就绪后可检测和登录账号。")}</p> :

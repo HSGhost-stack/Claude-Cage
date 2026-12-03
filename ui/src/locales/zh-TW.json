@@ -2814,6 +2814,8 @@
   "Cage 无法保留此连接设置：{0}": "Cage 無法保留此連線設定：{0}",
   "Cage 网页输入": "Cage 網頁輸入",
   "Claude Desktop 尚未启动": "Claude Desktop 尚未啟動",
+  "Claude Code 正在安装或更新，请等待完成后重试": "Claude Code 正在安裝或更新，請等待完成後重試",
+  "未找到官方 Claude Code CLI，请先在环境中安装后重试": "找不到官方 Claude Code CLI，請先在環境中安裝後重試",
   "Claude Desktop 输入": "Claude Desktop 輸入",
   "Clipboard content unavailable": "無法取得剪貼簿內容",
   "Clipboard files were not read": "未能讀取剪貼簿檔案",

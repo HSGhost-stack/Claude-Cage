@@ -119,6 +119,8 @@ test("localizeBackendMessage translates ErrLocalProxyNode and dynamic backend er
     "启动环境失败：代理出口预检未通过，首跳状态未确定，请检查宿主机经物理网卡到首跳节点端口的连接。等待响应超时",
     "恢复联网失败：等待响应超时。请重新检测；仍失败时导出诊断包。",
     "恢复代理连接失败：程序提前结束（退出码 1），未返回可识别的原因。连接恢复后会自动重试，也可手动重新检测。",
+    "Claude Code 正在安装或更新，请等待完成后重试",
+    "未找到官方 Claude Code CLI，请先在环境中安装后重试",
   ];
 
   for (const { id } of languages) {

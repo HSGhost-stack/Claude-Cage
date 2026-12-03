@@ -2814,6 +2814,8 @@
   "Cage 无法保留此连接设置：{0}": "Cage не можа захаваць гэтую наладу падключэння: {0}",
   "Cage 网页输入": "Вэб-увод Cage",
   "Claude Desktop 尚未启动": "Claude Desktop яшчэ не запушчаны",
+  "Claude Code 正在安装或更新，请等待完成后重试": "Claude Code усталёўваецца або абнаўляецца. Пачакайце завяршэння і паспрабуйце зноў",
+  "未找到官方 Claude Code CLI，请先在环境中安装后重试": "Афіцыйны Claude Code CLI не знойдзены. Усталюйце яго ў асяроддзі і паспрабуйце зноў",
   "Claude Desktop 输入": "Увод Claude Desktop",
   "Clipboard content unavailable": "Змесціва буфера абмену недаступна",
   "Clipboard files were not read": "Не ўдалося прачытаць файлы з буфера абмену",

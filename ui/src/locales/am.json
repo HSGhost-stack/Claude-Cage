@@ -2813,6 +2813,8 @@
   "Cage 无法保留此连接设置：{0}": "Cage ይህን የግንኙነት ቅንብር ማቆየት አይችልም፦ {0}",
   "Cage 网页输入": "የ Cage ድር ግቤት",
   "Claude Desktop 尚未启动": "Claude Desktop ገና አልተጀመረም",
+  "Claude Code 正在安装或更新，请等待完成后重试": "Claude Code እየተጫነ ወይም እየተዘመነ ነው። እስኪጠናቀቅ ይጠብቁ እና እንደገና ይሞክሩ",
+  "未找到官方 Claude Code CLI，请先在环境中安装后重试": "ይፋዊው Claude Code CLI አልተገኘም። መጀመሪያ በአካባቢው ውስጥ ይጫኑት እና እንደገና ይሞክሩ",
   "Claude Desktop 输入": "የ Claude Desktop ግቤት",
   "Clipboard content unavailable": "የክሊፕቦርድ ይዘት አይገኝም",
   "Clipboard files were not read": "የክሊፕቦርድ ፋይሎች አልተነበቡም",

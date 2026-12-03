@@ -2813,6 +2813,8 @@
   "Cage 无法保留此连接设置：{0}": "Cage دا د اړیکې تنظیم نه شي ساتلی: {0}",
   "Cage 网页输入": "د Cage وېب ننوتنه",
   "Claude Desktop 尚未启动": "Claude Desktop لا پیل شوی نه دی",
+  "Claude Code 正在安装或更新，请等待完成后重试": "Claude Code نصبېږي یا تازه کېږي. تر بشپړېدو پورې انتظار وکړئ او بیا هڅه وکړئ",
+  "未找到官方 Claude Code CLI，请先在环境中安装后重试": "رسمي Claude Code CLI ونه موندل شو. لومړی یې په چاپېریال کې نصب کړئ او بیا هڅه وکړئ",
   "Claude Desktop 输入": "د Claude Desktop ننوتنه",
   "Clipboard content unavailable": "د کلیپ‌بورډ منځپانګه شتون نه لري",
   "Clipboard files were not read": "د کلیپ‌بورډ فایلونه ونه لوستل شول",
