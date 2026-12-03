@@ -313,3 +313,23 @@ test("Linux X11 host DPI scale updates guest density while keeping a 1:1 physica
     assert.deepEqual(fixedRequests, [{ width: 1000, height: 700 }]);
   } finally { fixedSizing.dispose(); }
 });
+
+test("Linux fractional DPI follows short and narrow browser panes without enlarging the framebuffer", async () => {
+  const fixture = displayFixture({ ratio: 1 });
+  fixture.view.cageHostDisplayScale = 1.5;
+  let pane = {width: 800, height: 300};
+  fixture.container.getBoundingClientRect = () => pane;
+  const requests = [];
+  const sizing = followDisplaySize({
+    ...fixture, follow: true,
+    resize: async size => { requests.push(size); return {scale: size.scale}; },
+  });
+  try {
+    await pause(200);
+    assert.deepEqual(requests.at(-1), {width: 800, height: 300, scale: 1.25});
+    pane = {width: 171, height: 800};
+    sizing.update();
+    await pause(200);
+    assert.deepEqual(requests.at(-1), {width: 171, height: 800, scale: 1.0625});
+  } finally { sizing.dispose(); }
+});

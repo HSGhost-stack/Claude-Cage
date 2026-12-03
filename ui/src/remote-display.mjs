@@ -4,11 +4,11 @@
 // screen showing it: it renders one pixel per screen pixel, and zoom changes
 // the density instead of the pixel count. The reduced-clarity setting (1.5)
 // caps the density at 1.5x so screens at 150% or lower stay 1:1 sharp.
-export function displayGeometry({ width, height }, { desktop = false, zoom = 1, density = 2, pixelRatio } = {}) {
+export function displayGeometry({ width, height }, { desktop = false, zoom = 1, density = 2, pixelRatio, hostScale = 1 } = {}) {
   if (width < (desktop ? 320 : 160) || height < 240) return null;
   const follow = pixelRatio > 0;
   const automatic = desktop && zoom === "auto" && !follow;
-  const zoomFactor = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const zoomFactor = Number.isFinite(zoom) && zoom > 0 ? zoom * (follow ? hostScale : 1) : 1;
   let scale = !follow && desktop && Number.isFinite(density) && density >= 1 && density <= 8
     ? density : density === 1.5 ? 1.5 : 2;
   let ratio = scale / zoomFactor;
@@ -17,11 +17,20 @@ export function displayGeometry({ width, height }, { desktop = false, zoom = 1, 
   // Only native automatic mode limits allocation to twelve million pixels.
   const limit = Math.min(1, 8192 / (width * ratio), 8192 / (height * ratio),
     automatic ? Math.sqrt(12_000_000 / (width * height * ratio * ratio)) : 1);
-  // Chromium applies a density in steps of 1/64.
-  if (follow) scale = Math.round(Math.max(0.75, Math.min(4, ratio * limit * zoomFactor)) * 64) / 64;
+  const pixelsWide = Math.floor(width * ratio * limit);
+  const pixelsHigh = Math.floor(height * ratio * limit);
+  if (follow) {
+    scale = Math.round(Math.max(0.75, Math.min(4, ratio * limit * zoomFactor)) * 64) / 64;
+    if (!desktop && hostScale > 1) {
+      // Chromium requires at least 160×240 logical pixels and accepts
+      // density in 1/64 steps. Round the fitting density down to stay inside the pane.
+      const fitting = Math.floor(64 * Math.min(pixelsWide / 160, pixelsHigh / 240)) / 64;
+      scale = Math.min(scale, Math.max(0.75, fitting));
+    }
+  }
   return {
-    width: Math.max(desktop ? 320 : Math.ceil(160 * scale), Math.floor(width * ratio * limit)),
-    height: Math.max(desktop ? 240 : Math.ceil(240 * scale), Math.floor(height * ratio * limit)),
+    width: Math.max(desktop ? 320 : Math.ceil(160 * scale), pixelsWide),
+    height: Math.max(desktop ? 240 : Math.ceil(240 * scale), pixelsHigh),
     ...(follow ? { scale } : {}),
   };
 }
@@ -126,12 +135,9 @@ export function followDisplaySize({
   };
   const update = () => {
     if (disposed) return;
-    const rawZoom = zoom();
-    const effectiveZoom = followScreen && Number.isFinite(rawZoom) && rawZoom > 0
-      ? rawZoom * hostDisplayScale(view)
-      : rawZoom;
     sizeSync.update(displayGeometry(container.getBoundingClientRect(), {
-      desktop, zoom: effectiveZoom, density,
+      desktop, zoom: zoom(), density,
+      hostScale: followScreen ? hostDisplayScale(view) : 1,
       pixelRatio: followScreen ? view.devicePixelRatio : undefined,
     }));
   };
