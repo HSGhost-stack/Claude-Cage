@@ -7,6 +7,16 @@ if systemctl is-active --quiet cage-claude-desktop.service; then
   echo '请先保存工作并关闭 Claude Desktop，再更新或修复安装。' >&2
   exit 1
 fi
+for desktop_dir in /run/desktop-*; do
+  [ -d "$desktop_dir" ] || continue
+  desktop_unit=${desktop_dir#/run/}
+  [[ $desktop_unit =~ ^desktop-[0-9a-f]{24}$ ]] || continue
+  [ -f "$desktop_dir/browser-only" ] && continue
+  if systemctl is-active --quiet "${desktop_unit}.service"; then
+    echo '请先保存工作并关闭 Claude Desktop，再更新或修复安装。' >&2
+    exit 1
+  fi
+done
 case "$(dpkg --print-architecture)" in arm64|amd64) ;; *) echo 'Unsupported desktop architecture.' >&2; exit 1;; esac
 printf '正在准备安装依赖…\n'
 cage_desktop_apt update

@@ -943,6 +943,17 @@ const server = http.createServer(async (req, res) => {
       res.end('{"ok":true}');
       return;
     }
+    if (req.url === "/desktop-update") {
+      if (events.size === 0) {
+        res.writeHead(409);
+        res.end('{"error":"no workbench connected"}');
+        return;
+      }
+      const payload = "event: desktop-update\ndata: {}\n\n";
+      for (const stream of events) stream.write(payload);
+      res.end('{"ok":true}');
+      return;
+    }
     if (req.url === "/upload-start" || req.url === "/upload-finish") {
       const result = await mutate(async () => {
         const tabId = req.url === "/upload-start" ? input.id : uploads.request(input.id).tabId;

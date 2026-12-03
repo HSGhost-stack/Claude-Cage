@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  CLAUDE_DESKTOP_UPDATE_CONFIRM,
   canDeleteDesktop,
+  claudeDesktopUpdateEventAction,
   desktopClipboardState,
   desktopMergeNoticeTarget,
   desktopTitle,
@@ -194,4 +196,15 @@ test("single desktop uses flat mode and switches to tree mode only with multiple
   const unsupportedMulti = { supported: false, instances: [defaultEntry, instanceA], redirects: {}, default_removed: false };
   assert.equal(isMultiDesktopMode(unsupportedMulti), false);
   assert.deepEqual(soleDesktopInstance(unsupportedMulti), defaultEntry);
+});
+
+test("claudeDesktopUpdateEventAction deduplicates prompts and respects active jobs", () => {
+  assert.equal(CLAUDE_DESKTOP_UPDATE_CONFIRM.title, "更新 Claude Desktop？");
+  assert.equal(claudeDesktopUpdateEventAction({ job: null, dialogOpen: false, prompting: false }), "prompt");
+  assert.equal(claudeDesktopUpdateEventAction({ job: { running: false, kind: "claude-desktop-update" }, dialogOpen: false, prompting: false }), "prompt");
+  assert.equal(claudeDesktopUpdateEventAction({ job: null, dialogOpen: true, prompting: false }), "ignore");
+  assert.equal(claudeDesktopUpdateEventAction({ job: null, dialogOpen: false, prompting: true }), "ignore");
+  assert.equal(claudeDesktopUpdateEventAction({ job: { running: true, kind: "claude-desktop-update" }, dialogOpen: false, prompting: false }), "ignore");
+  assert.equal(claudeDesktopUpdateEventAction({ job: { running: true, kind: "claude-desktop-install" }, dialogOpen: false, prompting: false }), "ignore");
+  assert.equal(claudeDesktopUpdateEventAction({ job: { running: true, kind: "environment-tools" }, dialogOpen: false, prompting: false }), "busy");
 });

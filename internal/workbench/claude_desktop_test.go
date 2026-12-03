@@ -1,11 +1,15 @@
 package workbench
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -63,4 +67,102 @@ func TestClaudeDesktopControlBoundary(t *testing.T) {
 			t.Fatalf("invalid geometry: %d", w.Code)
 		}
 	}
+}
+
+func TestClaudeDesktopUpdateStopsAndRestartsRunningInstances(t *testing.T) {
+	acctA := strings.Repeat("a", 24)
+	acctBrowserOnly := strings.Repeat("b", 24)
+	acctStopped := strings.Repeat("c", 24)
+
+	setupServer := func(t *testing.T) (*Server, *[]string) {
+		t.Helper()
+		s := testServer(t)
+		accounts := []claudeAccount{
+			{ID: acctA, Label: "工作", DesktopInstanceID: acctA},
+			{ID: acctBrowserOnly, Label: "浏览器", DesktopInstanceID: acctBrowserOnly, BrowserProfile: true},
+			{ID: acctStopped, Label: "备用", DesktopInstanceID: acctStopped},
+		}
+		if err := s.saveClaudeAccounts(claudeAccountList{Accounts: accounts}); err != nil {
+			t.Fatal(err)
+		}
+		var trace []string
+		s.desktopAction = func(_ context.Context, instance string, _ claudeAccount, action string) error {
+			trace = append(trace, action+":"+instance)
+			return nil
+		}
+		s.claudeDesktopHooks = &claudeDesktopTestHooks{
+			inspect: func(context.Context) (map[string]desktopObservation, error) {
+				return map[string]desktopObservation{
+					"default":       {Running: true},
+					acctA:           {Running: true, BrowserOnly: false},
+					acctBrowserOnly: {Running: true, BrowserOnly: true},
+					acctStopped:     {Running: false},
+				}, nil
+			},
+			stopDefault: func(context.Context) error {
+				trace = append(trace, "stop:default")
+				return nil
+			},
+			startDefault: func() error {
+				trace = append(trace, "start:default")
+				return nil
+			},
+			maintenance: func(_ context.Context, script string) error {
+				if !strings.Contains(script, "claude-desktop") {
+					t.Fatalf("unexpected maintenance script: %q", script)
+				}
+				trace = append(trace, "maintenance")
+				return nil
+			},
+		}
+		return s, &trace
+	}
+
+	t.Run("stops-updates-and-restarts-active-desktops", func(t *testing.T) {
+		s, trace := setupServer(t)
+		beforeRev := s.desktopCatalogRevision.Load()
+		if err := s.updateClaudeDesktop(); err != nil {
+			t.Fatalf("updateClaudeDesktop: %v", err)
+		}
+		want := []string{
+			"stop:" + acctA,
+			"stop:default",
+			"maintenance",
+			"start:default",
+			"start:" + acctA,
+		}
+		if !reflect.DeepEqual(*trace, want) {
+			t.Fatalf("trace=%v, want %v", *trace, want)
+		}
+		if s.desktopCatalogRevision.Load() <= beforeRev {
+			t.Fatal("expected desktopCatalogRevision to advance after update")
+		}
+	})
+
+	t.Run("maintenance-failure-does-not-restart", func(t *testing.T) {
+		s, trace := setupServer(t)
+		s.claudeDesktopHooks.maintenance = func(context.Context, string) error {
+			*trace = append(*trace, "maintenance-fail")
+			return errors.New("apt failed")
+		}
+		err := s.updateClaudeDesktop()
+		if err == nil || !strings.Contains(err.Error(), "apt failed") {
+			t.Fatalf("expected maintenance error, got %v", err)
+		}
+		want := []string{"stop:" + acctA, "stop:default", "maintenance-fail"}
+		if !reflect.DeepEqual(*trace, want) {
+			t.Fatalf("trace=%v, want %v", *trace, want)
+		}
+	})
+
+	t.Run("restart-failure-reports-updated-and-reopen-error", func(t *testing.T) {
+		s, _ := setupServer(t)
+		s.claudeDesktopHooks.startDefault = func() error {
+			return errors.New("display timeout")
+		}
+		err := s.updateClaudeDesktop()
+		if err == nil || !strings.Contains(err.Error(), "Claude Desktop 已更新") || !strings.Contains(err.Error(), "display timeout") {
+			t.Fatalf("unexpected restart error: %v", err)
+		}
+	})
 }

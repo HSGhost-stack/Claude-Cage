@@ -101,6 +101,23 @@ export function workbenchYieldsClipboard({ accountDesktopShown, managementPage, 
   return managementPage === "plugin-view" && page?.kind === "desktop-app" && Boolean(pluginDesktopRunning?.[page.key]);
 }
 
+export const CLAUDE_DESKTOP_UPDATE_CONFIRM = {
+  title: "更新 Claude Desktop？",
+  body: "请先保存应用内的工作。更新会关闭 Claude Desktop，从官方软件源安装可用版本，再重新打开；登录资料继续保留。",
+  confirm: "更新应用",
+};
+
+export function claudeDesktopUpdateEventAction({ job, dialogOpen, prompting }) {
+  if (prompting || dialogOpen) return "ignore";
+  if (job?.running) {
+    if (job.kind === "claude-desktop-update" || job.kind === "claude-desktop-install") {
+      return "ignore";
+    }
+    return "busy";
+  }
+  return "prompt";
+}
+
 export function desktopMergeNoticeTarget(previousRedirect, catalog) {
   const nextRedirect = catalog?.redirects?.default || "";
   if (!nextRedirect || nextRedirect === previousRedirect) return null;

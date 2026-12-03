@@ -45,6 +45,7 @@ export function ClaudeDesktop({
   const statusRevision = useRef(0);
   const lastRunning = useRef(null);
   const ownJob = status.job?.kind?.startsWith("claude-desktop-");
+  const updating = Boolean(status.job?.running && status.job?.kind === "claude-desktop-update");
   const busy = submitting || Boolean(status.job?.running) || Boolean(jobID);
   const pollBlocked = isVMLifecycleJobRunning(status.job) || Boolean(status.job?.running && ownJob);
   const refresh = async (valid = () => true) => {
@@ -121,7 +122,7 @@ export function ClaudeDesktop({
       setError(status.job.error);
       return;
     }
-    if (["claude-desktop-install", "claude-desktop-update"].includes(status.job.kind)) run("start");
+    if (status.job.kind === "claude-desktop-install") run("start");
     else refresh();
   }, [status.job]);
   return (
@@ -165,7 +166,7 @@ export function ClaudeDesktop({
           <RemoteView
             ref={remoteRef}
             desktop
-            visible={visible}
+            visible={visible && !updating}
             keyboard={status.keyboard}
             onStatus={onStatus}
             onFallback={onFallback}

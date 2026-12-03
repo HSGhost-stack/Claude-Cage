@@ -220,10 +220,7 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 			return err
 		}
 		defer clear(key)
-		support := cage.DesktopFileSupportScript()
-		if account.BrowserProfile {
-			support += cage.AccountBrowserSupportScript()
-		}
+		support := cage.DesktopFileSupportScript() + cage.AccountBrowserSupportScript()
 		if err = s.runDesktopScript("set -euo pipefail\n"+support, 20*time.Second); err != nil {
 			return err
 		}

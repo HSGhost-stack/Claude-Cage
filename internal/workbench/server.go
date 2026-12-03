@@ -59,6 +59,7 @@ type Server struct {
 	desktopCatalogRevision                           atomic.Uint64
 	desktopLoginWatch                                desktopWatchState
 	desktopAction                                    func(context.Context, string, claudeAccount, string) error
+	claudeDesktopHooks                               *claudeDesktopTestHooks
 	desktopViews                                     displayViewDemand
 	desktopDisplayUpdate                             func(bool) error
 	mobileDesktopGuestFiles                          func(context.Context, string, string, io.Reader, string) (map[string]any, error)

@@ -53,7 +53,14 @@ import { InitializationGate } from "./initialization";
 import { EnvironmentStorage } from "./environment-storage";
 import { ProjectRecovery } from "./project-recovery";
 import { DesktopPanes, useAccountDesktops } from "./account-desktops";
-import { desktopTitle, fallbackDesktopInstance, workbenchAudioEnabled, workbenchYieldsClipboard } from "./account-desktop-state.mjs";
+import {
+  CLAUDE_DESKTOP_UPDATE_CONFIRM,
+  claudeDesktopUpdateEventAction,
+  desktopTitle,
+  fallbackDesktopInstance,
+  workbenchAudioEnabled,
+  workbenchYieldsClipboard,
+} from "./account-desktop-state.mjs";
 import { ClaudeDesktop } from "./claude-desktop";
 import { ClaudeAccountsPanel, useClaudeAccounts } from "./claude-accounts";
 import { AccountProvider, AccountGate, useAccount } from "./account";
@@ -1296,6 +1303,7 @@ function App() {
   const notificationPrefsRef = useRef(defaultNotificationPreferences);
   const notificationDedupRef = useRef(null);
   if (!notificationDedupRef.current) notificationDedupRef.current = createNotificationDeduplicator();
+  const desktopUpdatePromptingRef = useRef(false);
   const notificationViewRef = useRef({});
   notificationViewRef.current = {
     settingsOpen,
@@ -1305,6 +1313,7 @@ function App() {
     showHome,
     safetyOpen,
     dialog,
+    job: status.job,
     layout,
     tabs,
     select,
@@ -1394,6 +1403,30 @@ function App() {
     const stream = new EventSource(runtimeURL("/browser/events"));
     stream.addEventListener("clipboard", (event) => {
       remote.current?.receiveCopy?.(JSON.parse(event.data));
+    });
+    stream.addEventListener("desktop-update", () => {
+      const state = notificationViewRef.current;
+      const decision = claudeDesktopUpdateEventAction({
+        job: state.job,
+        dialogOpen: Boolean(state.dialog),
+        prompting: desktopUpdatePromptingRef.current,
+      });
+      if (decision === "ignore") return;
+      if (decision === "busy") {
+        notify(state.tr("另一个操作仍在进行，请稍候"));
+        return;
+      }
+      desktopUpdatePromptingRef.current = true;
+      void confirm({
+        ...CLAUDE_DESKTOP_UPDATE_CONFIRM,
+        pendingLabel: "更新应用",
+        submit: async () => {
+          await api("/claude-desktop/update", {});
+          await refreshStatus.current?.();
+        },
+      }).finally(() => {
+        desktopUpdatePromptingRef.current = false;
+      });
     });
     stream.onopen = () => { browserStreamReady.current = true; };
     stream.onerror = () => { browserStreamReady.current = false; };
@@ -2300,6 +2333,7 @@ function App() {
               onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
               onStatus={notify}
               onFallback={(text, message) => setTransfer({ text, message })}
+              onDetails={() => setDetails(true)}
             />}
             {!storageRecovery && desktopOpen && !accountDesktops.panes.length && <ClaudeDesktop
               uploads={desktopFiles.uploads}

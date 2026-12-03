@@ -16,6 +16,50 @@ from urllib.parse import parse_qs, urlsplit
 
 LANG_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
 POSIX_LOCALE_RE = re.compile(r"^([A-Za-z]{2,3})_([A-Za-z]{2,3})(?:\.[^@\s]+)?(?:@[^\s]+)?$")
+DESKTOP_UPDATE_LOCALE_RE = re.compile(r"^[A-Za-z0-9-]+$")
+DESKTOP_UPDATE_OPENER = "/usr/local/bin/cage-open"
+
+
+def claude_desktop_update(url):
+    if url.scheme != "https" or url.username or url.password or url.port not in (None, 443):
+        return False
+    if (url.hostname or "").lower() != "code.claude.com" or url.fragment != "update":
+        return False
+    path = url.path.rstrip("/")
+    if path == "/docs/desktop-linux":
+        return True
+    if path.startswith("/docs/") and path.endswith("/desktop-linux"):
+        locale = path[len("/docs/"):-len("/desktop-linux")]
+        return bool(DESKTOP_UPDATE_LOCALE_RE.fullmatch(locale))
+    return False
+
+
+def request_desktop_update():
+    # Direct delivery succeeds in the shared network namespace. Account Desktops
+    # running in an isolated network namespace cross into PID 1's netns to reach
+    # the local workbench event stream, matching account-routes/*/open.
+    commands = [
+        [DESKTOP_UPDATE_OPENER, "--desktop-update"],
+        [
+            "sudo", "-n", "nsenter", "--net=/proc/1/ns/net",
+            "setpriv", f"--reuid={os.getuid()}", f"--regid={os.getgid()}", "--init-groups",
+            DESKTOP_UPDATE_OPENER, "--desktop-update",
+        ],
+    ]
+    for command in commands:
+        try:
+            result = subprocess.run(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+            if result.returncode == 0:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return False
 
 
 def valid_language(value):
@@ -289,6 +333,8 @@ def main(address):
     url = urlsplit(address)
     if url.scheme not in ("http", "https") or not url.hostname:
         return 2
+    if claude_desktop_update(url) and request_desktop_update():
+        return 0
     browser = shutil.which("chromium") or shutil.which("google-chrome-stable")
     if not browser:
         return 1

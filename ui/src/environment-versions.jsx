@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "./api";
 import { RefreshCw } from "lucide-react";
+import { CLAUDE_DESKTOP_UPDATE_CONFIRM } from "./account-desktop-state.mjs";
 import { SafetyMessage } from "./safety-message";
 import { useTranslation } from "./interface-language.mjs";
 
@@ -45,12 +46,8 @@ export function EnvironmentVersions({ status, onConfirm }) {
     finally { setStarting(false); }
   };
   const updateDesktop = async () => {
-    const wasRunning = Boolean(desktop?.running);
-    if (wasRunning && !(await onConfirm({
-      title: "更新 Claude Desktop？",
-      body: "请先保存应用内的工作。更新会关闭 Claude Desktop，从官方软件源安装可用版本，再重新打开；登录资料继续保留。",
-      confirm: "更新应用",
-    }))) return;
+    const wasRunning = Boolean(desktop?.any_running ?? desktop?.running);
+    if (wasRunning && !(await onConfirm(CLAUDE_DESKTOP_UPDATE_CONFIRM))) return;
     setStarting(true); setError("");
     try {
       let job = await api("/claude-desktop/update", {});
@@ -59,14 +56,6 @@ export function EnvironmentVersions({ status, onConfirm }) {
         job = await api("/agent/jobs/" + job.id);
       }
       if (job?.error || job?.canceled) throw new Error(job.error || tr("操作已取消"));
-      if (wasRunning) {
-        let startJob = await api("/claude-desktop/start", {});
-        while (startJob?.running) {
-          await new Promise((resolve) => setTimeout(resolve, 500));
-          startJob = await api("/agent/jobs/" + startJob.id);
-        }
-        if (startJob?.error || startJob?.canceled) throw new Error(startJob.error || tr("操作已取消"));
-      }
       await refresh();
     } catch (e) {
       setError(e.message);

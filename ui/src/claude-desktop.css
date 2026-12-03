@@ -125,7 +125,8 @@
 .account-desktop-status {margin-inline-start:auto;flex:none;color:var(--muted);font-size:.7rem;}
 .account-desktop-nav .sidebar-link > svg,.account-desktop-title > svg,.account-desktop-pane header > button {flex:none;}
 .account-desktop-label {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.account-desktop-panes {position:relative;height:100%;min-width:0;}
+.account-desktop-shell {display:flex;flex-direction:column;width:100%;height:100%;min-width:0;min-height:0;}
+.account-desktop-panes {position:relative;flex:1;min-height:0;min-width:0;}
 .account-desktop-pane {display:flex;flex:1;flex-direction:column;min-width:0;position:relative;}
 .account-desktop-pane + .account-desktop-pane {border-inline-start:1px solid var(--line);}
 .account-desktop-pane header {align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;border-bottom:1px solid var(--line);}
