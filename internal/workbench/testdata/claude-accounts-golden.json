@@ -61,7 +61,8 @@
           "number": 3,
           "label": "家里",
           "running": false,
-          "dedicated": false
+          "dedicated": false,
+          "account_bound": true
         },
         {
           "account_id": "444444444444444444444444",
@@ -69,7 +70,9 @@
           "number": 9,
           "label": "设计",
           "running": false,
-          "dedicated": true
+          "dedicated": true,
+          "account_bound": true,
+          "proxy_node_id": "555555555555555555555555"
         }
       ],
       "redirects": {
