@@ -110,20 +110,30 @@ func TestBrowserUsesInstanceSSHWithHostPortOccupied(t *testing.T) {
 	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return dial(ctx, network, unrelated.Listener.Addr().String())
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	data, err := client.request(ctx, "isolated-test-token", http.MethodGet, "/tabs", nil)
-	if err != nil || string(data) != `{"ok":true}` || connections.Load() == 0 || leaked.Load() {
-		t.Fatalf("browser did not use instance SSH: data=%q err=%v SSH=%d host-port-contacted=%t", data, err, connections.Load(), leaked.Load())
+	// Exercise the real SSH transport with time for a cold OpenSSH process.
+	// The interactive /tabs deadline is independent of which endpoint is used.
+	response, err := client.open(t.Context(), "isolated-test-token", http.MethodGet, "/tabs", "", nil, 0, 30*time.Second)
+	if err != nil {
+		t.Fatalf("open browser via instance SSH: %v (SSH=%d host-port-contacted=%t)", err, connections.Load(), leaked.Load())
 	}
+	data, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil || response.StatusCode != http.StatusOK || string(data) != `{"ok":true}` || connections.Load() == 0 || leaked.Load() {
+		t.Fatalf("browser did not use instance SSH: status=%d data=%q err=%v SSH=%d host-port-contacted=%t", response.StatusCode, data, err, connections.Load(), leaked.Load())
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	body, err := client.events(ctx, "isolated-test-token")
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer body.Close()
 	client.close()
-	body.Close()
 	select {
 	case <-streamClosed:
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("subscription context expired before client closure was confirmed: %v", err)
+		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("SSH browser subscription survived client closure")
 	}
