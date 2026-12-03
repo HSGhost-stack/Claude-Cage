@@ -765,7 +765,8 @@ func managedClaudeTerminalScript(workspace, command, accountID, subject string, 
 func terminalEnvironment(workspace, terminalID string) string {
 	prefix := "cd " + shellescape.Quote(workspace) + " && exec env TERM=xterm-256color COLORTERM=truecolor CAGE_WORKBENCH=1 "
 	if terminalID != "" {
-		prefix += `TERM_SESSION_ID="${TERM_SESSION_ID:-` + terminalID + `}" `
+		// This shell starts a new PTY with its own host-registered identifier.
+		prefix += "TERM_SESSION_ID=" + shellescape.Quote(terminalID) + " "
 	}
 	return prefix
 }

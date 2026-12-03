@@ -37,6 +37,29 @@ func TestClaudeTerminalRunsSavedCommandOnceAndReturnsToShell(t *testing.T) {
 	}
 }
 
+func TestNewTerminalReceivesRegisteredID(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("guest Bash integration runs on Unix")
+	}
+	work := t.TempDir()
+	inherited := strings.Repeat("a", 32)
+	registered := strings.Repeat("b", 32)
+	for _, tc := range []struct{ name, id, want string }{
+		{"tracked", registered, registered},
+		{"untracked", "", inherited},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := terminalEnvironment(work, tc.id) + `bash -c 'printf %s "$TERM_SESSION_ID"'`
+			cmd := exec.Command("bash", "-c", script)
+			cmd.Env = append(os.Environ(), "TERM_SESSION_ID="+inherited)
+			got, err := cmd.Output()
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("guest terminal ID %q, want %q: %v", got, tc.want, err)
+			}
+		})
+	}
+}
+
 func TestClaudeTerminalPreferenceValidationAndPersistence(t *testing.T) {
 	s := testServer(t)
 	cfg, _ := cage.Load(s.configPath)

@@ -21,10 +21,11 @@ type awakeTerminalBinding struct {
 }
 
 type terminalProgramStatus struct {
-	id      string
-	partial []byte
-	state   string
-	since   time.Time
+	id         string
+	partial    []byte
+	state      string
+	since      time.Time
+	lastReport time.Time
 }
 
 const programStatusPrefix = "\x1b]7501;"
@@ -100,6 +101,7 @@ func (p *terminalProgramStatus) status(fields string, now time.Time) {
 	default:
 		return
 	}
+	p.lastReport = now
 	if state != p.state {
 		p.state, p.since = state, now
 	}
@@ -119,12 +121,15 @@ func (m *terminalManager) applyAwakeTerminals(snap *keepawake.Snapshot, bindings
 			closed := session.closed
 			session.mu.Unlock()
 			if closed || status.id == "" || status.id != b.TerminalID || status.state == "" ||
-				now.Sub(status.since).Seconds() > b.ProcessAge {
+				now.Sub(status.lastReport).Seconds() > b.ProcessAge {
 				continue
 			}
+			// Identical reports can straddle a process restart in the same PTY.
+			// The current process cannot have been waiting longer than its uptime.
+			stateAge := min(now.Sub(status.since).Seconds(), b.ProcessAge)
 			// The guest may already have persisted completion before the final
 			// terminal update was delivered (or after it was lost).
-			if b.IdleSince != nil && *b.IdleSince >= 0 && *b.IdleSince < now.Sub(status.since).Seconds() {
+			if b.IdleSince != nil && *b.IdleSince >= 0 && *b.IdleSince < stateAge {
 				resolved = true
 				break
 			}
@@ -136,7 +141,7 @@ func (m *terminalManager) applyAwakeTerminals(snap *keepawake.Snapshot, bindings
 				task := keepawake.Task{ID: b.TaskID, State: status.state}
 				if task.State == "approval" {
 					task.ID = awakeTaskID(b.TaskID, strconv.FormatInt(status.since.UnixNano(), 10))
-					task.AgeSeconds = int64(now.Sub(status.since) / time.Second)
+					task.AgeSeconds = int64(stateAge)
 				}
 				snap.Tasks = append(snap.Tasks, task)
 			}

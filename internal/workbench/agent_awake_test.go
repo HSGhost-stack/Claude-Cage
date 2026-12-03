@@ -177,6 +177,47 @@ func TestAgentAwakeCodexPermissionFromSameLiveTerminal(t *testing.T) {
 	}
 }
 
+func TestAgentAwakeCodexRelaunchInSameTerminal(t *testing.T) {
+	for _, tc := range []struct{ status, want string }{
+		{"state=working", "running"},
+		{"state=blocked:kind=permission", "approval"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			now := time.Now()
+			session := newTerminalSession(nil)
+			session.programStatus.id = strings.Repeat("a", 32)
+			manager := terminalManager{sessions: map[string]*terminalSession{"tab": session}}
+			report := []byte("\x1b]7501;app=codex:" + tc.status + "\x07")
+			session.programStatus.observe(report, now.Add(-20*time.Minute))
+			binding := awakeTerminalBinding{TerminalID: session.programStatus.id, TaskID: strings.Repeat("b", 32), ProcessAge: 5, Unknown: true}
+			snapshot := func(at time.Time) keepawake.Snapshot {
+				snap := keepawake.Snapshot{Tasks: []keepawake.Task{}}
+				manager.applyAwakeTerminals(&snap, []awakeTerminalBinding{binding}, at)
+				return snap
+			}
+			if got := snapshot(now); !got.Unknown || len(got.Tasks) != 0 {
+				t.Fatal("new foreground process inherited a stale status", got)
+			}
+			// The previous process exited without sending clear. The new one
+			// sends the same status and has no durable rollout (--ephemeral).
+			session.programStatus.observe(report, now.Add(-time.Second))
+			got := snapshot(now)
+			if got.Unknown || len(got.Tasks) != 1 || got.Tasks[0].State != tc.want {
+				t.Fatal("fresh status was discarded", got)
+			}
+			if tc.want == "approval" {
+				first := got.Tasks[0]
+				binding.ProcessAge += 60
+				session.programStatus.observe(report, now.Add(time.Minute))
+				repeated := snapshot(now.Add(time.Minute)).Tasks[0]
+				if first.AgeSeconds > 5 || repeated.ID != first.ID || repeated.AgeSeconds != first.AgeSeconds+60 {
+					t.Fatal("repeated approval changed its deadline", first, repeated)
+				}
+			}
+		})
+	}
+}
+
 func TestAgentAwakeBelongsToLocalDesktop(t *testing.T) {
 	gateway, local := gatewayFixture(t)
 	gateway.desktopEntry = true
