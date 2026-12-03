@@ -271,18 +271,20 @@ func TestConcurrentProcessesShareOneLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var output [3]bytes.Buffer
 	var workers []*exec.Cmd
-	for i := 0; i < 3; i++ {
+	for i := range output {
 		cmd := exec.Command(exe, "-test.run=^TestConcurrentProcessesShareOneLog$")
 		cmd.Env = append(os.Environ(), flag+"="+profile)
+		cmd.Stdout, cmd.Stderr = &output[i], &output[i]
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
 		workers = append(workers, cmd)
 	}
-	for _, cmd := range workers {
+	for i, cmd := range workers {
 		if err := cmd.Wait(); err != nil {
-			t.Fatal(err)
+			t.Errorf("log writer %d: %v\n%s", i, err, output[i].Bytes())
 		}
 	}
 	if events := readEvents(t, New(profile)); len(events) != 60 {
