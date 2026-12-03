@@ -2022,28 +2022,71 @@ svg {
 .sidebar-project[data-project-color] .project-disclosure > svg:first-child {
   color: var(--project-color);
 }
-.project-appearance-form fieldset {
+.modal:has(.project-appearance-form) {
+  width: min(372px, 100%);
+}
+.project-appearance-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.project-appearance-preview {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 38px;
+  padding: 0 14px 0 16px;
+  border-radius: var(--radius-md);
+  background: var(--chrome);
+  border: 1px solid var(--line-subtle);
+  color: var(--strong);
+  font-size: 0.9286rem;
+  font-weight: 500;
+  min-width: 0;
+}
+.project-appearance-form[data-project-color] .project-appearance-preview::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--project-color);
+}
+.project-appearance-preview > svg {
+  flex: none;
+  color: var(--project-color, var(--muted));
+  transition: color var(--duration-fast) var(--ease-out);
+}
+.project-appearance-preview > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-appearance-group {
   border: 0;
-  margin: 0 0 14px;
+  margin: 0;
   padding: 0;
 }
-.project-appearance-form legend {
-  margin-bottom: 8px;
-  font-weight: 600;
+.project-appearance-group legend {
+  margin-bottom: 10px;
+  padding: 0;
+  font-size: 0.8571rem;
+  font-weight: 500;
+  color: var(--muted);
 }
 .project-appearance-options {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 12px;
 }
 .project-appearance-options label {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  justify-content: center;
   cursor: pointer;
 }
 .project-appearance-options input {
@@ -2056,20 +2099,93 @@ svg {
   opacity: 0;
   cursor: pointer;
 }
-.project-appearance-options label:has(input:checked) {
-  border-color: var(--strong);
-  background: var(--accent-soft);
+.project-appearance-colors label {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
 }
-.project-appearance-options label:has(input:focus-visible) {
+.project-appearance-swatch {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--project-color, var(--paper));
+  color: var(--paper);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
+  transition: transform var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+}
+:root[data-theme="dark"] .project-appearance-swatch {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
+}
+.project-appearance-colors label[data-default="true"] .project-appearance-swatch {
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--muted) 42%, var(--line));
+}
+.project-appearance-colors label[data-default="true"] .project-appearance-swatch::after {
+  content: "";
+  width: 14px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--muted);
+  transform: rotate(-45deg);
+}
+.project-appearance-colors label:hover .project-appearance-swatch {
+  transform: scale(1.08);
+}
+.project-appearance-colors label:has(input:checked) .project-appearance-swatch {
+  box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--project-color, var(--strong));
+}
+.project-appearance-colors label[data-default="true"]:has(input:checked) .project-appearance-swatch {
+  box-shadow: inset 0 0 0 1.5px var(--strong), 0 0 0 2px var(--paper), 0 0 0 3.5px var(--strong);
+}
+.project-appearance-colors label:has(input:focus-visible) {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+.project-appearance-icons .project-appearance-options {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.project-appearance-icons label {
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  color: var(--muted);
+  transition: background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+.project-appearance-icons label:hover {
+  background: var(--chrome);
+  border-color: color-mix(in srgb, var(--ink) 16%, var(--line));
+  color: var(--strong);
+}
+.project-appearance-icons label:has(input:checked) {
+  border-color: color-mix(in srgb, var(--project-color, var(--strong)) 55%, var(--line));
+  background: color-mix(in srgb, var(--project-color, var(--strong)) 9%, var(--paper));
+  color: var(--project-color, var(--strong));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--project-color, var(--strong)) 16%, transparent);
+}
+.project-appearance-icons label:has(input:focus-visible) {
   outline: 2px solid var(--accent-ring);
   outline-offset: 1px;
 }
-.project-appearance-swatch {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--project-color, transparent);
-  border: 1px solid var(--line);
+.modal-footer .project-appearance-reset {
+  margin-inline-end: auto;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  padding-inline: 8px;
+}
+.modal-footer .project-appearance-reset:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--strong);
 }
 .project-heading > .icon-button {
   width: 26px;

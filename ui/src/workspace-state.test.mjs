@@ -5,8 +5,10 @@ import {
   mergeBrowserTabs,
   mergeTabs,
   orderedProjects,
+  persistProjectAppearances,
   projectAppearance,
   projectSaveOpens,
+  removeProjectAppearances,
   setProjectAppearance,
   sameState,
   shouldShowBrowserError,
@@ -37,6 +39,41 @@ test("project appearance keeps each project independent, rejects unknown values 
   assert.deepEqual(reset, { "/b": { color: "blue" } });
   assert.deepEqual(saved["/a"], { color: "red", icon: "code" }, "input is not mutated");
   assert.deepEqual(setProjectAppearance(null, "__proto__", { color: "red" }), {});
+});
+
+test("persistProjectAppearances updates only the target project against latest storage across two windows", () => {
+  const backing = new Map();
+  let writes = 0;
+  const storage = {
+    getItem: key => (backing.has(key) ? backing.get(key) : null),
+    setItem: (key, value) => { writes++; backing.set(key, value); },
+  };
+  const key = "cage-sidebar-project-appearance";
+  const scope = "/env";
+  // Window 1 saves blue for alpha; Window 2 has stale state and saves green for beta.
+  persistProjectAppearances(key, scope, current => setProjectAppearance(current, "/projects/alpha", { color: "blue" }), storage);
+  persistProjectAppearances(key, scope, current => setProjectAppearance(current, "/projects/beta", { color: "green" }), storage);
+  // Another scope is kept untouched.
+  persistProjectAppearances(key, "/other-env", current => setProjectAppearance(current, "/projects/gamma", { icon: "star" }), storage);
+  assert.deepEqual(JSON.parse(backing.get(key)), {
+    "/env": { "/projects/alpha": { color: "blue" }, "/projects/beta": { color: "green" } },
+    "/other-env": { "/projects/gamma": { icon: "star" } },
+  });
+  // Window 2 removes alpha without clobbering beta or /other-env.
+  persistProjectAppearances(key, scope, current => removeProjectAppearances(current, ["/projects/alpha"]), storage);
+  assert.deepEqual(JSON.parse(backing.get(key)), {
+    "/env": { "/projects/beta": { color: "green" } },
+    "/other-env": { "/projects/gamma": { icon: "star" } },
+  });
+  // Removing a project without saved appearance performs no unnecessary write.
+  const writesBefore = writes;
+  persistProjectAppearances(key, scope, current => removeProjectAppearances(current, ["/projects/missing"]), storage);
+  assert.equal(writes, writesBefore);
+  // Removing the last project in a scope cleans up the empty scope entry.
+  persistProjectAppearances(key, scope, current => removeProjectAppearances(current, ["/projects/beta"]), storage);
+  assert.deepEqual(JSON.parse(backing.get(key)), {
+    "/other-env": { "/projects/gamma": { icon: "star" } },
+  });
 });
 
 test("sameState compares nested JSON values structurally without false negatives", () => {

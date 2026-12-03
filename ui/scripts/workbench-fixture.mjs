@@ -25,9 +25,9 @@ export async function createWorkbench({
   );
   const browser = await engines[process.env.CAGE_TEST_BROWSER || "chromium"].launch({ headless: true, executablePath: process.env.CAGE_TEST_BROWSER_PATH, ...launchOptions });
   const context = await browser.newContext({ viewport, recordVideo, deviceScaleFactor });
-  const page = await context.newPage();
   const errors = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  context.on("page", (created) => created.on("pageerror", (error) => errors.push(error.message)));
+  const page = await context.newPage();
   const state = {
     appearance: structuredClone(defaultAppearance),
     codexAppearance: {
@@ -83,9 +83,9 @@ export async function createWorkbench({
     active: "",
     sequence: 0,
   };
-  await page.exposeFunction("chooseTestFolder", () => state.chosenFolder);
-  await page.exposeFunction("requestNativeForTest", async (body) => nativeRequest ? nativeRequest(body) : null);
-  await page.addInitScript(() => {
+  await context.exposeFunction("chooseTestFolder", () => state.chosenFolder);
+  await context.exposeFunction("requestNativeForTest", async (body) => nativeRequest ? nativeRequest(body) : null);
+  await context.addInitScript(() => {
     window.webkit = {
       messageHandlers: {
         cage: {
@@ -99,7 +99,7 @@ export async function createWorkbench({
       },
     };
   });
-  if (mockWebSockets) await page.routeWebSocket("**/api/**", (socket) => {
+  if (mockWebSockets) await context.routeWebSocket("**/api/**", (socket) => {
     if (socket.url().includes("/terminals/")) {
       state.terminalConnections++;
       socket.send(
@@ -109,7 +109,7 @@ export async function createWorkbench({
       );
     } else socket.close();
   });
-  await page.route("**/api/**", async (route) => {
+  await context.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace("/api", "");
     const body = request.headers()["content-type"]?.includes("application/json") ? request.postDataJSON() : undefined;

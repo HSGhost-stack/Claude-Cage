@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { BookOpen, FileCode2, Folder, FolderOpen, Sparkles, Star } from "lucide-react";
+import { BookOpen, Check, FileCode2, Folder, FolderOpen, Sparkles, Star } from "lucide-react";
 import { Modal } from "./modal";
 import { useTranslation } from "./interface-language.mjs";
 import { PROJECT_COLORS, PROJECT_ICONS, projectAppearance } from "./workspace-state.mjs";
@@ -22,21 +22,26 @@ function labels(tr) {
 
 function Choices({ name, legend, options, value, text, onChange, autoFocus, render }) {
   return (
-    <fieldset>
+    <fieldset className={`project-appearance-group project-appearance-${name}s`}>
       <legend>{legend}</legend>
       <div className="project-appearance-options">
         {["", ...options].map(option => (
-          <label key={option || "default"} data-project-color={name === "color" && option ? option : undefined}>
+          <label
+            key={option || "default"}
+            title={text[option]}
+            data-project-color={name === "color" && option ? option : undefined}
+            data-default={!option ? "true" : undefined}
+          >
             <input
               type="radio"
               name={`project-${name}`}
               value={option}
+              aria-label={text[option]}
               checked={value === option}
               autoFocus={autoFocus && value === option}
               onChange={() => onChange(option)}
             />
-            {render(option)}
-            <span>{text[option]}</span>
+            {render(option, value === option)}
           </label>
         ))}
       </div>
@@ -54,8 +59,14 @@ export function ProjectAppearanceDialog({ project, saved, path, onSave, onClose 
       onClose={onClose}
       footer={
         <>
-          <button type="button" onClick={() => setValue({ color: "", icon: "" })}
-            disabled={!value.color && !value.icon}>{tr("恢复默认")}</button>
+          <button
+            type="button"
+            className="project-appearance-reset"
+            onClick={() => setValue({ color: "", icon: "" })}
+            disabled={!value.color && !value.icon}
+          >
+            {tr("恢复默认")}
+          </button>
           <button type="button" onClick={onClose}>{tr("取消")}</button>
           <button className="primary" type="submit" form="project-appearance">{tr("保存")}</button>
         </>
@@ -63,14 +74,18 @@ export function ProjectAppearanceDialog({ project, saved, path, onSave, onClose 
     >
       <form
         id="project-appearance"
-        className="modal-body project-form project-appearance-form"
+        className="modal-body project-appearance-form"
         aria-label={project}
+        data-project-color={value.color || undefined}
         onSubmit={event => {
           event.preventDefault();
           onSave(value);
         }}
       >
-        <p className="save-note">{tr("仅改变侧栏中的显示，不会修改文件夹名称或系统设置")}</p>
+        <div className="project-appearance-preview" aria-hidden="true">
+          <ProjectIcon icon={value.icon} size={16} />
+          <span>{project}</span>
+        </div>
         <Choices
           name="color"
           legend={tr("颜色")}
@@ -79,7 +94,11 @@ export function ProjectAppearanceDialog({ project, saved, path, onSave, onClose 
           text={text.color}
           autoFocus
           onChange={color => setValue(current => ({ ...current, color }))}
-          render={() => <i className="project-appearance-swatch" aria-hidden="true" />}
+          render={(option, selected) => (
+            <span className="project-appearance-swatch" aria-hidden="true">
+              {selected && option && <Check size={13} strokeWidth={2.75} />}
+            </span>
+          )}
         />
         <Choices
           name="icon"
@@ -88,7 +107,7 @@ export function ProjectAppearanceDialog({ project, saved, path, onSave, onClose 
           value={value.icon}
           text={text.icon}
           onChange={icon => setValue(current => ({ ...current, icon }))}
-          render={option => <ProjectIcon icon={option} size={15} />}
+          render={option => <ProjectIcon icon={option} size={17} />}
         />
       </form>
     </Modal>

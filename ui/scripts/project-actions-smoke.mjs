@@ -17,9 +17,9 @@ try {
       url,
       clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform, connection: { state: "disconnected" } },
     });
-    const { browser, page, state, errors } = fixture;
+    const { browser, context, page, state, errors } = fixture;
     try {
-      await page.addInitScript(value => Object.defineProperty(navigator, "platform", { value }), navigatorPlatform);
+      await context.addInitScript(value => Object.defineProperty(navigator, "platform", { value }), navigatorPlatform);
       const projectA = "/projects/alpha";
       const projectB = "/projects/beta";
       Object.assign(state.status, { ready: true, vm_running: true, projects: [projectA, projectB], workspace: projectA });
@@ -57,14 +57,14 @@ try {
         [projectB, projectA],
       );
       assert.equal(await page.locator(`[data-sidebar-project="${projectB}"]`).getAttribute("data-project-pinned"), "true");
-      // Appearance: cancel keeps the default, each project saves its own marker, reload keeps it, restore default clears it.
+      // Appearance: cancel keeps the default, two windows save independent markers without overwriting each other, reload keeps both, restore default clears one.
       const alphaSection = page.locator(`[data-sidebar-project="${projectA}"]`);
       const betaSection = page.locator(`[data-sidebar-project="${projectB}"]`);
       const marker = async section => [await section.getAttribute("data-project-color"), await section.getAttribute("data-project-icon")];
-      const openAppearance = async name => {
-        await page.getByRole("button", { name: `${name} 的操作`, exact: true }).click();
-        await page.getByRole("menu", { name: `${name} 的操作`, exact: true }).getByRole("menuitem", { name: "外观", exact: true }).click();
-        const dialog = page.getByRole("dialog", { name: "项目外观", exact: true });
+      const openAppearance = async (name, target = page) => {
+        await target.getByRole("button", { name: `${name} 的操作`, exact: true }).click();
+        await target.getByRole("menu", { name: `${name} 的操作`, exact: true }).getByRole("menuitem", { name: "外观", exact: true }).click();
+        const dialog = target.getByRole("dialog", { name: "项目外观", exact: true });
         await dialog.waitFor();
         return dialog;
       };
@@ -73,6 +73,9 @@ try {
       await appearance.getByRole("button", { name: "取消", exact: true }).click();
       await appearance.waitFor({ state: "detached" });
       assert.deepEqual(await marker(alphaSection), [null, null]);
+      const secondPage = await context.newPage();
+      await secondPage.goto(url);
+      await secondPage.getByRole("region", { name: "项目 beta", exact: true }).waitFor();
       appearance = await openAppearance("alpha");
       // Focus starts on the selected colour; arrow keys move within the native radio group.
       assert.equal(await appearance.getByRole("radio", { name: "蓝色", exact: true }).isChecked(), false);
@@ -84,9 +87,11 @@ try {
       assert.deepEqual(await marker(alphaSection), ["blue", "code"]);
       assert.deepEqual(await marker(betaSection), [null, null]);
       await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "alpha 的操作");
-      appearance = await openAppearance("beta");
+      // Window 2 saves beta's colour in the same browser context; alpha's marker must survive reload.
+      appearance = await openAppearance("beta", secondPage);
       await appearance.getByRole("radio", { name: "绿色", exact: true }).check();
       await appearance.getByRole("button", { name: "保存", exact: true }).click();
+      await appearance.waitFor({ state: "detached" });
       await page.reload();
       await page.getByRole("region", { name: "项目 beta", exact: true }).waitFor();
       assert.deepEqual(await marker(alphaSection), ["blue", "code"]);
@@ -131,11 +136,25 @@ try {
       await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
       await page.getByRole("button", { name: "关闭 文件 · alpha", exact: true }).click();
       await page.getByRole("dialog").getByRole("button", { name: "关闭编辑器", exact: true }).click();
-      await page.getByRole("button", { name: "alpha 的操作", exact: true }).click();
-      await page.getByRole("menuitem", { name: "移除项目", exact: true }).click();
-      removeDialog = page.getByRole("dialog", { name: "移除项目", exact: true });
+      // Window 1 sets alpha's colour, then Window 2 removes alpha: alpha's stored marker is cleared while beta's green survives.
+      appearance = await openAppearance("alpha");
+      await appearance.getByRole("radio", { name: "紫色", exact: true }).check();
+      await appearance.getByRole("button", { name: "保存", exact: true }).click();
+      await appearance.waitFor({ state: "detached" });
+      await secondPage.getByRole("button", { name: "alpha 的操作", exact: true }).click();
+      await secondPage.getByRole("menuitem", { name: "移除项目", exact: true }).click();
+      removeDialog = secondPage.getByRole("dialog", { name: "移除项目", exact: true });
       await removeDialog.getByRole("button", { name: "确认移除项目", exact: true }).click();
-      await page.getByRole("region", { name: "项目 alpha", exact: true }).waitFor({ state: "detached" });
+      await secondPage.getByRole("region", { name: "项目 alpha", exact: true }).waitFor({ state: "detached" });
+      await secondPage.close();
+      await page.reload();
+      await page.getByRole("region", { name: "项目 beta", exact: true }).waitFor();
+      assert.equal(await page.getByRole("region", { name: "项目 alpha", exact: true }).count(), 0);
+      assert.deepEqual(await marker(betaSection), ["green", null]);
+      const storedAppearances = await page.evaluate(() => JSON.parse(localStorage.getItem("cage-sidebar-project-appearance") || "{}"));
+      const scopedAppearances = storedAppearances[state.status.environment_directory] || {};
+      assert.equal(Object.hasOwn(scopedAppearances, projectA), false);
+      assert.deepEqual(scopedAppearances[projectB], { color: "green" });
       await page.getByRole("button", { name: "在 beta 新建终端" }).click();
       await page.getByRole("menuitem", { name: "普通终端" }).click();
       await page.getByRole("tab", { name: "终端 1" }).waitFor();

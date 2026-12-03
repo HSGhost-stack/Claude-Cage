@@ -84,6 +84,40 @@ export function setProjectAppearance(saved, path, { color = "", icon = "" } = {}
   return next;
 }
 
+export function removeProjectAppearances(saved, paths = []) {
+  const base = saved && typeof saved === "object" && !Array.isArray(saved) ? { ...saved } : {};
+  return paths.reduce((next, path) => setProjectAppearance(next, path), base);
+}
+
+export function normalizeProjectAppearanceStore(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+export function updateProjectAppearances(allSaved, scope, updater) {
+  const root = { ...normalizeProjectAppearanceStore(allSaved) };
+  if (typeof scope !== "string" || !scope || scope === "__proto__") return root;
+  const current = Object.hasOwn(root, scope) ? normalizeProjectAppearanceStore(root[scope]) : {};
+  const updated = normalizeProjectAppearanceStore(updater(current));
+  if (Object.keys(updated).length === 0) delete root[scope];
+  else root[scope] = updated;
+  return root;
+}
+
+export function persistProjectAppearances(storageKey, scope, updater, storage = globalThis.localStorage) {
+  const raw = storage.getItem(storageKey);
+  let latest = {};
+  if (raw !== null) {
+    try {
+      latest = normalizeProjectAppearanceStore(JSON.parse(raw));
+    } catch {
+      latest = {};
+    }
+  }
+  const next = updateProjectAppearances(latest, scope, updater);
+  if (!sameState(latest, next)) storage.setItem(storageKey, JSON.stringify(next));
+  return next;
+}
+
 // /projects/save already connects every folder; opening after a sidebar edit
 // would only switch the active project away from the user's current work.
 export function projectSaveOpens(mode, editing) {

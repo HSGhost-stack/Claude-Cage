@@ -14,7 +14,7 @@ keywords: 项目 Claude Code 主机终端 CLI cage start cage login cage up cage
 第一个文件夹是默认工作目录。新建终端与 Claude 会话从默认文件夹启动，Claude 同时获得其余绑定文件夹的读写权限。不同文件夹的 Git 仓库仍分别管理，修改和删除会直接影响本机原文件，请使用版本控制或备份。项目内的 `.git` 可读写，可直接在 Cage 中暂存、提交和切换分支。
 
 <figure class="doc-screenshot">
-  <img src="../../www/public/docs/screenshots/project-appearance.jpg" alt="项目外观对话框中选中了蓝色和代码图标" width="500" height="392" loading="lazy">
+  <img src="../../www/public/docs/screenshots/project-appearance.jpg" alt="项目外观对话框中选中了蓝色和代码图标" width="372" height="367" loading="lazy">
 </figure>
 
 在项目选择窗口选中项目，点击“编辑名称与文件夹…”可重命名、添加或解绑文件夹。默认文件夹用于关联已有会话历史，需保留。修改绑定后，新建或重新打开 Claude 会话生效；解绑前请保存文件，关闭整个项目的终端、运行中会话和编辑器。文件夹解绑只解除共享，原文件与历史保留。
