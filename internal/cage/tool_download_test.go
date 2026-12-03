@@ -239,13 +239,9 @@ func TestGuestServiceEntrypointsIncludeToolDownloader(t *testing.T) {
 	skipGuestScriptOnWindows(t)
 	for name, script := range map[string]string{"first-install": GuestSetup, "start-and-sync": DefaultConfig().StartScript()} {
 		t.Run(name, func(t *testing.T) {
-			_, functions, ok := strings.Cut(script, "\nCAGE_WAIT_SERVICES\n")
-			if !ok {
-				t.Fatal("service entry missing")
-			}
-			functions, _, ok = strings.Cut(functions, "sudo tee /usr/local/lib/tailnet-client.mjs")
-			if !ok {
-				t.Fatal("service function boundary missing")
+			functions := toolInstallFunctions()
+			if !strings.Contains(script, "\n"+functions+"\n") {
+				t.Fatal("service entry missing tool download functions")
 			}
 			dir := t.TempDir()
 			curl := `#!/bin/sh
