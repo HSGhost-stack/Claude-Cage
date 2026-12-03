@@ -19,12 +19,16 @@ mkvenv = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mkvenv)
 
 UNRESOLVABLE = r"C:\cage-issue-1397-unresolvable"
+UNRESOLVABLE_PATH = Path(UNRESOLVABLE)
 ENTRIES = ["relative\\tools", "C:\\\u00dcn\u00efcode tools", UNRESOLVABLE, "C:\\Windows", "C:\\Windows", ""]
 real_resolve = Path.resolve
 
 
 def resolve(self, *args, **kwargs):
-    if os.fspath(self) == UNRESOLVABLE:
+    # Compare Path objects, not os.fspath() strings: on Windows Path
+    # normalizes separators (r"C:\x" -> "C:/x"), so a raw-string check
+    # against UNRESOLVABLE never matches and no OSError is raised.
+    if self == UNRESOLVABLE_PATH:
         raise OSError(22, "Simulated unresolvable PATH entry", os.fspath(self), 649)
     return real_resolve(self, *args, **kwargs)
 
