@@ -309,7 +309,7 @@ class Downloads:
         if fcntl is None:
             return
         try:
-            lock_dir = self.home_dir / '.local/share/cage/desktop-downloads'
+            lock_dir = self.home_dir / '.local/share/workbench/desktop-downloads'
             lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             lock_path = lock_dir / '.downloads-watch.lock'
             lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
@@ -577,7 +577,7 @@ class Downloads:
 
 
 def downloads_directory(runtime=None):
-    base = Path.home() / '.local/share/cage/desktop-downloads'
+    base = Path.home() / '.local/share/workbench/desktop-downloads'
     if runtime:
         name = Path(runtime).name
         if re.fullmatch(r'desktop-[a-f0-9]{24}', name):
@@ -586,7 +586,7 @@ def downloads_directory(runtime=None):
 
 
 def create_downloads(runtime=None):
-    helper = SourceFileLoader('cage_download_copy', '/usr/local/bin/cage-save-download').load_module()
-    with open('/etc/claude-cage/desktop-downloads.json') as config:
+    helper = SourceFileLoader('cage_download_copy', '/usr/local/libexec/save-download').load_module()
+    with open('/etc/workbench/desktop-downloads.json') as config:
         workspace = json.load(config)['workspace']
     return Downloads(downloads_directory(runtime), workspace, helper.copy_to_workspace, watch_user_downloads=True)

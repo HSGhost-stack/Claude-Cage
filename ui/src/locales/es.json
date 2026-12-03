@@ -3970,5 +3970,9 @@
   "代码": "Código",
   "文档": "Documentos",
   "实验": "Experimento",
-  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "La carpeta de almacenamiento del entorno ya no existe. Elige una carpeta local que todavía exista y vuelve a iniciar."
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "La carpeta de almacenamiento del entorno ya no existe. Elige una carpeta local que todavía exista y vuelve a iniciar.",
+  "设备已改名": "Dispositivo renombrado",
+  "这台设备在 Tailscale 中的名称已从 {0} 改为 {1}。如果你在 Tailscale 管理后台手动改过名称，以管理后台为准。": "El nombre de este dispositivo en Tailscale cambió de {0} a {1}. Si lo cambiaste manualmente en la consola de administración de Tailscale, prevalece el nombre de la consola.",
+  "新名称": "nuevo nombre",
+  "知道了": "Entendido"
 }

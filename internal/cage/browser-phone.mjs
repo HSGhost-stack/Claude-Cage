@@ -216,7 +216,7 @@ async function saveLanguage(profile, language) {
 
 export class PhoneBrowser {
   constructor({ binary = "/usr/bin/chromium", directory = "/home/cage-browser/phone-profiles",
-                language = process.env.CAGE_LANGUAGE || "en-US", connect, pipeFactory,
+                language = process.env.BROWSER_LANG || "en-US", connect, pipeFactory,
                 xserver = process.platform === "linux" ? "/usr/bin/Xtigervnc" : "",
                 displayFactory, maxSessions = maxPhoneBrowsers } = {}) {
     this.binary = binary;

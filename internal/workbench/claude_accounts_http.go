@@ -250,7 +250,7 @@ func (s *Server) discardUnusedClaudeProfile(ctx context.Context, guestID string)
 			return
 		}
 		discard = func(ctx context.Context, id string) error {
-			_, err := s.guest(ctx, "exec /usr/local/bin/cage-claude-account discard-login "+id)
+			_, err := s.guest(ctx, "exec /usr/local/libexec/claude-account discard-login "+id)
 			return err
 		}
 	}
@@ -718,5 +718,5 @@ func (s *Server) recoverClaudeLogin(ctx context.Context, accountID, target, sour
 	if !validClaudeID(target) || !validClaudeID(source) || len(subject) != 64 || strings.Trim(subject, "0123456789abcdef") != "" {
 		return claudeGuestSnapshot{}, errors.New("Claude 登录恢复参数无效")
 	}
-	return s.readClaudeGuestReport(ctx, target, "exec /usr/local/bin/cage-claude-account recover-login "+target+" "+source+" "+subject)
+	return s.readClaudeGuestReport(ctx, target, "exec /usr/local/libexec/claude-account recover-login "+target+" "+source+" "+subject)
 }

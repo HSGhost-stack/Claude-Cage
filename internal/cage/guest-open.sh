@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-login="${CAGE_CLAUDE_LOGIN:-}"
+login="${LOGIN_ID:-}"
 route=""
 account=""
 while [ "$#" -ge 3 ]; do
@@ -33,7 +33,7 @@ browser_request() {
 send_browser_request() {
   printf '%s' "${2:-}" | browser_request --input-type=module -e '
 import {readFileSync} from "node:fs";
-const {token}=JSON.parse(readFileSync("/etc/claude-cage/browser-control.json","utf8"));
+const {token}=JSON.parse(readFileSync("/etc/workbench/browser-control.json","utf8"));
 const response=await fetch("http://127.0.0.1:18500"+process.argv[1],{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({url:readFileSync(0,"utf8"),login:process.argv[2],route:process.argv[3] || undefined,account:process.argv[4] || undefined})});
 if(!response.ok){console.error(await response.text().catch(()=>""));process.exit(1);}
 ' "$1" "${3:-}" "${4:-}" "${5:-}"
@@ -100,7 +100,7 @@ case "${1:-}" in
     exec sudo -n -H -u cage /usr/local/bin/tailnet --browser-return
     ;;
   claude://*)
-    sudo -u cage /usr/local/bin/cage-claude-open "$1"
+    sudo -u cage /usr/local/libexec/claude-desktop-open "$1"
     # Publish focus only after the running application accepted the handoff.
     # The browser service never receives the login URL or its credentials.
     set -- /desktop-focus
@@ -109,13 +109,13 @@ case "${1:-}" in
     # Claude Desktop on Linux links its "Update available" button to the Linux
     # update docs. Route that click to Cage's in-app updater when connected,
     # and fall back to opening the documentation page if signaling fails.
-    if [ -z "$route$account$login" ] && [ "${XDG_RUNTIME_DIR:-}" = /run/cage-desktop ] && is_claude_desktop_update_url "$1"; then
+    if [ -z "$route$account$login" ] && [ "${XDG_RUNTIME_DIR:-}" -ef /run/desktop-session ] && is_claude_desktop_update_url "$1"; then
       update_mode=shared
       if [ -s "$XDG_RUNTIME_DIR/account-scope" ]; then
         read -r _ update_mode _ < "$XDG_RUNTIME_DIR/account-scope" || :
       fi
       if [ "$update_mode" = node ] || [ "$update_mode" = dedicated ]; then
-        if sudo -n nsenter --net=/proc/1/ns/net setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups /usr/local/bin/cage-open --desktop-update 2>/dev/null; then
+        if sudo -n nsenter --net=/proc/1/ns/net setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups /usr/local/bin/xdg-open --desktop-update 2>/dev/null; then
           exit 0
         fi
       elif send_browser_request /desktop-update "" "" "" "" 2>/dev/null; then
@@ -155,12 +155,12 @@ case "${1:-}" in
         fi
         ;;
     esac
-    exec /usr/local/bin/cage-desktop-files --open "$1"
+    exec /usr/local/libexec/desktop-files --open "$1"
     ;;
   *)
     # File operations belong to the desktop session, never the browser control
     # token. The host resolves them only within Cage project directories.
-    exec /usr/local/bin/cage-desktop-files --open "${1:-}"
+    exec /usr/local/libexec/desktop-files --open "${1:-}"
     ;;
 esac
 send_browser_request "$1" "${2:-}" "${3:-}" "$route" "$account"

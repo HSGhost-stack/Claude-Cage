@@ -138,6 +138,7 @@ systemd-notify() { touch "$TEST_READY"; }
 claude-desktop() { ` + appBody + `; }
 `
 			script := strings.ReplaceAll(sessionScript, "/usr/bin/python3", "python3")
+			script = strings.ReplaceAll(script, "/usr/local/libexec/display-governor", filepath.Join(dir, "missing-governor"))
 			// The shared start helper the guest installs next to the session.
 			helper, err := filepath.Abs(filepath.Join("..", "cage", "desktop-start.sh"))
 			if err != nil {

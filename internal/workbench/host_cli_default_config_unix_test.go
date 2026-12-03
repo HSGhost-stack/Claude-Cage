@@ -28,7 +28,7 @@ func TestCLIKeepsDefaultConfigAfterShellArchivesLogin(t *testing.T) {
 	}
 	var archived atomic.Value
 	mobileTestSSHRewrite(t, s, t.TempDir(), []string{"PATH=/usr/bin:/bin"}, func(command string) string {
-		if strings.Contains(command, "cage-claude-account archive-login ") {
+		if strings.Contains(command, "claude-account archive-login ") {
 			archived.Store(command)
 			return `printf '%s' '{"logged_in":true,"email":"` + email + `","organization":"` + org + `"}'`
 		}

@@ -145,7 +145,7 @@ cage_cache_claude() (
   checksum="$(printf '%s' "${integrity#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n')"
   [[ "$checksum" =~ ^[0-9a-f]{128}$ ]]
   url="$(printf '%s' "$metadata" | jq -er '.tarball | select(startswith("https://registry.npmjs.org/"))')"
-  cache="$HOME/.cache/cage/downloads/$checksum"
+  cache="$HOME/.cache/tool-downloads/$checksum"
   mkdir -p "$cache"
   exec 9>"$cache/lock"
   flock -w 60 9
@@ -203,8 +203,8 @@ cage_configure_claude_npm_prefix() {
 cage_install_tool() (
   set -euo pipefail
   if [ "$1" = claude ]; then
-    mkdir -p -m 700 "$HOME/.cache/cage/claude-install"
-    exec 8<"$HOME/.cache/cage/claude-install"
+    mkdir -p -m 700 "$HOME/.cache/workbench/claude-install"
+    exec 8<"$HOME/.cache/workbench/claude-install"
     flock 8
     # Keep the lock in this supervisor. Neither npm nor its descendants may
     # retain it after the synchronous install step finishes.
@@ -277,7 +277,7 @@ cage_install_tool_package() {
     fi
     exit 0
   fi
-  local cache="$HOME/.cache/cage/downloads/$checksum"
+  local cache="$HOME/.cache/tool-downloads/$checksum"
   mkdir -p "$cache"
   # First setup and maintenance can both reach this helper in a Linux guest.
   exec 9>"$cache/lock"

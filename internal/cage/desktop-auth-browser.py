@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 LANG_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
 POSIX_LOCALE_RE = re.compile(r"^([A-Za-z]{2,3})_([A-Za-z]{2,3})(?:\.[^@\s]+)?(?:@[^\s]+)?$")
 DESKTOP_UPDATE_LOCALE_RE = re.compile(r"^[A-Za-z0-9-]+$")
-DESKTOP_UPDATE_OPENER = "/usr/local/bin/cage-open"
+DESKTOP_UPDATE_OPENER = "/usr/local/bin/xdg-open"
 
 
 def claude_desktop_update(url):
@@ -78,7 +78,7 @@ def read_env_file_language(path):
     try:
         for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
             key, sep, val = line.partition("=")
-            if sep and key.strip() == "CAGE_LANGUAGE":
+            if sep and key.strip() == "BROWSER_LANG":
                 lang = valid_language(val.strip().strip("'\""))
                 if lang:
                     return lang
@@ -87,7 +87,7 @@ def read_env_file_language(path):
     return ""
 
 
-def resolve_language(env=None, runtime_dir="", env_file="/etc/claude-cage/environment"):
+def resolve_language(env=None, runtime_dir="", env_file="/etc/workbench/browser.env"):
     env = os.environ if env is None else env
     runtime_dir = runtime_dir or env.get("XDG_RUNTIME_DIR", "")
     if runtime_dir:
@@ -98,7 +98,7 @@ def resolve_language(env=None, runtime_dir="", env_file="/etc/claude-cage/enviro
         except OSError:
             pass
     for candidate in (
-        valid_language(env.get("CAGE_LANGUAGE", "")),
+        valid_language(env.get("BROWSER_LANG", "")),
         read_env_file_language(env_file),
         language_from_locale(env.get("LC_ALL", "")),
         language_from_locale(env.get("LANG", "")),
@@ -345,7 +345,7 @@ def main(address):
     regular = Path.home() / ".config/chromium"
     if Path(temporary, "account-browser").is_file():
         return send_account_address(Path(temporary, "account-browser.sock"), address)
-    if not sign_in(url) or Path("/etc/claude-cage/login-browser-mode").exists():
+    if not sign_in(url) or Path("/etc/workbench/login-browser-mode").exists():
         try:
             save_language_prefs(regular, lang)
         except OSError:

@@ -25,7 +25,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
-const guestHelper = "/usr/local/lib/cage-runtime"
+const guestHelper = "/usr/local/lib/container-runtime"
 
 type networkRecord struct {
 	ContainerID     string `json:"container_id"`

@@ -404,8 +404,8 @@ func TestLinuxAccountDesktopDeleteScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(logged), "stop cage-claude-desktop.service") || !strings.Contains(string(logged), "reset-failed cage-claude-desktop.service") {
-		t.Fatalf("expected cage-claude-desktop.service stop and reset-failed, got:\n%s", logged)
+	if !strings.Contains(string(logged), "stop desktop-session.service") || !strings.Contains(string(logged), "reset-failed desktop-session.service") {
+		t.Fatalf("expected desktop-session.service stop and reset-failed, got:\n%s", logged)
 	}
 }
 
@@ -418,14 +418,14 @@ func TestLinuxAccountDesktopScriptWiresPortalAndIsolatedInput(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"/usr/local/bin/cage-desktop-files --open",
-		"/usr/local/bin/cage-desktop-files &",
+		"/usr/local/libexec/desktop-files --open",
+		"/usr/local/libexec/desktop-files &",
 		"export GTK_USE_PORTAL=1",
 		"--xdg-portal-required-version=3",
-		"/usr/local/bin/cage-input-session",
+		"/usr/local/libexec/input-session",
 		"--property=PrivateTmp=yes",
-		"--property=EnvironmentFile=-/etc/claude-cage/environment",
-		// Not TZ= or CAGE_LANGUAGE= on the unit: the environment file's
+		"--property=EnvironmentFile=-/etc/workbench/environment",
+		// Not TZ= or BROWSER_LANG= on the unit: the environment file's
 		// values would win over them.
 		"--property=Environment=account_tz=${CAGE_ACCOUNT_TZ}",
 		"--property=Environment=account_language=${CAGE_ACCOUNT_LANGUAGE}",
@@ -433,14 +433,14 @@ func TestLinuxAccountDesktopScriptWiresPortalAndIsolatedInput(t *testing.T) {
 		"client_runtime=(/usr/bin/python3 -I /usr/local/bin/client_runtime.py)",
 		`${client_runtime[@]+"${client_runtime[@]}"} claude-desktop`,
 		"browser-language",
-		"unset CAGE_LANGUAGE",
+		"unset browser_lang",
 		"dbus-update-activation-environment DISPLAY XAUTHORITY HOME XDG_RUNTIME_DIR TZ LANG LC_ALL",
 		`--lang=${desktop_lang}`,
 		// The viewer's density reaches the instance through its settings manager.
 		`printf '%s\n' "$!" > "$XDG_RUNTIME_DIR/xsettings.pid"`,
 		`"$XDG_RUNTIME_DIR/base-display-scale"`,
 		`"$XDG_RUNTIME_DIR/xsettings.fixed"`,
-		`/usr/local/bin/cage-display-governor &`,
+		`/usr/local/libexec/display-governor &`,
 		`Gtk/EnableAnimations 0`,
 	} {
 		if !strings.Contains(linuxAccountDesktop, want) {
@@ -579,7 +579,7 @@ func TestRestoreDefaultArchivesOnlyLegacyGUIData(t *testing.T) {
 	}
 	home := t.TempDir()
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\n[ \"$*\" = 'systemctl stop cage-claude-desktop.service' ]\n"), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\n[ \"$*\" = 'systemctl stop desktop-session.service' ]\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	moved := []string{".config/Claude/file", ".cache/Claude/file", ".local/share/Claude/file"}
@@ -598,7 +598,7 @@ func TestRestoreDefaultArchivesOnlyLegacyGUIData(t *testing.T) {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, output)
 	}
-	archives, err := filepath.Glob(filepath.Join(home, ".local/share/cage/desktop-archives/default-*"))
+	archives, err := filepath.Glob(filepath.Join(home, ".local/share/workbench/desktop-archives/default-*"))
 	if err != nil || len(archives) != 1 {
 		t.Fatalf("archives %v, %v", archives, err)
 	}

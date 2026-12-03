@@ -147,22 +147,22 @@ func TestIdleDebianServicesStartOnFirstConnection(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ssh", "-F", config, "-o", "BatchMode=yes", "-T", target, "sh", "-se")
 	cmd.Stdin = strings.NewReader(`
-browser_start=$(systemctl show -p ExecMainStartTimestampMonotonic --value cage-browser.service)
+browser_start=$(systemctl show -p ExecMainStartTimestampMonotonic --value browser-session.service)
 test "$browser_start" -gt 0
-for unit in cage-editor cage-webvnc cage-audio; do
+for unit in code-editor browser-web-viewer audio-output; do
   systemctl is-active --quiet "$unit.socket"
   listener_start=$(systemctl show -p ActiveEnterTimestampMonotonic --value "$unit.socket")
   if test "$listener_start" -gt "$browser_start"; then echo "$unit listener was late for restored browser tabs"; exit 1; fi
   test "$(systemctl show -p ActiveState --value "$unit.service")" = inactive
 done
 curl --noproxy '*' -fSs --max-time 20 http://127.0.0.1:18080/healthz >/dev/null
-systemctl is-active --quiet cage-editor.service
-test "$(systemctl show -p ActiveState --value cage-webvnc.service)" = inactive
-test "$(systemctl show -p ActiveState --value cage-audio.service)" = inactive
+systemctl is-active --quiet code-editor.service
+test "$(systemctl show -p ActiveState --value browser-web-viewer.service)" = inactive
+test "$(systemctl show -p ActiveState --value audio-output.service)" = inactive
 curl --noproxy '*' -fSs --max-time 10 http://127.0.0.1:16080/vnc.html >/dev/null
-systemctl is-active --quiet cage-webvnc.service
-test "$(systemctl show -p ActiveState --value cage-audio.service)" = inactive
-timeout 10 pactl --server=unix:/run/cage-audio/native list short sinks | grep -q .
+systemctl is-active --quiet browser-web-viewer.service
+test "$(systemctl show -p ActiveState --value audio-output.service)" = inactive
+timeout 10 pactl --server=unix:/run/audio-output/native list short sinks | grep -q .
 `)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("idle guest activation failed: %v\n%s", err, output)

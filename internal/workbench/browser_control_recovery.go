@@ -57,7 +57,7 @@ func (s *Server) recoverBrowserControl() error {
 func (s *Server) restartGuestBrowser(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	_, err := s.guest(ctx, "sudo -n systemctl restart cage-browser.service")
+	_, err := s.guest(ctx, "sudo -n systemctl restart browser-session.service")
 	return err
 }
 

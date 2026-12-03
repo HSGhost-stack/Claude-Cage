@@ -77,7 +77,7 @@ func TestAccountDesktopResizeScriptReachesTheInstanceDisplay(t *testing.T) {
 	if output, err := resize("2"); err != nil || output != "" || read(filepath.Join(run, "xsettings.conf")) != "" {
 		t.Fatalf("fixed density changed: %q %v", output, err)
 	}
-	if modes := read(filepath.Join(root, "modes")); !strings.Contains(modes, ":3 "+run+"/Xauthority --output VNC-0 --mode cage-1000x800") {
+	if modes := read(filepath.Join(root, "modes")); !strings.Contains(modes, ":3 "+run+"/Xauthority --output VNC-0 --mode mode-1000x800") {
 		t.Fatalf("size not applied on the instance display: %q", modes)
 	}
 	if entered := read(filepath.Join(root, "sudo")); !strings.HasPrefix(entered, "-n nsenter --target 4242 --mount --net --setuid ") {

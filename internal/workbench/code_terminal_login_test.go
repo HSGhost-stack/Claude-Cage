@@ -38,7 +38,7 @@ func TestCodeLoginReturnsToEachInitiatingTerminal(t *testing.T) {
 		return nil
 	}
 	mobileTestSSHRewrite(t, s, home, []string{"HOME=" + home, "PATH=/usr/bin:/bin"}, func(command string) string {
-		if strings.Contains(command, "cage-claude-account login") {
+		if strings.Contains(command, "claude-account login") {
 			return "read confirmation"
 		}
 		if strings.Contains(command, "exec bash -i") {
@@ -108,7 +108,7 @@ func TestAbandonedCodeLoginDiscardsItsUnusedProfile(t *testing.T) {
 		return nil
 	}
 	mobileTestSSHRewrite(t, s, home, []string{"HOME=" + home, "PATH=/usr/bin:/bin"}, func(command string) string {
-		if strings.Contains(command, "cage-claude-account login") {
+		if strings.Contains(command, "claude-account login") {
 			return "read confirmation"
 		}
 		return "echo '{}'"

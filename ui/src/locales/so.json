@@ -3970,5 +3970,9 @@
   "代码": "Koodh",
   "文档": "Dukumentiyo",
   "实验": "Tijaabo",
-  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Gal-buugga kaydinta deegaanka ma jiro. Dooro gal ku yaal oo weli jira, ka dibna dib u bilow."
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Gal-buugga kaydinta deegaanka ma jiro. Dooro gal ku yaal oo weli jira, ka dibna dib u bilow.",
+  "设备已改名": "Magaca qalabka waa la beddelay",
+  "这台设备在 Tailscale 中的名称已从 {0} 改为 {1}。如果你在 Tailscale 管理后台手动改过名称，以管理后台为准。": "Magaca qalabkan ee Tailscale waxaa laga beddelay {0} loona beddelay {1}. Haddii aad gacanta kaga beddeshay xaruunta maamulka Tailscale, magaca halkaas ku yaalla ayaa shaqaynaya.",
+  "新名称": "magac cusub",
+  "知道了": "Waan fahmay"
 }

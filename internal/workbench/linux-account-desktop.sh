@@ -10,7 +10,7 @@ action=${5:-start}
 if [[ $id == default && $action == restore-default ]]; then
   # Archive only the original Electron profile. Account-specific Desktop
   # homes, Claude Code data and the user's keyrings are separate.
-  if systemctl cat cage-claude-desktop.service >/dev/null 2>&1; then sudo systemctl stop cage-claude-desktop.service; fi
+  if systemctl cat desktop-session.service >/dev/null 2>&1; then sudo systemctl stop desktop-session.service; fi
   python3 - <<'PYRESTORE'
 import os
 import tempfile
@@ -21,7 +21,10 @@ present = [path for path in profiles if os.path.lexists(path)]
 if present:
     if any(source.parent.resolve() != source.parent for source in present):
         raise OSError("Refusing to archive through a linked profile parent")
-    archives = home / ".local/share/cage/desktop-archives"
+    data = home / ".local/share/workbench"
+    if not os.path.lexists(data) and (home / ".local/share/cage").is_dir():
+        data = home / ".local/share/cage"
+    archives = data / "desktop-archives"
     if archives.resolve() != archives:
         raise OSError("Refusing to archive through a linked destination")
     archives.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -41,16 +44,16 @@ PYRESTORE
   exit 0
 fi
 if [[ $id == default && $scope == delete ]]; then
-  state=$(systemctl show --property=ActiveState --value cage-claude-desktop.service 2>/dev/null || :)
+  state=$(systemctl show --property=ActiveState --value desktop-session.service 2>/dev/null || :)
   if [[ $state != "" && $state != inactive && $state != failed ]]; then
     # A failed stop is fine only when the unit is no longer active. Written as
     # an if: set -e ignores a status inverted with `!`, so `stop || ! is-active`
     # would carry on with the session still running.
-    sudo systemctl stop cage-claude-desktop.service 2>/dev/null || if systemctl is-active --quiet cage-claude-desktop.service; then echo 'Could not stop the Desktop session.' >&2; exit 1; fi
+    sudo systemctl stop desktop-session.service 2>/dev/null || if systemctl is-active --quiet desktop-session.service; then echo 'Could not stop the Desktop session.' >&2; exit 1; fi
   fi
-  sudo systemctl reset-failed cage-claude-desktop.service 2>/dev/null || :
-  if [[ -e /run/systemd/system/cage-claude-desktop.service.d/40-account.conf || -e /run/systemd/system/cage-claude-desktop.service.d/account-scope ]]; then
-    sudo rm -f -- /run/systemd/system/cage-claude-desktop.service.d/40-account.conf /run/systemd/system/cage-claude-desktop.service.d/account-scope 2>/dev/null || :
+  sudo systemctl reset-failed desktop-session.service 2>/dev/null || :
+  if [[ -e /run/systemd/system/desktop-session.service.d/40-account.conf || -e /run/systemd/system/desktop-session.service.d/account-scope ]]; then
+    sudo rm -f -- /run/systemd/system/desktop-session.service.d/40-account.conf /run/systemd/system/desktop-session.service.d/account-scope 2>/dev/null || :
   fi
   for target in "$HOME/.config/Claude" "$HOME/.cache/Claude" "$HOME/.local/share/Claude" "$HOME/.local/share/keyrings"; do
     if [[ -e $target || -L $target ]]; then
@@ -104,7 +107,7 @@ fi
 sudo systemctl reset-failed "$unit.service" 2>/dev/null || :
 # The controller creates node namespaces. Older administrator-managed
 # namespaces keep their Desktop-only binding until the account is changed.
-props=("--property=EnvironmentFile=-/etc/claude-cage/environment")
+props=("--property=EnvironmentFile=-/etc/workbench/environment")
 if [[ $scope == dedicated || $scope == node-* ]]; then
   namespace=$unit
   if [[ $scope == node-* ]]; then route=${scope#node-}; [[ $route =~ ^[0-9a-f]{24}$ ]]; namespace="net-$route"; fi
@@ -137,14 +140,18 @@ action=${4:-start}
 if [[ $code == default ]]; then
   config="$base/code"
 else
-  config="$HOME/.local/share/cage/claude-accounts/$code/config"
+  # Components older than the current names keep the data under the former
+  # one until the update moves it.
+  data="$HOME/.local/share/workbench"
+  if [[ ! -e $data && ! -L $data && -d $HOME/.local/share/cage ]]; then data="$HOME/.local/share/cage"; fi
+  config="$data/claude-accounts/$code/config"
 fi
 mkdir -p "$config"
 # Desktop's Code tab starts the CLI without Cage's launch flags. Link the
 # shared skills and instructions and add shared settings first; a conflict
 # keeps the original files, is logged by this unit and does not block Desktop.
 if [[ $code != default ]]; then
-  /usr/local/bin/cage-claude-account share "$code" >/dev/null || :
+  /usr/local/libexec/claude-account share "$code" >/dev/null || :
 fi
 # client_runtime creates temporary compatibility aliases. Resolve the path
 # inside the service's private /tmp so it also exists for the Code tab.
@@ -215,7 +222,7 @@ cat > "$opener/xdg-open" <<'OPEN'
 #!/bin/sh
 case "${1:-}" in
   http://*|https://*|claude://*|about:blank) exec /usr/bin/gio open "$1" ;;
-  *) exec /usr/local/bin/cage-desktop-files --open "${1:-}" ;;
+  *) exec /usr/local/libexec/desktop-files --open "${1:-}" ;;
 esac
 OPEN
 chmod 0700 "$opener/xdg-open"
@@ -230,7 +237,7 @@ tigervncpasswd -f < "$XDG_RUNTIME_DIR/password" > "$XDG_RUNTIME_DIR/vnc-password
 # The viewer sets the density of the screen showing it through the settings
 # manager; until then the configured one applies. Record both for the viewer.
 display_scale=2
-if [[ -r /etc/claude-cage/display-scale && $(< /etc/claude-cage/display-scale) == 1.5 ]]; then
+if [[ -r /etc/workbench/display-scale && $(< /etc/workbench/display-scale) == 1.5 ]]; then
   display_scale=1.5
 fi
 printf '%s\n' "$display_scale" > "$XDG_RUNTIME_DIR/display-scale"
@@ -245,14 +252,17 @@ xauth -f "$XAUTHORITY" add "$DISPLAY" . "$cookie"
 # The environment file's values win over the unit's own Environment=, so the
 # account's region arrives under other names and is applied here.
 if [[ -n "${account_tz:-}" ]]; then export TZ=$account_tz; fi
-if [[ -n "${account_language:-}" ]]; then CAGE_LANGUAGE=$account_language; fi
+browser_lang="${account_language:-}"
+if [[ -z "$browser_lang" && -r /etc/workbench/browser.env ]]; then
+  browser_lang=$(sed -n 's/^BROWSER_LANG=//p' /etc/workbench/browser.env | head -n1)
+fi
 unset account_tz account_language
 desktop_lang=""
-if [[ "${CAGE_LANGUAGE:-}" =~ ^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$ ]]; then
-  desktop_lang="${CAGE_LANGUAGE}"
+if [[ "$browser_lang" =~ ^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$ ]]; then
+  desktop_lang="$browser_lang"
   printf '%s\n' "$desktop_lang" > "$XDG_RUNTIME_DIR/browser-language"
 fi
-unset CAGE_LANGUAGE
+unset browser_lang
 dbus-update-activation-environment DISPLAY XAUTHORITY HOME XDG_RUNTIME_DIR TZ LANG LC_ALL
 if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
   printf '%s' "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/bus-address"
@@ -262,8 +272,8 @@ cat > "$XDG_RUNTIME_DIR/windows.xml" <<'XML'
 XML
 openbox --config-file "$XDG_RUNTIME_DIR/windows.xml" >/dev/null 2>&1 &
 # Pace this instance's display independently of the other Desktop sessions.
-if [ -x /usr/local/bin/cage-display-governor ]; then
-  /usr/local/bin/cage-display-governor &
+if [ -x /usr/local/libexec/display-governor ]; then
+  /usr/local/libexec/display-governor &
 fi
 # Settings that stay as they are when the density changes. Electron draws its
 # own GTK controls; Openbox decorations alone do not hide them.
@@ -272,8 +282,8 @@ if [ "$display_scale" = 1.5 ]; then
   printf 'Gtk/EnableAnimations 0\n' >> "$XDG_RUNTIME_DIR/xsettings.fixed"
 fi
 guest_theme=
-if [ -r "$work_home/.config/claude-cage/theme-variant" ]; then
-  read -r guest_theme < "$work_home/.config/claude-cage/theme-variant" || true
+if [ -r "$work_home/.config/workbench/theme-variant" ]; then
+  read -r guest_theme < "$work_home/.config/workbench/theme-variant" || true
   if [ "$guest_theme" = dark ]; then
     printf 'Net/ThemeName "Adwaita-dark"\nGtk/ApplicationPreferDarkTheme 1\n' >> "$XDG_RUNTIME_DIR/xsettings.fixed"
   elif [ "$guest_theme" = light ]; then
@@ -281,8 +291,8 @@ if [ -r "$work_home/.config/claude-cage/theme-variant" ]; then
   fi
 fi
 if [ -n "$guest_theme" ]; then
-  if [ -x /usr/local/bin/cage-apply-theme ]; then
-    HOME="$work_home" /usr/local/bin/cage-apply-theme "$guest_theme" >/dev/null 2>&1 || true
+  if [ -x /usr/local/libexec/apply-theme ]; then
+    HOME="$work_home" /usr/local/libexec/apply-theme "$guest_theme" >/dev/null 2>&1 || true
   fi
   if command -v gsettings >/dev/null 2>&1; then
     if [ "$guest_theme" = dark ]; then
@@ -318,8 +328,8 @@ for _ in {1..60}; do
   sleep .1
 done
 gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets/aliases/default --method org.freedesktop.DBus.Properties.Get org.freedesktop.Secret.Collection Locked | grep -q false
-if [[ -x /usr/local/bin/cage-desktop-files ]]; then
-  /usr/local/bin/cage-desktop-files &
+if [[ -x /usr/local/libexec/desktop-files ]]; then
+  /usr/local/libexec/desktop-files &
   files_pid=$!
   for _ in {1..100}; do
     kill -0 "$files_pid"
@@ -358,7 +368,7 @@ fi
 # the renderer confirms the login. Keep the filtered stream in the unit's
 # private, ephemeral runtime directory; no callback or cookie is inspected.
 input_session=()
-if [[ -x /usr/local/bin/cage-input-session ]]; then input_session=(/usr/local/bin/cage-input-session); fi
+if [[ -x /usr/local/libexec/input-session ]]; then input_session=(/usr/local/libexec/input-session); fi
 lang_args=()
 if [[ -n "${desktop_lang:-}" ]]; then lang_args=("--lang=${desktop_lang}"); fi
 # The neutral launcher renames the audio and input socket paths the client

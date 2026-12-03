@@ -119,7 +119,7 @@ mkdir -p "$XDG_RUNTIME_DIR/bin"
     [[ $scheme =~ ^[a-z][a-z0-9+.-]*$ ]] || continue
     printf '  %s:*) exec %q "$1" ;;\n' "$scheme" "${command[0]}"
   done
-  printf '  *) exec /usr/local/bin/cage-desktop-files --open "${1:-}" ;;\nesac\n'
+  printf '  *) exec /usr/local/libexec/desktop-files --open "${1:-}" ;;\nesac\n'
 } > "$XDG_RUNTIME_DIR/bin/xdg-open"
 chmod 0700 "$XDG_RUNTIME_DIR/bin/xdg-open"
 export PATH="$XDG_RUNTIME_DIR/bin:$PATH" BROWSER="$XDG_RUNTIME_DIR/bin/xdg-open"
@@ -132,7 +132,7 @@ tigervncpasswd -f < "$XDG_RUNTIME_DIR/password" > "$XDG_RUNTIME_DIR/vnc-password
 # The viewer sets the density of the screen showing it through the settings
 # manager; until then the configured one applies. Record both for the viewer.
 display_scale=2
-if [[ -r /etc/claude-cage/display-scale && $(< /etc/claude-cage/display-scale) == 1.5 ]]; then
+if [[ -r /etc/workbench/display-scale && $(< /etc/workbench/display-scale) == 1.5 ]]; then
   display_scale=1.5
 fi
 printf '%s\n' "$display_scale" > "$XDG_RUNTIME_DIR/display-scale"
@@ -229,8 +229,8 @@ while True:
         attempts.pop(ev.window.id, None)
 PYMAX
 # Pace this instance's display independently of the other Desktop sessions.
-if [ -x /usr/local/bin/cage-display-governor ]; then
-  /usr/local/bin/cage-display-governor &
+if [ -x /usr/local/libexec/display-governor ]; then
+  /usr/local/libexec/display-governor &
 fi
 # Settings that stay as they are when the density changes. Electron draws its
 # own GTK controls; Openbox decorations alone do not hide them.
@@ -239,8 +239,8 @@ if [ "$display_scale" = 1.5 ]; then
   printf 'Gtk/EnableAnimations 0\n' >> "$XDG_RUNTIME_DIR/xsettings.fixed"
 fi
 guest_theme=
-if [ -r "$HOME/.config/claude-cage/theme-variant" ]; then
-  read -r guest_theme < "$HOME/.config/claude-cage/theme-variant" || true
+if [ -r "$HOME/.config/workbench/theme-variant" ]; then
+  read -r guest_theme < "$HOME/.config/workbench/theme-variant" || true
   if [ "$guest_theme" = dark ]; then
     printf 'Net/ThemeName "Adwaita-dark"\nGtk/ApplicationPreferDarkTheme 1\n' >> "$XDG_RUNTIME_DIR/xsettings.fixed"
   elif [ "$guest_theme" = light ]; then
@@ -248,8 +248,8 @@ if [ -r "$HOME/.config/claude-cage/theme-variant" ]; then
   fi
 fi
 if [ -n "$guest_theme" ]; then
-  if [ -x /usr/local/bin/cage-apply-theme ]; then
-    /usr/local/bin/cage-apply-theme "$guest_theme" >/dev/null 2>&1 || true
+  if [ -x /usr/local/libexec/apply-theme ]; then
+    /usr/local/libexec/apply-theme "$guest_theme" >/dev/null 2>&1 || true
   fi
   if command -v gsettings >/dev/null 2>&1; then
     if [ "$guest_theme" = dark ]; then
@@ -291,8 +291,8 @@ for _ in {1..60}; do
 done
 gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets/aliases/default --method org.freedesktop.DBus.Properties.Get org.freedesktop.Secret.Collection Locked | grep -q false
 touch "$XDG_RUNTIME_DIR/keyring-ready"
-if [[ -x /usr/local/bin/cage-desktop-files ]]; then
-  /usr/local/bin/cage-desktop-files &
+if [[ -x /usr/local/libexec/desktop-files ]]; then
+  /usr/local/libexec/desktop-files &
   files_pid=$!
   for _ in {1..100}; do
     kill -0 "$files_pid"
@@ -308,9 +308,9 @@ cd "$HOME"
 # The input method keeps its sockets under a home of the instance's own; the
 # application itself runs in the user's home with the user's projects.
 input_session=()
-if [[ -x /usr/local/bin/cage-input-session ]]; then
+if [[ -x /usr/local/libexec/input-session ]]; then
   mkdir -p "$base/input"
-  input_session=(/usr/bin/env HOME="$base/input" /usr/local/bin/cage-input-session /usr/bin/env HOME="$HOME")
+  input_session=(/usr/bin/env HOME="$base/input" /usr/local/libexec/input-session /usr/bin/env HOME="$HOME")
 fi
 # An account's instance: its home, no folders of the real one, and what
 # its plugin adds.
@@ -352,7 +352,7 @@ desktop_start "$runtime" "$unit.service" sudo systemd-run --quiet --collect --un
   --property="User=$user" --property="RuntimeDirectory=$unit" --property=RuntimeDirectoryMode=0700 \
   --property=NotifyAccess=all --property=TimeoutStartSec=60 --property=TimeoutStopSec=8 \
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \
-  --property=KillMode=control-group --property=EnvironmentFile=-/etc/claude-cage/environment \
+  --property=KillMode=control-group --property=EnvironmentFile=-/etc/workbench/environment \
   ${props[@]+"${props[@]}"} \
   /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$record" "${account_home:-$HOME}" "$launch"
 ok=1

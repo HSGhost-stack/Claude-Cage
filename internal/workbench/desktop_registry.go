@@ -685,7 +685,7 @@ func (s *Server) defaultDesktopScope(ctx context.Context) (string, error) {
 	if list.DesktopRedirects["default"] != "" {
 		return "", errors.New("此 Desktop 已归入已有实例，请从实例列表打开")
 	}
-	const directory = "/run/systemd/system/cage-claude-desktop.service.d"
+	const directory = "/run/systemd/system/desktop-session.service.d"
 	const override = directory + "/40-account.conf"
 	const marker = directory + "/account-scope"
 	account := list.desktopOwner("default")
@@ -696,7 +696,7 @@ func (s *Server) defaultDesktopScope(ctx context.Context) (string, error) {
 		return "sudo rm -f -- " + override + " " + marker + "\n", nil
 	}
 	mode := "shared"
-	config := "[Service]\nBindReadOnlyPaths=" + marker + ":/run/cage-desktop/account-scope\n"
+	config := "[Service]\nBindReadOnlyPaths=" + marker + ":/run/desktop-session/account-scope\n"
 	if account.ProxyNodeID != "" {
 		if err := s.ensureAccountNetwork(ctx, account.ID, account.ProxyNodeID); err != nil {
 			return "", err

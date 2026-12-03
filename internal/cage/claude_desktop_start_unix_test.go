@@ -126,7 +126,7 @@ mv -f "$UNIT_DIR/state.$$" "$UNIT_DIR/state"
 			t.Fatal(err)
 		}
 	}
-	f.script = strings.ReplaceAll(claudeDesktopStart, "/run/cage-desktop", f.runtime)
+	f.script = strings.ReplaceAll(claudeDesktopStart, "/run/desktop-session", f.runtime)
 	f.script = strings.ReplaceAll(f.script, "/usr/local/lib/desktop-start.sh", filepath.Join(dir, "desktop-start.sh"))
 	f.env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "UNIT_DIR="+dir, "RUNTIME="+f.runtime,
 		"SESSION="+filepath.Join(dir, "session.sh"), "HELPER="+filepath.Join(dir, "desktop-start.sh"),

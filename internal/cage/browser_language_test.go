@@ -127,7 +127,7 @@ func TestBrowserLanguagePreferencesReplaceStaleSelection(t *testing.T) {
 	for _, languages := range []string{"zh-TW,zh", "fr-FR,fr", "en-US,en", "ja"} {
 		language, _, _ := strings.Cut(languages, ",")
 		cmd := exec.Command("python3", "-c", script)
-		cmd.Env = append(os.Environ(), "FIXTURE="+dir, "CAGE_LANGUAGE="+language)
+		cmd.Env = append(os.Environ(), "FIXTURE="+dir, "BROWSER_LANG="+language)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%v %s", err, out)
 		}

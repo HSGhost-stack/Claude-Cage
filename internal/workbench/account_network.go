@@ -495,9 +495,9 @@ func (s *Server) routeAccountCommand(ctx context.Context, id, command string) (s
 		return "", err
 	}
 	if a.BrowserProfile {
-		command = "export CAGE_LOGIN_OWNER=" + a.DesktopInstanceID + " CAGE_ACCOUNT_BROWSER=" + accountBrowserOpener + "; " + command
+		command = "export LOGIN_OWNER=" + a.DesktopInstanceID + " ACCOUNT_BROWSER=" + accountBrowserOpener + "; " + command
 	} else if a.Source != "" {
-		command = "export CAGE_LOGIN_OWNER=" + a.ID + "; " + command
+		command = "export LOGIN_OWNER=" + a.ID + "; " + command
 	}
 	if a.ProxyNodeID == "" {
 		return command, nil
@@ -515,7 +515,7 @@ func (s *Server) routeSelected(ctx context.Context, a claudeAccount, command str
 		regionExports = " TZ=" + shellescape.Quote(tz)
 		setup = accountTimezoneEnvironment(tz)
 	}
-	return wrapAccountNamespace("ip netns exec net-"+a.ID+" unshare -m", setup, "export CAGE_ACCOUNT_BROWSER="+opener+" BROWSER="+opener+regionExports+"; "+command), nil
+	return wrapAccountNamespace("ip netns exec net-"+a.ID+" unshare -m", setup, "export ACCOUNT_BROWSER="+opener+" BROWSER="+opener+regionExports+"; "+command), nil
 }
 
 // Every login shell resets TZ from the guest environment file. Inside the
@@ -524,8 +524,11 @@ func (s *Server) routeSelected(ctx context.Context, a claudeAccount, command str
 // another variable in the user's environment. A failure keeps the
 // environment's timezone rather than blocking the command.
 func accountTimezoneEnvironment(tz string) string {
-	return `environment=/etc/claude-cage/environment
-if [ -f "$environment" ] && account_environment=$(mktemp /run/cage-account-environment.XXXXXX); then
+	return `environment=/etc/workbench/environment
+if [ ! -f "$environment" ] && [ -f /etc/claude-cage/environment ]; then
+  environment=/etc/claude-cage/environment
+fi
+if [ -f "$environment" ] && account_environment=$(mktemp /run/account-environment.XXXXXX); then
   { grep -v '^TZ=' "$environment" || [ $? -eq 1 ]; } >"$account_environment" &&
     printf 'TZ=%s\n' ` + shellescape.Quote(tz) + ` >>"$account_environment" &&
     chown --reference="$environment" "$account_environment" &&
@@ -669,9 +672,9 @@ func (s *Server) accountDesktopsStopped(ctx context.Context, list *claudeAccount
 	}
 	units := []string{"desktop-" + id + ".service"}
 	if id == "default" {
-		units[0] = "cage-claude-desktop.service"
+		units[0] = "desktop-session.service"
 	} else if list.RestoredDefault != nil && list.RestoredDefault.AccountID == a.ID {
-		units = append(units, "cage-claude-desktop.service")
+		units = append(units, "desktop-session.service")
 	}
 	for _, unit := range units {
 		state, err := s.guest(ctx, "systemctl show --property=ActiveState --value "+unit)

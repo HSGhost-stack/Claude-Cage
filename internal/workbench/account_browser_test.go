@@ -44,8 +44,8 @@ func TestAccountBrowserCanBeCreatedBeforeLogin(t *testing.T) {
 		t.Fatal("an unverified account became eligible for scheduling or lost its guest profile")
 	}
 	command, err := s.routeAccountCommand(context.Background(), account.ID, "true")
-	if err != nil || !strings.Contains(command, "CAGE_ACCOUNT_BROWSER="+accountBrowserOpener) ||
-		!strings.Contains(command, "CAGE_LOGIN_OWNER="+profiles[0].ID) {
+	if err != nil || !strings.Contains(command, "ACCOUNT_BROWSER="+accountBrowserOpener) ||
+		!strings.Contains(command, "LOGIN_OWNER="+profiles[0].ID) {
 		t.Fatal("unbound Code authentication did not select the permanent browser")
 	}
 }

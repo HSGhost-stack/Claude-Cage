@@ -60,6 +60,13 @@ ROUTE_SETTINGS = "50-project-search.json"
 ROUTE_PROGRAM = "search_route.py"
 SYSTEM_MANAGED = "/etc/claude-code/managed-settings.d"
 
+def data_root(home):
+    # Environments whose components predate the current names keep the data
+    # under the former one until their next update moves it.
+    current = home / ".local/share/workbench"
+    former = home / ".local/share/cage"
+    return former if not os.path.lexists(current) and former.is_dir() else current
+
 
 # --- shared state --------------------------------------------------------
 
