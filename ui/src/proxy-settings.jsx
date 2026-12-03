@@ -114,7 +114,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
     [nodeEdit, setNodeEdit] = useState({ id: "", server: "", port: "" }),
     [connections, setConnections] = useState({ connections: [] }),
     [logs, setLogs] = useState([]),
-    [port, setPort] = useState("17896"),
+    [port, setPort] = useState(""),
     [rates, setRates] = useState({ up: 0, down: 0 });
   const [manual, setManual] = useState(emptyManual);
   const [routeDraft, setRouteDraft] = useState(null);
@@ -145,7 +145,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
     const value = await api("/proxy");
     if (alive.current) {
       setProxy(value);
-      if (!portDirty.current) setPort(String(value.port));
+      if (!portDirty.current) setPort(value.port ? String(value.port) : "");
       if (failure && appliedFailure.current === failure && value.network_open) {
         setError((current) => current === failure.message ? "" : current);
         appliedFailure.current = null;
@@ -348,8 +348,9 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
     return true;
   };
   const applyRoute = async (nextHops) => {
+    const requestedPort = portDirty.current ? Number(port) : 0;
     if (
-      (!proxy.active && !needsMigration || Number(port) !== proxy.port) &&
+      (!proxy.active && !needsMigration || (requestedPort !== 0 && requestedPort !== proxy.port)) &&
       status.vm_running &&
       !(await onConfirm({
         title: "启用内置代理并重启环境？",
@@ -358,7 +359,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
       }))
     )
       return;
-    mutate("route", { ...serializeHopsForAPI(nextHops), port: Number(port) });
+    mutate("route", { ...serializeHopsForAPI(nextHops), port: requestedPort });
   };
   const measure = async (ids) => {
     if (measuring.current) return;
@@ -1088,6 +1089,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
           type="number"
           min="1024"
           max="65535"
+          placeholder={tr("系统默认")}
           value={port}
           onChange={(e) => {
             portDirty.current = true;
@@ -1099,8 +1101,9 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
         <button
           disabled={busy || !selected || needsMigration}
           onClick={async () => {
+            const requestedPort = portDirty.current ? Number(port) : 0;
             if (
-              Number(port) !== proxy.port &&
+              requestedPort !== 0 && requestedPort !== proxy.port &&
               status.vm_running &&
               !(await onConfirm({
                 title: "更换代理端口并重启环境？",
@@ -1109,7 +1112,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupSt
               }))
             )
               return;
-            mutate("restart", { port: Number(port) });
+            mutate("restart", { port: requestedPort });
           }}
         >
           <RefreshCw size={14} />

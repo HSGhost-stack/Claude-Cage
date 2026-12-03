@@ -470,28 +470,5 @@ func (s *Server) streamDesktopSocket(w http.ResponseWriter, r *http.Request, soc
 }
 
 func (s *Server) streamDesktopCommand(w http.ResponseWriter, r *http.Request, command string) {
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	// No extra localhost port or public VNC listener on the host. SSH is bound
-	// to this profile's single guest and carries the authenticated RFB session.
-	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
-	reader, err := cmd.StdoutPipe()
-	if err != nil {
-		http.Error(w, "无法连接应用画面", 502)
-		return
-	}
-	writer, err := cmd.StdinPipe()
-	if err != nil {
-		_ = reader.Close()
-		http.Error(w, "无法连接应用画面", 502)
-		return
-	}
-	if err = cmd.Start(); err != nil {
-		_ = reader.Close()
-		_ = writer.Close()
-		http.Error(w, "无法连接应用画面", 502)
-		return
-	}
-	defer func() { cancel(); writer.Close(); reader.Close(); _ = cmd.Wait() }()
-	s.streamVNC(w, r, reader, writer, func() { cancel(); _ = writer.Close(); _ = reader.Close() })
+	s.streamVNCOverSSH(w, r, "-T", s.sshTarget(), "--", command)
 }

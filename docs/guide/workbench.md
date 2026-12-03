@@ -88,6 +88,33 @@ cage claude mcp --help                # 查看 Claude 的 MCP 子命令
 
 **重建环境会清除虚拟磁盘中的文件与登录状态。** 确实需要用基础镜像重新创建本机虚拟机时，先备份所需文件，再在已完成配置并解锁的本机环境使用 `cage start --reset`。旧脚本里的 `cage up --reset` 会返回错误并提示改用该命令。兼容用法 `cage login --reset` 会重建虚拟机再登录 Claude，日常登录使用 `cage login`。
 
+### 同时运行多个本机环境
+
+给每个环境指定单独的配置文件。第一次打开时，按窗口里的引导创建本机账户、选择代理并安装环境。以后用同一个配置路径打开，即可回到原来的虚拟机、账户和项目。
+
+macOS 在终端运行：
+
+```sh
+open -n -a Cage --env "CLAUDE_CAGE_CONFIG=$HOME/.claude-cage-second/config.json"
+```
+
+Windows 在 PowerShell 运行。程序装在其他位置时，替换下面的 `Cage.exe` 路径。
+
+```powershell
+$env:CLAUDE_CAGE_CONFIG = Join-Path $HOME '.claude-cage-second\config.json'
+Start-Process "$env:LOCALAPPDATA\Programs\Cage\Cage.exe"
+```
+
+Linux 在终端运行：
+
+```sh
+env CLAUDE_CAGE_CONFIG="$HOME/.claude-cage-second/config.json" cage-desktop
+```
+
+每个工作台连接自己的浏览器画面。首次应用内置代理时会自动分配端口。旧版配置使用原默认端口 `17896` 时，启动停止的环境会优先沿用该端口，遇到占用时会自动分配一个空闲端口。可以在「网络与代理」中手动指定端口。
+
+虚拟机里的开发服务默认在该环境的内置浏览器中访问，例如 `http://localhost:3000`。需要从宿主机访问时，通过该环境的 SSH 连接显式指定一个空闲本机端口。
+
 ### 选择 Claude 账号
 
 `cage account list` 显示已登记账号的编号、固定 ID、命令行名称、Claude 邮箱和登录状态。先用邮箱确认账号。下面假设编号 `03` 对应 `sarah@example.com`。

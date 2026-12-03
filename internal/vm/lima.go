@@ -313,6 +313,13 @@ func exprs(s Settings) ([]string, error) {
 			e = append(e, fmt.Sprintf(`.portForwards = ((.portForwards // []) | map(select(((.guestPortRange // []) | join("-")) != "%d-%d"))) + [{"guestIP": "0.0.0.0", "guestIPMustBeZero": false, "guestPortRange": [%d, %d], "proto": "any", "ignore": true}]`, ports[0], ports[1], ports[0], ports[1]))
 		}
 	}
+	if s.noImplicitPortForwards {
+		// Lima adds an implicit host listener for every other guest listener.
+		// Put the ignore rule last, so user-configured forwards still win.
+		const catchAll = `{"guestIP":"0.0.0.0","guestIPMustBeZero":false,"guestPortRange":[1,65535],"proto":"any","ignore":true}`
+		const keepOtherRules = `map(select(.ignore != true or .guestIP != "0.0.0.0" or .guestIPMustBeZero != false or .proto != "any" or ((.guestPortRange // []) | join("-")) != "1-65535"))`
+		e = append(e, `.portForwards = ((.portForwards // []) | `+keepOtherRules+`) + [`+catchAll+`]`)
+	}
 	if s.MountType != nil {
 		if *s.MountType == "" {
 			e = append(e, "del(.mountType)")
@@ -813,6 +820,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 	// it is there already.
 	settings := Settings{noEphemeralPorts: true}
 	if configPath := os.Getenv(cage.ConfigEnv); configPath != "" {
+		settings.noImplicitPortForwards = true
 		allocation, loadErr := cage.LoadResourceAllocation(configPath)
 		if loadErr != nil {
 			return loadErr

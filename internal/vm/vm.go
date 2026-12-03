@@ -97,6 +97,8 @@ type Settings struct {
 
 	// noEphemeralPorts: see ephemeralPorts.
 	noEphemeralPorts bool
+	// noImplicitPortForwards leaves only explicit forwards on a Cage VM.
+	noImplicitPortForwards bool
 }
 
 // ephemeralPorts is the guest kernel's range for the ports a program gets

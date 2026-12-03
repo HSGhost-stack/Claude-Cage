@@ -170,7 +170,11 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 			state, label = "migration_required", "需要迁移代理节点"
 		}
 	}
-	jsonReply(w, map[string]any{"route": route, "route_hops": routeHops, "route_error": routeError, "sources": sources, "selected": p.Selected, "port": p.Port, "running": running, "active": active, "state": state, "state_label": label, "network_open": state == "ready", "core_available": coreErr == nil, "core_error": coreError, "version": version.Version, "revision": p.Revision, "bootstrap_dns": strings.Join(p.NodeResolvers(), "、"), "udp_blocked": true, "ipv6_blocked": true})
+	port := p.Port
+	if p.AutoPort && p.Revision == "" {
+		port = 0
+	}
+	jsonReply(w, map[string]any{"route": route, "route_hops": routeHops, "route_error": routeError, "sources": sources, "selected": p.Selected, "port": port, "running": running, "active": active, "state": state, "state_label": label, "network_open": state == "ready", "core_available": coreErr == nil, "core_error": coreError, "version": version.Version, "revision": p.Revision, "bootstrap_dns": strings.Join(p.NodeResolvers(), "、"), "udp_blocked": true, "ipv6_blocked": true})
 }
 func (s *Server) proxyMutation(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("action") == "import-local" && !s.requireLocalConfigAccess(w, r) {
@@ -411,6 +415,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 				return errors.New("代理端口应为 1024–65535")
 			}
 			p.Port = in.Port
+			p.AutoPort = false
 		}
 		return s.applyProxy(p, cfg, resumeVersion, action != "restart")
 	}
@@ -651,6 +656,19 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	if err != nil {
 		return err
 	}
+	vmRunning := s.vmRunning()
+	var releasePort func()
+	if p.AutoPort && (p.Revision == "" || !vmRunning && !proxyCoreRunning(ctx, s.profile, p)) {
+		preferred := p.Port
+		if p.Revision == "" {
+			preferred = 0
+		}
+		p.Port, releasePort, err = managedproxy.ReserveMixedPort(preferred)
+		if err != nil {
+			return fmt.Errorf("无法为内置代理分配独立端口：%w", err)
+		}
+		defer releasePort()
+	}
 	s.setMessage("正在验证节点配置…")
 	// The core resolves with the same endpoints as guest DNS and the DNS check.
 	p.GuestDNS, p.BootstrapDNS = old.DNSEndpoints(), old.BootstrapEndpoints()
@@ -659,7 +677,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	}
 	// Changing the endpoint requires an environment restart; node-only switches
 	// keep its SSH sessions and VM alive and revoke the gate synchronously.
-	restartVM := s.vmRunning() && old.ProxyURL != p.Endpoint()
+	restartVM := vmRunning && old.ProxyURL != p.Endpoint()
 	if err := s.closeProxyGate("代理节点切换中，旧连接及检测授权已关闭"); err != nil {
 		return err
 	}
@@ -691,6 +709,9 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	cfg.ProxyRevision = p.Revision
 	if err := writePrivate(s.configPath, cfg); err != nil {
 		return err
+	}
+	if releasePort != nil {
+		releasePort()
 	}
 	if err := startProxyCore(ctx, s.profile, p); err != nil {
 		return err

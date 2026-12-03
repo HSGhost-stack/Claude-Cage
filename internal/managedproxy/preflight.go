@@ -64,6 +64,20 @@ func reserveMixedPort() (int, func(), error) {
 	return reserveMixedPortWithTCP(net.Listen)
 }
 
+// ReserveMixedPort prefers an existing automatically assigned port if it is
+// still free. A zero or occupied port gets a new assignment from the OS.
+func ReserveMixedPort(preferred int) (int, func(), error) {
+	if preferred != 0 {
+		tcp, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", preferred))
+		if err == nil {
+			if port, release, err := reserveMixedUDP(tcp); err == nil {
+				return port, release, nil
+			}
+		}
+	}
+	return reserveMixedPort()
+}
+
 func reserveMixedPortWithTCP(listenTCP func(string, string) (net.Listener, error)) (int, func(), error) {
 	// TCP :0 normally finds a usable port in one attempt. On Windows its
 	// consecutive choices can all be in a UDP-only exclusion. Spread fallback
@@ -87,17 +101,25 @@ func reserveMixedPortWithTCP(listenTCP func(string, string) (net.Listener, error
 			lastErr = err
 			continue
 		}
-		udp, err := net.ListenPacket("udp4", tcp.Addr().String())
+		port, release, err := reserveMixedUDP(tcp)
 		if err == nil {
-			return tcp.Addr().(*net.TCPAddr).Port, sync.OnceFunc(func() {
-				_ = tcp.Close()
-				_ = udp.Close()
-			}), nil
+			return port, release, nil
 		}
-		_ = tcp.Close()
 		lastErr = err
 	}
 	return 0, nil, lastErr
+}
+
+func reserveMixedUDP(tcp net.Listener) (int, func(), error) {
+	udp, err := net.ListenPacket("udp4", tcp.Addr().String())
+	if err != nil {
+		_ = tcp.Close()
+		return 0, nil, err
+	}
+	return tcp.Addr().(*net.TCPAddr).Port, sync.OnceFunc(func() {
+		_ = tcp.Close()
+		_ = udp.Close()
+	}), nil
 }
 
 // StartPreflight starts an isolated Mihomo instance for s's route with

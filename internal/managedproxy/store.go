@@ -26,6 +26,7 @@ import (
 const Group = "CAGE"
 const MaxImport = 8 << 20
 const maxStoreSize = 32 << 20
+const legacyDefaultPort = 17896
 
 type Node struct {
 	ID     string         `json:"id"`
@@ -50,6 +51,7 @@ type Source struct {
 type Store struct {
 	Version      int                          `json:"version"`
 	Port         int                          `json:"port"`
+	AutoPort     bool                         `json:"auto_port"`
 	Auth         string                       `json:"auth"`
 	Revision     string                       `json:"revision"`
 	Selected     string                       `json:"selected"`
@@ -163,14 +165,23 @@ func readStore(profile string) (b []byte, missing bool, err error) {
 }
 
 func parseStore(b []byte, missing bool) (Store, error) {
-	var s Store
 	if missing {
-		return Store{Version: 1, Port: 17896, Auth: Token(), Sources: []Source{}}, nil
+		return Store{Version: 1, Port: legacyDefaultPort, AutoPort: true, Auth: Token(), Sources: []Source{}}, nil
 	}
-	if len(b) > maxStoreSize || json.Unmarshal(b, &s) != nil || s.Version != 1 || s.Port < 1024 || s.Port > 65535 || len(s.Auth) != 48 {
-		return s, errors.New("Cage 代理配置无效，请恢复私有配置备份")
+	var record struct {
+		Store
+		AutoPort *bool `json:"auto_port"`
 	}
-	return s, nil
+	if len(b) > maxStoreSize || json.Unmarshal(b, &record) != nil || record.Version != 1 || record.Port < 1024 || record.Port > 65535 || len(record.Auth) != 48 {
+		return record.Store, errors.New("Cage 代理配置无效，请恢复私有配置备份")
+	}
+	// A legacy profile with the former default keeps it while free. Newer
+	// records distinguish a manual selection of the same number from auto.
+	record.Store.AutoPort = record.Port == legacyDefaultPort
+	if record.AutoPort != nil {
+		record.Store.AutoPort = *record.AutoPort
+	}
+	return record.Store, nil
 }
 func Write(path string, data []byte) error {
 	if err := host.EnsurePrivateDir(filepath.Dir(path)); err != nil {
