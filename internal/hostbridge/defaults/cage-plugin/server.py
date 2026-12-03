@@ -247,6 +247,7 @@ Top level: `"target": "workspace"`, `"roles": ["accounts"]`, exactly one `mcpSer
 ## searchClient (required)
 Without it the draft is refused: every assistant app must use the project search tools (see the `search` topic). The workbench itself writes, in every account's home and the real one, and only entries it owns:
 - `mcpConfig`: the app's MCP server file. JSON: `"key"` is the path to the servers object (`["mcpServers"]`); TOML: `"table"` is the servers table (`"mcp_servers"`). The `computer` server is added there.
+- Apps that need no accounts: any plugin may declare the same `mcpConfig` and `route` as `contributes.clients` (workbench 0.2.9 and later), `[{"app": "<id>", "desktopApp": "<plugin>/<id>", "mcpConfig": {...}, "route": {...}}]`, at most 4. The workbench writes them once that desktop app is installed, or in a home that already has the app's configuration folder. The workbench already knows Codex and Antigravity; a plugin declaration of the same app replaces its own.
 - `mcpConfig.fallbackFiles` (optional, workbench 0.2.9 and later): where older or newer versions of the app keep the same file, when the app has moved it, newest first after `file`. In each home the workbench writes the first of `file` and these whose folder exists, and `file` when none does. Antigravity, for example, moved `~/.gemini/antigravity/mcp_config.json` to `~/.gemini/config/mcp_config.json`.
 - `route.instructions`: the app's global instructions file. A managed block there tells the app to use `search_files`, `find_files` and `search_excludes` for shared projects, and when it may fall back to its own tools.
 - `route.disableTools` (optional): one setting that turns the app's own search tool off, as `{"format": "json"|"toml", "file": "~/...", "key": [...], "value": false}` (for TOML, the table then the key). Only apps whose configuration has such a setting.
@@ -1275,6 +1276,34 @@ def validate_client_keys(keys: Any, where: str, at_least: int = 1) -> list[str]:
     return []
 
 
+def validate_clients(clients: Any) -> list[str]:
+    """contributes.clients: assistant apps to give the computer server to,
+    without an accounts adapter. A draft has no desktop apps of its own, so
+    desktopApp names another plugin's, as <plugin>/<id>."""
+    if clients is None:
+        return []
+    if not isinstance(clients, list) or not 1 <= len(clients) <= 4:
+        return ["contributes.clients must be a list of one to four apps"]
+    errors, seen = [], set()
+    for i, client in enumerate(clients):
+        where = f"contributes.clients[{i}]"
+        if not isinstance(client, dict):
+            errors.append(f"{where} must be an object")
+            continue
+        unknown = sorted(set(client.keys()) - {"app", "desktopApp", "mcpConfig", "route"})
+        if unknown:
+            errors.append(f"{where} has unknown fields: {', '.join(unknown)}")
+        app = client.get("app")
+        if not valid_id(app) or app in seen:
+            errors.append(f"{where}.app must be a lowercase id, not repeated")
+        seen.add(app)
+        ref = client.get("desktopApp")
+        if ref is not None and (not isinstance(ref, str) or ref.count("/") != 1 or not all(valid_id(part) for part in ref.split("/"))):
+            errors.append(f"{where}.desktopApp must name another plugin's desktop app as <plugin>/<id>")
+        errors.extend(validate_search_client({k: v for k, v in client.items() if k in ("mcpConfig", "route")}, where))
+    return errors
+
+
 def validate_search_client(client: Any, where: str) -> list[str]:
     if not isinstance(client, dict):
         return [f"{where} is required, so that the app uses the project search tools (see the accounts topic)"]
@@ -1582,10 +1611,11 @@ def validate_manifest_dict(data: Any, expected_name: str) -> tuple[list[str], li
         errors.append("contributes must be an object")
         return errors, warnings, None
 
-    allowed_contributes = {"mcpServers", "views", "settings", "accounts", "platform"}
+    allowed_contributes = {"mcpServers", "views", "settings", "accounts", "platform", "clients"}
     unknown_c = sorted(set(contributes.keys()) - allowed_contributes)
     if unknown_c:
         errors.append(f"contributes contains unknown fields: {', '.join(unknown_c)}")
+    errors.extend(validate_clients(contributes.get("clients")))
 
     errors.extend(validate_platform(contributes.get("platform")))
 

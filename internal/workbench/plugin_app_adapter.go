@@ -2,15 +2,19 @@ package workbench
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -105,17 +109,96 @@ func pluginAppAdapterProblem(adapter *hostbridge.External, app hostbridge.Accoun
 	return "", "", ""
 }
 
-// declaredSearchClients are the clients of every plugin app, whether or not
-// its adapter runs: the search tools reach an app as soon as it is there.
+// declaredSearchClients are the assistant applications given the computer
+// server: those plugins declare, by plugin name (an accounts plugin's
+// searchClient, then contributes.clients), and then Cage's own for any
+// application no plugin declared. Of two plugins declaring one application
+// the first keeps it; a plugin's declaration replaces Cage's whole.
 func (s *Server) declaredSearchClients() []hostbridge.SearchClientSpec {
 	clients := []hostbridge.SearchClientSpec{}
-	for _, p := range s.pluginApps() {
-		if p.app.SearchClient == nil || slices.ContainsFunc(clients, func(c hostbridge.SearchClientSpec) bool { return c.App == p.app.App }) {
+	declared := map[string]string{}
+	add := func(plugin string, spec hostbridge.SearchClientSpec) {
+		if first, ok := declared[spec.App]; ok {
+			logClientConflict(spec.App, first, plugin)
+			return
+		}
+		declared[spec.App] = plugin
+		clients = append(clients, spec)
+	}
+	entries, _ := os.ReadDir(s.hostPluginDir())
+	for _, entry := range entries {
+		manifest, ok := s.hostViewManifest(entry.Name())
+		if !ok {
 			continue
 		}
-		clients = append(clients, hostbridge.SearchClientSpec{App: p.app.App, MCPConfig: p.app.SearchClient.MCPConfig, Route: p.app.SearchClient.Route})
+		if manifest.HasRole(accounts.Role) {
+			for _, app := range manifest.Accounts() {
+				if app.SearchClient == nil {
+					continue
+				}
+				spec := hostbridge.SearchClientSpec{App: app.App, MCPConfig: app.SearchClient.MCPConfig, Route: app.SearchClient.Route, Always: true}
+				if app.DesktopApp != "" {
+					spec.DesktopRecord = desktopAppRecord(app.DesktopAppRef(manifest.Name))
+				}
+				add(manifest.Name, spec)
+			}
+		}
+		for _, client := range manifest.Clients() {
+			add(manifest.Name, clientSpec(manifest.Name, client))
+		}
+	}
+	for _, client := range builtinClients() {
+		if _, ok := declared[client.App]; !ok {
+			clients = append(clients, clientSpec("", client))
+		}
 	}
 	return clients
+}
+
+// clientSpec is a declaration as the configuration program receives it.
+func clientSpec(plugin string, c hostbridge.ClientDeclaration) hostbridge.SearchClientSpec {
+	spec := hostbridge.SearchClientSpec{App: c.App, MCPConfig: c.MCPConfig, Route: c.Route}
+	if c.DesktopApp != "" {
+		spec.DesktopRecord = desktopAppRecord(c.DesktopAppRef(plugin))
+	}
+	return spec
+}
+
+// desktopAppRecord is where the environment keeps the installation record
+// of a plugin's desktop application, which names its command once it is
+// installed. The path is known whether or not that plugin is installed.
+func desktopAppRecord(plugin, app string) string {
+	return "/usr/local/lib/desktop-apps/" + desktopAppInstance(plugin, app) + "/app.json"
+}
+
+//go:embed clients/builtin.json
+var builtinClientsJSON []byte
+
+// builtinClients are the declarations Cage ships, for the assistant
+// applications it knows without a plugin's help.
+var builtinClients = sync.OnceValue(func() []hostbridge.ClientDeclaration {
+	var list []hostbridge.ClientDeclaration
+	if err := json.Unmarshal(builtinClientsJSON, &list); err != nil {
+		diagnostics.Log("error", "host-tools", "built-in client declarations: "+err.Error())
+		return nil
+	}
+	return slices.DeleteFunc(list, func(c hostbridge.ClientDeclaration) bool {
+		if err := c.Check("built-in clients", nil); err != nil {
+			diagnostics.Log("error", "host-tools", err.Error())
+			return true
+		}
+		return false
+	})
+})
+
+// clientConflicts remembers which repeated declarations were logged, so
+// the check every minute does not repeat them.
+var clientConflicts sync.Map
+
+func logClientConflict(app, first, other string) {
+	if _, seen := clientConflicts.LoadOrStore(app+"\x00"+first+"\x00"+other, true); !seen {
+		diagnostics.Log("warn", "host-tools", fmt.Sprintf("client %s is declared by plugins %s and %s; using %s", app, first, other, first))
+	}
 }
 
 func (s *Server) pluginApp(app string) (pluginApp, bool) {

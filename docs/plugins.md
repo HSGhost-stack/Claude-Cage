@@ -671,6 +671,18 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
 - 会话策略要允许，源账号要有接续分组，并且同组里有启用、已登录、仍有额度的账号。
 - 旧读数、服务过载、登录失效、未知错误都不会触发切换。
 
+**客户端声明**：Cage 怎样知道一个 AI 应用的 MCP 配置和全局指令文件在哪。它有三个来源，格式相同（下表的 `mcpConfig` 和 `route`）：
+
+- Cage 内置：目前是 Codex（`~/.codex/config.toml` 的 `mcp_servers`，指令 `~/.codex/AGENTS.md`）和 Antigravity（`~/.gemini/config/mcp_config.json`，旧版位置 `~/.gemini/antigravity/mcp_config.json`，指令 `~/.gemini/GEMINI.md`）。不需要装账号插件。
+- 任何插件的 `contributes.clients`（需要 `engines.cage` 至少为 `0.2.9`，最多 4 项）：`[{"app": "<应用标识>", "desktopApp": "<本插件的 desktopApps id，或 插件名/id>", "mcpConfig": {...}, "route": {...}}]`。以后接入新的 AI 工具，加一份这样的声明即可，不用改 Cage。
+- 账号插件的 `searchClient`（见下）。
+
+写入条件：账号插件声明的应用，每个 HOME 都写。其他声明在一个 HOME 里满足任一条件才写：`desktopApp` 对应的桌面应用已经由 Cage 装好（在应用第一次启动前就写好），或者这个 HOME 里已经有应用的配置文件夹（`file` 或 `fallbackFiles` 所在的文件夹，适用于用其他方式装的应用）。没装的应用不会多出文件。
+
+同一个应用有多份声明时：插件的声明整份替换 Cage 内置的，不逐项合并；两个插件声明了同一个应用时，按插件名排序取第一个，日志里记一条警告。
+
+每次刷新工具注册时补写了哪个文件、为什么（文件不存在、为空、缺 `computer` 这一项、Cage 自己的旧条目过时），都会记进诊断日志；新版本第一次注册时还会记下覆盖了哪些客户端。
+
 **`searchClient`（硬性要求）**：没有它，插件校验不通过。它是声明，不是代码：注册和路由的文件由 Cage 自己的程序写，插件的代码不会进入这个程序。
 - 写入位置：每个账号的 HOME 和真实 HOME 各写一份。
 - 写入规则：只增删 Cage 自己写的条目，写之前备份（每个文件留最近 5 份，在环境里的 `~/.local/share/mcp-relay/client-backups/`），不覆盖用户自己写的同名条目。链接到真实 HOME 的共用文件写在真实那份上，不会被换成副本；指向两个 HOME 以外的链接不动。

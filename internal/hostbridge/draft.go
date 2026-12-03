@@ -132,6 +132,10 @@ func TranslateDraftManifest(draft DraftManifest, overrideKind, minEngine string)
 				minEngine = fmt.Sprintf(">=%d.%d.%d", fallbackFilesSince[0], fallbackFilesSince[1], fallbackFilesSince[2])
 			}
 		}
+		// Client declarations need the first version that reads them.
+		if floor, ok := engineFloor(minEngine); len(draft.Contributes.Clients) > 0 && (!ok || slices.Compare(floor[:], clientsSince[:]) < 0) {
+			minEngine = fmt.Sprintf(">=%d.%d.%d", clientsSince[0], clientsSince[1], clientsSince[2])
+		}
 		// The platform API needs the first version that serves it.
 		if floor, ok := engineFloor(minEngine); draft.Contributes.Platform != nil && (!ok || slices.Compare(floor[:], platformSince[:]) < 0) {
 			minEngine = fmt.Sprintf(">=%d.%d.%d", platformSince[0], platformSince[1], platformSince[2])

@@ -574,9 +574,13 @@ func TestAppDesktopScriptChecksTheAccountHome(t *testing.T) {
 func TestDeclaredSearchClientsReachEveryHome(t *testing.T) {
 	f := newAppAccountsFixture(t, false)
 	clients := f.s.declaredSearchClients()
-	if len(clients) != 2 || clients[0].App != "example" || clients[1].App != "excli" || clients[1].MCPConfig.Table != "mcp_servers" {
+	// The plugin's two, given every home, then Cage's own declarations.
+	if len(clients) != 4 || clients[0].App != "example" || clients[1].App != "excli" || clients[1].MCPConfig.Table != "mcp_servers" ||
+		!clients[0].Always || clients[0].DesktopRecord != desktopAppRecord("example-app", "example") ||
+		clients[2].App != "antigravity" || clients[3].App != "codex" || clients[2].Always {
 		t.Fatalf("clients: %+v", clients)
 	}
+	clients = clients[:2]
 	if runtime.GOOS == "windows" {
 		// It checks the declared ~/ paths as POSIX paths.
 		t.Skip("the configuration program runs in the Linux environment")

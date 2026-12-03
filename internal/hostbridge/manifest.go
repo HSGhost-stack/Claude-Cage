@@ -32,6 +32,9 @@ type Contributes struct {
 	Accounts []AccountsApp `json:"accounts,omitempty"`
 	// Platform asks for the plugin platform API. See Platform.
 	Platform *Platform `json:"platform,omitempty"`
+	// Clients declare assistant applications to give the computer server
+	// to. See ClientDeclaration.
+	Clients []ClientDeclaration `json:"clients,omitempty"`
 }
 
 // Setting is a value the user enters for the plugin, such as an address or
@@ -396,6 +399,9 @@ func (m *Manifest) check() error {
 	if err := m.checkPlatform(); err != nil {
 		return err
 	}
+	if err := m.checkClients(); err != nil {
+		return err
+	}
 	if len(m.Contributes.Settings) > 0 {
 		if floor, ok := engineFloor(m.Engines.Cage); !ok || slices.Compare(floor[:], settingsSince[:]) < 0 {
 			return fmt.Errorf("settings need engines.cage of at least %d.%d.%d", settingsSince[0], settingsSince[1], settingsSince[2])
@@ -458,6 +464,14 @@ func (m Manifest) requiredEngineFloor() [3]int {
 		}
 		if m.Contributes.Platform != nil {
 			bump(platformSince)
+		}
+		if len(m.Contributes.Clients) > 0 {
+			bump(clientsSince)
+		}
+		for _, app := range m.Contributes.Accounts {
+			if app.SearchClient != nil && len(app.SearchClient.MCPConfig.FallbackFiles) > 0 {
+				bump(fallbackFilesSince)
+			}
 		}
 	}
 	if len(m.Roles) > 0 {

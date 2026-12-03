@@ -15,13 +15,16 @@ spec.loader.exec_module(config)
 ENTRY = {"type": "http", "url": "http://127.0.0.1:18962/", "headers": {"Authorization": "Bearer t"}}
 A, B = "a" * 24, "b" * 24
 
+# An accounts plugin's applications get every home ("always").
 JSON_CLIENT = {
     "app": "example",
+    "always": True,
     "mcpConfig": {"format": "json", "file": "~/.example/mcp_config.json", "key": ["mcpServers"]},
     "route": {"instructions": "~/.example/RULES.md", "disableTools": {"format": "json", "file": "~/.example/settings.json", "key": ["tools", "grep"], "value": False}},
 }
 TOML_CLIENT = {
     "app": "excli",
+    "always": True,
     "mcpConfig": {"format": "toml", "file": "~/.excli/config.toml", "table": "mcp_servers"},
     "route": {"instructions": "~/.excli/AGENTS.md", "disableTools": {"format": "toml", "file": "~/.excli/config.toml", "key": ["tools", "web_search"], "value": False}},
 }
@@ -237,6 +240,45 @@ class DeclaredClientTests(unittest.TestCase):
         config.unconfigure(self.home, "computer", ENTRY)
         self.assertNotIn("computer", json.loads((newer / ".gemini/config/mcp_config.json").read_text()).get("mcpServers", {}))
         self.assertEqual(servers(older / ".gemini/antigravity/mcp_config.json"), {"mine": {"command": "x"}})
+
+    def built_in(self, record=None):
+        spec = {"app": "agy", "mcpConfig": {"format": "json", "file": "~/.gemini/config/mcp_config.json",
+                                            "fallbackFiles": ["~/.gemini/antigravity/mcp_config.json"], "key": ["mcpServers"]},
+                "route": {"instructions": "~/.gemini/GEMINI.md"}}
+        if record:
+            spec["desktopRecord"] = record
+        return spec
+
+    def test_a_declared_client_that_is_not_there_gets_nothing(self):
+        # Cage's own declaration, with no plugin and no application: no file appears.
+        self.configure([self.built_in()])
+        self.assertFalse((self.home / ".gemini").exists())
+
+    def test_a_declared_client_installed_some_other_way_is_found_by_its_folder(self):
+        (self.home / ".gemini/antigravity").mkdir(parents=True)
+        self.configure([self.built_in()])
+        self.assertIn("computer", json.loads((self.home / ".gemini/antigravity/mcp_config.json").read_text())["mcpServers"])
+        self.assertIn(config.BLOCK_BEGIN, (self.home / ".gemini/GEMINI.md").read_text())
+
+    def test_a_declared_client_installed_by_cage_is_given_the_server_before_it_starts(self):
+        # The installation record names the command once the desktop application is installed.
+        records = self.home / "records"
+        record = records / "0123456789abcdef01234567/app.json"
+        record.parent.mkdir(parents=True)
+        original = config.DESKTOP_RECORDS
+        config.DESKTOP_RECORDS = str(records) + "/"
+        self.addCleanup(setattr, config, "DESKTOP_RECORDS", original)
+        spec = self.built_in(str(record))
+        self.assertTrue(config.valid_client(spec))
+        self.configure([spec])
+        self.assertFalse((self.home / ".gemini").exists())
+        record.write_text(json.dumps({"command": ["app"]}))
+        self.configure([spec])
+        self.assertIn("computer", json.loads((self.home / ".gemini/config/mcp_config.json").read_text())["mcpServers"])
+
+    def test_a_desktop_record_outside_the_records_folder_is_refused(self):
+        for record in ("/etc/passwd", "/usr/local/lib/desktop-apps/../x/app.json", "/usr/local/lib/desktop-apps/abc/other.json"):
+            self.assertFalse(config.valid_client(self.built_in(record)), record)
 
     def test_bad_fallback_files_are_refused(self):
         for fallbacks in (["/etc/passwd"], ["~/.example/mcp_config.json"], ["~/a.json"] * 2, "~/a.json", ["~/a.json", "~/b.json", "~/c.json", "~/d.json"]):

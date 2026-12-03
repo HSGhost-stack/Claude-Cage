@@ -493,6 +493,9 @@ def valid_client(spec):
     config, route = spec.get("mcpConfig"), spec.get("route")
     if not isinstance(config, dict) or not isinstance(route, dict) or client_path(config.get("file")) is None or client_path(route.get("instructions")) is None:
         return False
+    record = spec.get("desktopRecord")
+    if record is not None and not desktop_record_path(record):
+        return False
     fallbacks = config.get("fallbackFiles", [])
     if not isinstance(fallbacks, list) or len(fallbacks) > 3 or any(client_path(f) is None for f in fallbacks) or len({config["file"], *fallbacks}) != len(fallbacks) + 1:
         return False
@@ -509,6 +512,29 @@ def valid_client(spec):
                 or switch.get("format") not in ("json", "toml") or not isinstance(switch.get("value"), (bool, int, float, str))):
             return False
     return True
+
+
+DESKTOP_RECORDS = "/usr/local/lib/desktop-apps/"
+
+
+def desktop_record_path(value):
+    """The installation record of a desktop application, or None: the
+    workbench names /usr/local/lib/desktop-apps/<instance>/app.json."""
+    if not isinstance(value, str) or not value.startswith(DESKTOP_RECORDS) or not value.endswith("/app.json"):
+        return None
+    instance = value[len(DESKTOP_RECORDS):-len("/app.json")]
+    if not instance or not all(c in "0123456789abcdef" for c in instance):
+        return None
+    return Path(value)
+
+
+def desktop_installed(value):
+    """Whether the record says the application is installed."""
+    path = desktop_record_path(value)
+    try:
+        return path is not None and bool(json.loads(path.read_text(encoding="utf-8")).get("command"))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def client_homes(home, app):
@@ -630,9 +656,25 @@ class DeclaredClient(Adapter):
         self.name = "declared:" + spec["app"]
         self.app = spec["app"]
 
-    def files(self, home, value):
+    def files(self, home, value, every=False):
+        """The file at value in each home given the client (every home when
+        taking entries back)."""
         rel = client_path(value)
-        return [f for f in (client_file(h, self.real_home, rel) for h in client_homes(home, self.app)) if f is not None]
+        homes = client_homes(home, self.app) if every else self.homes(home)
+        return [f for f in (client_file(h, self.real_home, rel) for h in homes) if f is not None]
+
+    def homes(self, home):
+        """The homes to give the client to. An accounts plugin's application
+        gets every one. Any other gets a home once its desktop application is
+        installed in the environment, before its first start, or once the
+        home has the application's configuration folder, as when it was
+        installed some other way. A client not there gets nothing written."""
+        homes = client_homes(home, self.app)
+        if self.spec.get("always") or desktop_installed(self.spec.get("desktopRecord")):
+            return homes
+        config = self.spec["mcpConfig"]
+        folders = [client_path(v) for v in [config["file"]] + list(config.get("fallbackFiles", []))]
+        return [h for h in homes if any((h / rel).parent.is_dir() for rel in folders)]
 
     def config_files(self, home):
         """The MCP configuration file to write in each home: the first of
@@ -643,7 +685,7 @@ class DeclaredClient(Adapter):
         config = self.spec["mcpConfig"]
         candidates = [client_path(config["file"])] + [client_path(f) for f in config.get("fallbackFiles", [])]
         chosen = []
-        for each in client_homes(home, self.app):
+        for each in self.homes(home):
             rel = next((c for c in candidates if (each / c).parent.is_dir()), candidates[0])
             path = client_file(each, self.real_home, rel)
             if path is not None:
@@ -655,7 +697,7 @@ class DeclaredClient(Adapter):
         config = self.spec["mcpConfig"]
         found = []
         for value in [config["file"]] + list(config.get("fallbackFiles", [])):
-            found += self.files(home, value)
+            found += self.files(home, value, every=True)
         return found
 
     # The MCP server entry.
@@ -773,11 +815,11 @@ class DeclaredClient(Adapter):
                 self.set_switch(path, switch, True)
 
     def unroute(self, home, managed):
-        for path in dict.fromkeys(self.files(home, self.spec["route"]["instructions"])):
+        for path in dict.fromkeys(self.files(home, self.spec["route"]["instructions"], every=True)):
             self.set_block(path, None)
         switch = self.spec["route"].get("disableTools")
         if switch:
-            for path in dict.fromkeys(self.files(home, switch["file"])):
+            for path in dict.fromkeys(self.files(home, switch["file"], every=True)):
                 self.set_switch(path, switch, False)
 
     def set_block(self, path, block):

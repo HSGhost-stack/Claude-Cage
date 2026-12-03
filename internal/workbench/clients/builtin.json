@@ -1,0 +1,19 @@
+[
+  {
+    "app": "antigravity",
+    "desktopApp": "antigravity-app/antigravity",
+    "mcpConfig": {
+      "format": "json",
+      "file": "~/.gemini/config/mcp_config.json",
+      "fallbackFiles": ["~/.gemini/antigravity/mcp_config.json"],
+      "key": ["mcpServers"]
+    },
+    "route": { "instructions": "~/.gemini/GEMINI.md" }
+  },
+  {
+    "app": "codex",
+    "desktopApp": "codex-app/codex",
+    "mcpConfig": { "format": "toml", "file": "~/.codex/config.toml", "table": "mcp_servers" },
+    "route": { "instructions": "~/.codex/AGENTS.md" }
+  }
+]

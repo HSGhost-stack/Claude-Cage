@@ -162,6 +162,13 @@ type SearchClientSpec struct {
 	App       string       `json:"app"`
 	MCPConfig ClientConfig `json:"mcpConfig"`
 	Route     ClientRoute  `json:"route"`
+	// Always gives every home the server, as for an accounts plugin's
+	// application. Otherwise a home is given it when DesktopRecord, the
+	// installation record of the declared desktop application in the
+	// environment, says that is installed, or when the home already has
+	// the application's configuration folder.
+	Always        bool   `json:"always,omitempty"`
+	DesktopRecord string `json:"desktopRecord,omitempty"`
 }
 
 // accountsSince is the first application version that keeps accounts for
