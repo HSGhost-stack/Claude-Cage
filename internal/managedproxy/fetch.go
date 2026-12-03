@@ -155,6 +155,10 @@ func resolveInfrastructureWith(ctx context.Context, host string, client *http.Cl
 			}
 		}
 	}
+	// All failed replies may win the select even when cancellation is ready.
+	if err := ctx.Err(); err != nil {
+		return netip.Addr{}, err
+	}
 	return netip.Addr{}, errors.New("代理基础设施 DNS 均不可用或未返回公网 IPv4；请检查主机网络后重试，未使用系统 DNS 回退")
 }
 

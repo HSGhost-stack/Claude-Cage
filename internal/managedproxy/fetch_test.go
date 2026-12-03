@@ -126,8 +126,10 @@ func TestInfrastructureDNSAllUnavailableAndCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := resolveInfrastructureWith(ctx, "example.com", server.Client(), servers); !errors.Is(err, context.Canceled) {
-		t.Fatal("cancellation was not preserved", err)
+	for _, endpoints := range [][]string{servers, nil} {
+		if _, err := resolveInfrastructureWith(ctx, "example.com", server.Client(), endpoints); !errors.Is(err, context.Canceled) {
+			t.Fatal("cancellation was not preserved", err)
+		}
 	}
 }
 
