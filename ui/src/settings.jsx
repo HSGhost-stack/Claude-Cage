@@ -40,6 +40,7 @@ import { HostSearchSettings } from "./host-search-settings.jsx";
 import { ProxySettings } from "./proxy-settings";
 import { ExitPolicyFields } from "./exit-policy";
 import { canonicalExitPolicy } from "./safety-state.mjs";
+import { AgentAwakeSettings } from "./agent-awake-settings";
 import { EnvironmentVersions } from "./environment-versions";
 import { EnvironmentStorage } from "./environment-storage";
 import { EnvironmentCache } from "./environment-cache";
@@ -137,6 +138,7 @@ export function SettingsPanel({
     [staticDraftOffer, setStaticDraftOffer] = useState(false),
     [jobId, setJobId] = useState(""),
     [submitting, setSubmitting] = useState(false);
+  const localMacVM = Boolean(status.local_vm_storage) && !isRemoteClient() && getClientContext().server_platform === "darwin";
   const changed =
     JSON.stringify({
       ...draft,
@@ -348,7 +350,7 @@ export function SettingsPanel({
           <fieldset className="settings-fields" disabled={busy && !(section === "project" && status.storage_recovery?.required)}>
             {section === "mobile" && (isRemoteClient()
               ? <section className="section-title"><h3>{tr("连接这台电脑")}</h3><p>{tr("请先切换到这台电脑的本机环境，再生成或管理手机配对码。")}</p></section>
-              : <MobilePairSettings relay={draft.mobile_relay ?? ""} savedRelay={current.mobile_relay ?? ""} onChange={value => update("mobile_relay",value)} onConfirm={onConfirm} />)}
+              : <MobilePairSettings onOpenWakeSettings={localMacVM ? () => setSection("project") : undefined} relay={draft.mobile_relay ?? ""} savedRelay={current.mobile_relay ?? ""} onChange={value => update("mobile_relay",value)} onConfirm={onConfirm} />)}
             {section === "network" && (
               <>
                 <ProxySettings
@@ -875,6 +877,7 @@ export function SettingsPanel({
                     <FolderOpen size={18} className="settings-row-icon" />
                   </div>
                 </div>
+                {localMacVM && <AgentAwakeSettings />}
                 {status.local_vm_storage && !isRemoteClient() && <EnvironmentStorage status={status} onConfirm={onConfirm} />}
                 {!status.storage_recovery?.required && <EnvironmentVersions status={status} onConfirm={onConfirm} />}
                 {!status.storage_recovery?.required && <EnvironmentCache status={status} onConfirm={onConfirm} />}

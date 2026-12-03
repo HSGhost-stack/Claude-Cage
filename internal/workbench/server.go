@@ -71,6 +71,7 @@ type Server struct {
 	clipboardDone                                    chan struct{}
 	clipboardDesktop                                 string
 	clipboardGuestSession                            string
+	agentAwake                                       agentAwakeController
 	phones                                           mobilePairing
 	instanceID                                       string
 	clientOnly                                       bool
@@ -363,6 +364,10 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		if s.networkPaused {
 			_ = s.closeProxyGate("网络保持暂停，请手动恢复后再联网")
 		}
+		if err := s.loadAgentAwake(); err != nil {
+			diagnostics.Log("warn", "agent-awake", err.Error())
+		}
+		defer s.stopAgentAwake(false)
 		s.startMonitors()
 		if err = s.restorePhone(); err != nil {
 			s.phones.status = "无法恢复手机配对，请移除旧记录后重试"
@@ -426,6 +431,8 @@ func (s *Server) handler() http.Handler {
 	s.agentNativeRoutes(mux)
 	s.mobileCLIRoutes(mux)
 	s.mobileSurfaceRoutes(mux)
+	mux.HandleFunc("GET /api/agent-awake", s.agentAwakeSettings)
+	mux.HandleFunc("POST /api/agent-awake", s.agentAwakeSettings)
 	mux.HandleFunc("GET /api/mobile-pair", s.phoneStatus)
 	mux.HandleFunc("POST /api/mobile-pair", s.pairPhone)
 	mux.HandleFunc("DELETE /api/mobile-pair", s.removePhone)

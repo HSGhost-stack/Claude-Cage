@@ -38,6 +38,17 @@ func TestCLIChannelProtocol(t *testing.T) {
 	}
 }
 
+func TestAgentActivityGuestProbe(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 unavailable")
+	}
+	cmd := exec.Command(python, "-IB", "agent_activity_test.py")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("guest CLI activity: %v\n%s", err, output)
+	}
+}
+
 func TestTerminalJobControl(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
@@ -1057,7 +1068,7 @@ func TestFailedLegacyMobileSessionOpensOnDesktop(t *testing.T) {
 
 func TestImportAndResumeDesktopConversation(t *testing.T) {
 	s, project, resumed := sharedCLIWorkbench(t)
-	cmd := s.sshCommand(s.lifetimeContext(), "-tt", s.sshTarget(), "--", terminalScript(guestPath(project), "claude", "claude"))
+	cmd := s.sshCommand(s.lifetimeContext(), "-tt", s.sshTarget(), "--", terminalScript(guestPath(project), "claude", "claude", ""))
 	original, err := s.terminals.startSession(cmd, project, "claude", claudeSelection{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1220,7 +1231,7 @@ func TestSharedTerminalStartupBrowser(t *testing.T) {
 
 func TestWaitingDesktopApprovalMovesToPhone(t *testing.T) {
 	s, project, _ := sharedCLIWorkbench(t)
-	cmd := s.sshCommand(s.lifetimeContext(), "-tt", s.sshTarget(), "--", terminalScript(guestPath(project), "claude", "claude"))
+	cmd := s.sshCommand(s.lifetimeContext(), "-tt", s.sshTarget(), "--", terminalScript(guestPath(project), "claude", "claude", ""))
 	original, err := s.terminals.startSession(cmd, project, "claude", claudeSelection{}, nil)
 	if err != nil {
 		t.Fatal(err)

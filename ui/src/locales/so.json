@@ -3939,5 +3939,18 @@
   "账号浏览器未能打开，请检查 Chromium 和账号出口。": "Biraawsarka akoonka lama furi karin. Hubi Chromium iyo marinka bixitaanka akoonka.",
   "账号浏览器未能打开页面，请确认配置已打开。": "Biraawsarka akoonku bogga ma furi karin. Hubi in astaanta biraawsarku furan tahay.",
   "请先关闭账号浏览器和 Desktop。": "Marka hore xidh biraawsarka akoonka iyo Desktop.",
-  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "Akoonka lagu soo galay kuma habboona astaanta biraawsarka. Mar kale ku oggolow akoonka ku habboon."
+  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "Akoonka lagu soo galay kuma habboona astaanta biraawsarka. Mar kale ku oggolow akoonka ku habboon.",
+  "等待审批": "Sugaya oggolaansho",
+  "任务已结束，短暂保持唤醒": "Hawshu way dhammaatay, kombiyuutarku muddo gaaban ayuu soo jeedi doonaa",
+  "Agent 空闲": "Wakiilku wax shaqo ah ma hayo",
+  "电量过低，已暂停": "Waxaa loo hakiyey baytariga oo hooseeya",
+  "Agent 工作时保持唤醒": "Mac ha soo jeedo inta wakiilku shaqaynayo",
+  "本地 Claude Code 或 Codex CLI 执行任务时，Mac 可以熄屏并继续运行。": "Inta Claude Code ama Codex CLI uu hawl maxalli ah fulinayo, Mac wuu sii shaqayn karaa iyadoo shaashaddu dansan tahay.",
+  "保持唤醒已关闭，Mac 可正常休眠。": "Soo jeedinta waa la damiyey. Mac wuu seexan karaa.",
+  "配对期间始终保持唤醒": "Ha soo jeedo mar kasta oo telefoon ku lammaan yahay",
+  "仅在 Agent 工作时": "Keliya inta wakiilku shaqaynayo",
+  "Agent 防休眠已生效": "Wakiilku wuxuu ka hortagayaa hurdada",
+  "Agent 当前未阻止休眠": "Wakiilku hadda kama hortagayo hurdada",
+  "有效至 {0}": "Ilaa {0}",
+  "已配对手机正在让主机保持唤醒，屏幕可正常熄灭。": "Telefoonka lammaan ayaa kombiyuutarka soo jeedinaya. Shaashaddu sidii caadiga ahayd way dami kartaa."
 }

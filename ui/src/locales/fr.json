@@ -3939,5 +3939,18 @@
   "账号浏览器未能打开，请检查 Chromium 和账号出口。": "Impossible d’ouvrir le navigateur du compte. Vérifiez Chromium et la sortie du compte.",
   "账号浏览器未能打开页面，请确认配置已打开。": "Le navigateur du compte n’a pas pu ouvrir la page. Vérifiez que le profil est ouvert.",
   "请先关闭账号浏览器和 Desktop。": "Fermez d’abord le navigateur du compte et Desktop.",
-  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "L’identité de connexion ne correspond pas au profil du navigateur. Autorisez de nouveau avec le compte correspondant."
+  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "L’identité de connexion ne correspond pas au profil du navigateur. Autorisez de nouveau avec le compte correspondant.",
+  "等待审批": "En attente d’approbation",
+  "任务已结束，短暂保持唤醒": "Tâche terminée, maintien temporaire en éveil",
+  "Agent 空闲": "Agent inactif",
+  "电量过低，已暂停": "En pause, batterie faible",
+  "Agent 工作时保持唤醒": "Garder le Mac éveillé pendant le travail de l’agent",
+  "本地 Claude Code 或 Codex CLI 执行任务时，Mac 可以熄屏并继续运行。": "Quand Claude Code ou Codex CLI exécute une tâche locale, le Mac continue de fonctionner même si l’écran s’éteint.",
+  "保持唤醒已关闭，Mac 可正常休眠。": "Le maintien en éveil est désactivé. Le Mac peut se mettre en veille.",
+  "配对期间始终保持唤醒": "Toujours garder le Mac éveillé pendant le jumelage",
+  "仅在 Agent 工作时": "Uniquement pendant le travail de l’agent",
+  "Agent 防休眠已生效": "L’agent empêche la mise en veille",
+  "Agent 当前未阻止休眠": "L’agent n’empêche pas la mise en veille actuellement",
+  "有效至 {0}": "Jusqu’à {0}",
+  "已配对手机正在让主机保持唤醒，屏幕可正常熄灭。": "Le téléphone jumelé garde l’ordinateur éveillé. L’écran peut s’éteindre normalement."
 }

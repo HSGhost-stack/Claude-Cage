@@ -27,6 +27,7 @@ var (
 )
 
 type terminalRequest struct {
+	programStatusID string
 	BackgroundLogin bool    `json:"background_login,omitempty"`
 	LoginProxyNode  *string `json:"login_proxy_node,omitempty"`
 	Workspace       string  `json:"workspace"`
@@ -85,6 +86,7 @@ func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, w
 		title = "Claude 账号登录"
 	}
 	session := newTerminalSession(file)
+	session.programStatus.id = input.programStatusID
 	session.hostInput = input.hostInput
 	session.creationOrder = m.sequence
 	session.backgroundLogin = background
@@ -423,7 +425,10 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			launchCommand += " --add-dir " + shellescape.Quote(directory)
 		}
 	}
-	script := terminalScript(guestPath(workspace), input.Kind, launchCommand)
+	if input.Kind != "claude-login" && s.supportsAgentAwake() {
+		input.programStatusID = randomToken()[:32]
+	}
+	script := terminalScript(guestPath(workspace), input.Kind, launchCommand, input.programStatusID)
 	var selection claudeSelection
 	var finished func()
 	if managed {
@@ -467,7 +472,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			if !login && selection.Subject == "" {
 				return nil, errors.New("Claude 账号状态已变化，请重试")
 			}
-			script = managedClaudeTerminalScript(guestPath(workspace), launchCommand, selection.GuestID, selection.Subject, login)
+			script = managedClaudeTerminalScript(guestPath(workspace), launchCommand, selection.GuestID, selection.Subject, login, input.programStatusID)
 			if login {
 				if selection.ID != "" {
 					a, err := s.accountForRoute(selection.ID)
@@ -496,7 +501,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 	}
 	var conversation *mobileRecord
 	if input.Kind == "claude" && sharedCLILauncher(command) {
-		script, conversation, err = s.prepareTerminalConversation(workspace, selection, input.sharedID, input.AutoHandoff)
+		script, conversation, err = s.prepareTerminalConversation(workspace, selection, input.sharedID, input.AutoHandoff, input.programStatusID)
 		if err != nil {
 			return nil, err
 		}
@@ -739,7 +744,7 @@ func claudeGuestReportCommand(id, subject string) string {
 	return command
 }
 
-func managedClaudeTerminalScript(workspace, command, accountID, subject string, login bool) string {
+func managedClaudeTerminalScript(workspace, command, accountID, subject string, login bool, terminalID string) string {
 	if login {
 		return "cd \"$HOME\" && exec /usr/local/bin/cage-claude-account login " + shellescape.Quote(accountID)
 	}
@@ -753,15 +758,22 @@ func managedClaudeTerminalScript(workspace, command, accountID, subject string, 
 	}
 	env += `export PATH="/usr/local/lib/cage-claude-bin:$PATH"; `
 	body := env + `eval "$CAGE_TERMINAL_COMMAND"; unset CAGE_TERMINAL_COMMAND; exec bash -i`
-	return "cd " + shellescape.Quote(workspace) +
-		" && exec env TERM=xterm-256color COLORTERM=truecolor CAGE_WORKBENCH=1 CAGE_TERMINAL_COMMAND=" +
+	return terminalEnvironment(workspace, terminalID) + "CAGE_TERMINAL_COMMAND=" +
 		shellescape.Quote(command) + " bash -lic " + shellescape.Quote(body)
+}
+
+func terminalEnvironment(workspace, terminalID string) string {
+	prefix := "cd " + shellescape.Quote(workspace) + " && exec env TERM=xterm-256color COLORTERM=truecolor CAGE_WORKBENCH=1 "
+	if terminalID != "" {
+		prefix += `TERM_SESSION_ID="${TERM_SESSION_ID:-` + terminalID + `}" `
+	}
+	return prefix
 }
 
 // The saved command is interpreted only by the guest's interactive shell.
 // Reconnecting a viewer never executes it again; exiting Claude leaves a shell.
-func terminalScript(workspace, kind, command string) string {
-	prefix := "cd " + shellescape.Quote(workspace) + " && exec env TERM=xterm-256color COLORTERM=truecolor CAGE_WORKBENCH=1 "
+func terminalScript(workspace, kind, command, terminalID string) string {
+	prefix := terminalEnvironment(workspace, terminalID)
 	if kind != "claude" {
 		return prefix + "bash -l"
 	}
