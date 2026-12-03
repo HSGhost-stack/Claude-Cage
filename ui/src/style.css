@@ -1947,14 +1947,14 @@ svg {
   user-select: none;
 }
 .project-disclosure[aria-keyshortcuts]:hover,
-.sidebar-tab > button[aria-keyshortcuts]:hover {
+.sidebar-tab > button[aria-keyshortcuts~="Alt+ArrowUp"]:hover {
   cursor: grab;
 }
 .sidebar-project[data-project-dragging] > .project-heading {
   opacity: .5;
 }
 .sidebar-project[data-project-dragging] .project-disclosure,
-.sidebar-tab.dragging > button[aria-keyshortcuts] {
+.sidebar-tab.dragging > button[aria-keyshortcuts~="Alt+ArrowUp"] {
   cursor: grabbing;
 }
 :is(.sidebar-project, .sidebar-tab)[data-drop-position]::after {

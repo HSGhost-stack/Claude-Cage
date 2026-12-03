@@ -2803,7 +2803,8 @@ function App() {
             <label htmlFor="tab-title">{rename.project ? tr("项目名称") : rename.desktop ? tr("Desktop 名称") : rename.appAccount ? tr("账号备注") : tr("标签名称")}</label>
             <input
               id="tab-title"
-              autoFocus
+              // Modal focuses this first field after recording the trigger
+              // (pencil, menu item or F2 row) so closing can restore focus.
               disabled={rename.saving}
               maxLength={rename.appAccount ? 40 : 100}
               value={rename.title}
