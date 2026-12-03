@@ -279,12 +279,10 @@ func (run *agentAwakeRun) watch(ctx context.Context, sample func(context.Context
 	}()
 	defer func() { <-samplerDone }()
 	var policy keepawake.AgentPolicy
-	var release context.CancelFunc
-	var released chan struct{}
+	var release func()
 	stop := func() {
 		if release != nil {
 			release()
-			<-released
 			release = nil
 		}
 	}
@@ -313,13 +311,16 @@ func (run *agentAwakeRun) watch(ctx context.Context, sample func(context.Context
 			}
 		}
 		if decision.Hold && release == nil {
-			var powerCtx context.Context
-			powerCtx, release = context.WithCancel(ctx)
-			released = make(chan struct{})
-			go func(done chan struct{}) {
+			powerCtx, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			release = func() {
+				cancel()
+				<-done
+			}
+			go func() {
 				defer close(done)
 				hold(powerCtx, func(state keepawake.State) { run.mu.Lock(); run.power = state; run.mu.Unlock() })
-			}(released)
+			}()
 		} else if !decision.Hold {
 			stop()
 		}
