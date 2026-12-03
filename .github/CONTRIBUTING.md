@@ -136,7 +136,7 @@ bash scripts/build-app.sh
 | 现象 | 处理 |
 | --- | --- |
 | cgo 链接报 `unknown architecture`（例如 `arm64e.x1`）或 Swift 报 `this SDK is not supported by the compiler` | 默认 SDK 比本机 clang 或 swiftc 新。未设置 `SDKROOT` 时，脚本会改用本机已安装、同时通过 C 链接与 Swift 导入 Cocoa 探测的最新 SDK 并提示所用路径；都不可用时请更新 Xcode 或 Command Line Tools，或手动设置 `SDKROOT`。 |
-| Swift 报 `redefinition of module 'SwiftBridging'` | Command Line Tools 升级后残留了旧的模块映射文件，`usr/include/swift/module.modulemap` 与 `bridging.modulemap` 重复定义。重新安装 Command Line Tools，或用 `xcode-select` 选择完整 Xcode。脚本不修改系统工具链。 |
+| Swift 报 `redefinition of module 'SwiftBridging'` | Command Line Tools 升级后残留了旧的模块映射文件，`usr/include/swift/module.modulemap` 与 `bridging.modulemap` 重复定义。报错指向 `swiftc` 所在工具链中的这两个文件、且旧文件只需删去一个简单的 `SwiftBridging` 块时，构建脚本先在本次探测目录中验证去掉该块的副本，再按工具链路径和旧文件内容发布到 `_output/cache/swift-bridging`（已发布的文件不改写也不删除，同一检出中的并行构建可共用），并只为本次构建的 `swiftc` 加上 Clang VFS overlay，同时提示所用路径；条件不满足或加上 overlay 后仍失败时，原样报错。彻底解决请重新安装 Command Line Tools，或用 `xcode-select` 选择完整 Xcode。脚本不修改系统工具链。 |
 | 图标生成阶段出现与 Swift 无关的报错 | `PATH` 上可能有同名的非 Apple `swift`。构建脚本通过 `xcrun` 调用 Swift，若仍失败，检查 `xcode-select -p`。 |
 | 签名报 `resource fork, Finder information, or similar detritus not allowed` | 文件同步软件可能在签名期间写入 Finder 属性。脚本在本机临时目录签名，使用 `--install` 可直接安装到 `~/Applications`。若只需构建且同步目录中的成品无法通过校验，可将 `CAGE_BUILD_OUTPUT` 设为同步目录外的绝对 `.app` 路径。 |
 | `npm ci` 报 `EBADENGINE`，随后 Rolldown 可能报 `Cannot find native binding` | 用 `node -v` 与警告中的版本要求对照。若当前 Node 版本不符合要求，切换到 Node 24 后重新构建。 |
