@@ -802,6 +802,10 @@ func (g *EgressGate) serveDiagnostic(parent context.Context, conn net.Conn, faul
 // token for the internal diagnostic channel. It never includes raw errors, URLs,
 // addresses, or credentials.
 func diagnosticProbeReason(err error) string {
+	switch code := usererror.Code(err); code {
+	case "node.connect.timeout", "node.handshake.timeout":
+		return code
+	}
 	switch {
 	case errors.Is(err, ErrRealityAuthFailed):
 		return "reality_auth"
