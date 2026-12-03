@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"os/user"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,8 +27,12 @@ const (
 	PlaceholderUser   = "{{HOST_USER}}"
 	PlaceholderName   = "{{HOST_NAME}}"
 	PlaceholderDomain = "{{HOST_DOMAIN}}"
-	placeholderIP     = "{{HOST_IP_%d}}"
-	placeholderMAC    = "{{HOST_MAC_%d}}"
+	// PlaceholderUserDir stands in for any other folder directly under a
+	// users folder: another account's, or this account's in a spelling the
+	// rules above do not know. It is never restored.
+	PlaceholderUserDir = "{{USER_DIR}}"
+	placeholderIP      = "{{HOST_IP_%d}}"
+	placeholderMAC     = "{{HOST_MAC_%d}}"
 )
 
 // HostIdentity is what identifies this computer and its user. Every field
@@ -70,6 +75,13 @@ func CurrentHostIdentity() HostIdentity {
 		id.Homes = append(id.Homes, home)
 	}
 	id.Homes = append(id.Homes, os.Getenv("USERPROFILE"))
+	// Programs may print the profile folder in its 8.3 form, such as
+	// C:\Users\ALICEW~1, which no other spelling matches.
+	for _, home := range id.Homes {
+		if short := shortPath(home); short != "" {
+			id.Homes = append(id.Homes, short)
+		}
+	}
 	interfaces, _ := net.Interfaces()
 	for _, iface := range interfaces {
 		if len(iface.HardwareAddr) == 6 {
@@ -215,8 +227,8 @@ func (s *Scrubber) build(id HostIdentity) ([]scrubRule, string) {
 }
 
 // homeSpellings are the ways output may write a profile folder: as given,
-// with the other slash, with backslashes escaped as in JSON, and as Git
-// Bash writes a Windows path.
+// with the other slash, with backslashes escaped as in JSON, as Git Bash
+// writes a Windows path, and percent-encoded as in a URL.
 func homeSpellings(home string) []string {
 	spellings := []string{home}
 	if strings.Contains(home, `\`) {
@@ -224,6 +236,13 @@ func homeSpellings(home string) []string {
 		spellings = append(spellings, forward, strings.ReplaceAll(home, `\`, `\\`))
 		if len(forward) > 2 && forward[1] == ':' {
 			spellings = append(spellings, "/"+strings.ToLower(forward[:1])+forward[2:])
+		}
+		for _, slash := range []string{"%5C", "%2F"} {
+			encoded := strings.ReplaceAll(home, `\`, slash)
+			spellings = append(spellings, encoded)
+			if len(encoded) > 2 && encoded[1] == ':' {
+				spellings = append(spellings, encoded[:1]+"%3A"+encoded[2:])
+			}
 		}
 	}
 	return spellings
@@ -235,7 +254,68 @@ func (s *Scrubber) Scrub(text string) string {
 		return text
 	}
 	rules, _ := s.current()
-	return scrubWith(rules, text)
+	return scrubUserDirs(scrubWith(rules, text))
+}
+
+// The folders that hold one folder per account: C:\Users\<name> in any
+// slash, escaping or percent-encoding; Git Bash's /c/Users/<name>; and the
+// Unix /home/<name> and macOS /Users/<name>. A users folder further down a
+// path, such as a project's Assets/Users, does not start a match.
+var userDirPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\b[a-z](?::|%3a)(?:\\+|/|%5c|%2f)users(?:\\+|/|%5c|%2f)`),
+	regexp.MustCompile(`(?i)(?:^|[\s"'=(:,;\[])/[a-z]/users/`),
+	regexp.MustCompile(`(?:^|[\s"'=(:,;\[])/(?:home|Users)/`),
+}
+
+// sharedUserDirs are folders under a users folder that belong to no one.
+var sharedUserDirs = []string{"public", "default", "all", "all users", "default user", "shared"}
+
+// scrubUserDirs replaces the account folder name after a users folder with
+// a placeholder, whoever's it is. The profile rules catch this account's
+// folder in the spellings they know; this catches the rest, such as another
+// account's folder or a spelling of this one no rule has.
+func scrubUserDirs(text string) string {
+	for _, pattern := range userDirPatterns {
+		locations := pattern.FindAllStringIndex(text, -1)
+		if locations == nil {
+			continue
+		}
+		var out strings.Builder
+		last := 0
+		for _, loc := range locations {
+			end := loc[1]
+			if end < last {
+				continue
+			}
+			name := userDirName(text[end:])
+			if name == "" || slices.Contains(sharedUserDirs, foldASCII(name)) {
+				continue
+			}
+			out.WriteString(text[last:end])
+			out.WriteString(PlaceholderUserDir)
+			last = end + len(name)
+		}
+		out.WriteString(text[last:])
+		text = out.String()
+	}
+	return text
+}
+
+// userDirName is the folder name text starts with: up to the next slash,
+// quote, space or other character a folder name or the line around it ends
+// with. A placeholder already there is not a name.
+func userDirName(text string) string {
+	end := strings.IndexAny(text, "\\/%\"'<>|:*?,;()[]{}\r\n\t ")
+	if end < 0 {
+		end = len(text)
+	}
+	// "All Users" and "Default User" hold a space.
+	for _, shared := range []string{"all users", "default user"} {
+		if len(text) >= len(shared) && foldASCII(text[:len(shared)]) == shared {
+			return text[:len(shared)]
+		}
+	}
+	return text[:end]
 }
 
 func scrubWith(rules []scrubRule, text string) string {

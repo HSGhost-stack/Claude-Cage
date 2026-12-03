@@ -54,7 +54,9 @@ func TestScrubKeepsWorkAddressesAndWords(t *testing.T) {
 		"http://127.0.0.1:18080/mcp",          // loopback stays usable
 		"svn.corp.example.com",                // a dotted work host under the domain
 		`E:\Work\ExampleGame\src`,             // a project path
-		`C:\Users\alicebob\x`,                 // another user's folder
+		`E:\Work\ExampleGame\Assets\Users\x`,  // a users folder inside a project
+		"GET /users/1024 200",                 // a web route, not a home folder
+		`C:\Users\Public\Documents`,           // the shared folder
 		"malice and alicex",                   // words that only contain the name
 		"hash 8c1645aa0b7eff",                 // a longer hex string
 		"{{HOST_HOME}} already a placeholder", // nothing to do twice
@@ -62,6 +64,41 @@ func TestScrubKeepsWorkAddressesAndWords(t *testing.T) {
 		if got := s.Scrub(text); got != text {
 			t.Errorf("Scrub(%q) = %q, want it unchanged", text, got)
 		}
+	}
+}
+
+// What ssh -v, ssh's errors and other programs print: the profile folder in
+// spellings the profile rules know, and in ones only the users-folder rule
+// catches, such as the 8.3 name, percent-encoding, another account's folder,
+// or a Unix home named after an account too generic to replace as a word.
+func TestScrubCatchesProfileFoldersInAnySpelling(t *testing.T) {
+	s := NewScrubber(func() HostIdentity {
+		id := testIdentity()
+		id.Homes = append(id.Homes, `C:\Users\ALICEW~1`)
+		return id
+	})
+	cases := map[string]string{
+		`debug1: Reading configuration data C:\\Users\\alice/.ssh/config`:         `debug1: Reading configuration data {{HOST_HOME}}/.ssh/config`,
+		`debug3: Failed to open file:C:/Users/alice/.ssh/config error:2`:          `debug3: Failed to open file:{{HOST_HOME}}/.ssh/config error:2`,
+		`identity file C:\Users\ALICEW~1\.ssh\id_ed25519 type -1`:                 `identity file {{HOST_HOME}}\.ssh\id_ed25519 type -1`,
+		`file:///C:%5CUsers%5Calice%5C.ssh`:                                       `file:///{{HOST_HOME}}%5C.ssh`,
+		`C%3A%2FUsers%2Falice%2F.ssh`:                                             `{{HOST_HOME}}%2F.ssh`,
+		`C:\Users\alicebob\x`:                                                     `C:\Users\{{USER_DIR}}\x`,
+		`"C:\\\\Users\\\\someone\\\\.ssh"`:                                        `"C:\\\\Users\\\\{{USER_DIR}}\\\\.ssh"`,
+		`D:/users/OTHER~1/.ssh/known_hosts`:                                       `D:/users/{{USER_DIR}}/.ssh/known_hosts`,
+		`HOME=/c/Users/bo/.ssh`:                                                   `HOME=/c/Users/{{USER_DIR}}/.ssh`,
+		`no such file: /home/admin/.ssh/config`:                                   `no such file: /home/{{USER_DIR}}/.ssh/config`,
+		`'/Users/admin/.ssh/id_rsa'`:                                              `'/Users/{{USER_DIR}}/.ssh/id_rsa'`,
+		`C:\Users\All Users\x and C:\Users\Default User\y and C:\Users\Default\z`: `C:\Users\All Users\x and C:\Users\Default User\y and C:\Users\Default\z`,
+	}
+	for in, want := range cases {
+		if got := s.Scrub(in); got != want {
+			t.Errorf("Scrub(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
+	// The placeholder for other folders is never turned back into a path.
+	if got := s.Restore(`type C:\Users\{{USER_DIR}}\x`); got != `type C:\Users\{{USER_DIR}}\x` {
+		t.Fatalf("restored %q", got)
 	}
 }
 
