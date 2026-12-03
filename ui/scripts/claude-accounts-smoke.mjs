@@ -469,6 +469,7 @@ try {
   await page.waitForResponse(response => response.url().endsWith("/api/terminals") && response.request().method() === "GET");
   await page.getByRole("button", {name:"打开授权终端"}).click();
   const loginTerminal = page.getByRole("dialog", {name:"Claude 账号登录"});
+  await loginTerminal.getByText("Paste code here if prompted >", {exact: true}).waitFor();
   await loginTerminal.locator(".xterm-helper-textarea").pressSequentially("fixture-code");
   await loginTerminal.locator(".xterm-helper-textarea").press("Enter");
   assert.equal(await Promise.race([input.promise, page.waitForTimeout(3000)]), "fixture-code\r");
