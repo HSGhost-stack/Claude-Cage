@@ -139,30 +139,108 @@ func TestClaudeDesktopUpdateStopsAndRestartsRunningInstances(t *testing.T) {
 		}
 	})
 
-	t.Run("maintenance-failure-does-not-restart", func(t *testing.T) {
+	t.Run("failed-stop-reopens-earlier-desktops-before-maintenance", func(t *testing.T) {
 		s, trace := setupServer(t)
+		s.claudeDesktopHooks.stopDefault = func(context.Context) error { return errors.New("default stop failed") }
+		err := s.updateClaudeDesktop()
+		want := []string{"stop:" + acctA, "start:" + acctA}
+		if err == nil || !strings.Contains(err.Error(), "default stop failed") || !reflect.DeepEqual(*trace, want) {
+			t.Fatalf("trace=%v, err=%v", *trace, err)
+		}
+	})
+
+	t.Run("package-retry-restores-legacy-instance-and-observed-login", func(t *testing.T) {
+		s, trace := setupServer(t)
+		list, err := s.loadClaudeAccounts()
+		if err != nil {
+			t.Fatal(err)
+		}
+		list.find(acctA).DesktopInstanceID = "" // An instance created before registration.
+		list.find(acctStopped).Email = "switched@example.com"
+		list.find(acctStopped).Organization = "org"
+		if err = s.saveClaudeAccounts(list); err != nil {
+			t.Fatal(err)
+		}
+		s.claudeDesktopHooks.inspect = func(context.Context) (map[string]desktopObservation, error) {
+			return map[string]desktopObservation{
+				"default":       {Running: true},
+				acctA:           {Running: true, Identity: &claudeGuestSnapshot{LoggedIn: true, Email: "switched@example.com", Organization: "org"}},
+				acctBrowserOnly: {Running: true, BrowserOnly: true},
+			}, nil
+		}
+		maintenance := s.claudeDesktopHooks.maintenance
 		s.claudeDesktopHooks.maintenance = func(context.Context, string) error {
 			*trace = append(*trace, "maintenance-fail")
 			return errors.New("apt failed")
 		}
-		err := s.updateClaudeDesktop()
-		if err == nil || !strings.Contains(err.Error(), "apt failed") {
-			t.Fatalf("expected maintenance error, got %v", err)
-		}
+		err = s.updateClaudeDesktop()
 		want := []string{"stop:" + acctA, "stop:default", "maintenance-fail"}
+		if err == nil || !strings.Contains(err.Error(), "apt failed") || !reflect.DeepEqual(*trace, want) {
+			t.Fatalf("trace=%v, err=%v", *trace, err)
+		}
+		// Both native services are down now. The browser-only service stays up.
+		s.claudeDesktopHooks.inspect = func(context.Context) (map[string]desktopObservation, error) {
+			return map[string]desktopObservation{acctBrowserOnly: {Running: true, BrowserOnly: true}}, nil
+		}
+		s.desktopAction = func(_ context.Context, instance string, owner claudeAccount, action string) error {
+			*trace = append(*trace, action+":"+instance+"="+owner.Email)
+			return nil
+		}
+		s.claudeDesktopHooks.maintenance = maintenance
+		if err = s.updateClaudeDesktop(); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, "maintenance", "start:default", "start:"+acctStopped+"=switched@example.com")
 		if !reflect.DeepEqual(*trace, want) {
 			t.Fatalf("trace=%v, want %v", *trace, want)
+		}
+		// Once restored, a user-closed instance stays closed on the next update.
+		if err = s.updateClaudeDesktop(); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(*trace, append(want, "maintenance")) {
+			t.Fatalf("unexpected reopen: %v", *trace)
+		}
+	})
+
+	t.Run("reopens-unmigrated-running-account-without-a-new-login", func(t *testing.T) {
+		s, trace := setupServer(t)
+		list, err := s.loadClaudeAccounts()
+		if err != nil {
+			t.Fatal(err)
+		}
+		list.find(acctA).DesktopInstanceID = ""
+		if err = s.saveClaudeAccounts(list); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.updateClaudeDesktop(); err != nil {
+			t.Fatal(err)
+		}
+		if (*trace)[len(*trace)-1] != "start:"+acctA {
+			t.Fatalf("legacy window not restored: %v", *trace)
 		}
 	})
 
 	t.Run("restart-failure-reports-updated-and-reopen-error", func(t *testing.T) {
-		s, _ := setupServer(t)
+		s, trace := setupServer(t)
+		start := s.claudeDesktopHooks.startDefault
 		s.claudeDesktopHooks.startDefault = func() error {
 			return errors.New("display timeout")
 		}
 		err := s.updateClaudeDesktop()
 		if err == nil || !strings.Contains(err.Error(), "Claude Desktop 已更新") || !strings.Contains(err.Error(), "display timeout") {
 			t.Fatalf("unexpected restart error: %v", err)
+		}
+		*trace = nil
+		s.claudeDesktopHooks.inspect = func(context.Context) (map[string]desktopObservation, error) {
+			return map[string]desktopObservation{}, nil
+		}
+		s.claudeDesktopHooks.startDefault = start
+		if err = s.updateClaudeDesktop(); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(*trace, []string{"maintenance", "start:default"}) {
+			t.Fatalf("retry should only reopen the outstanding window: %v", *trace)
 		}
 	})
 }

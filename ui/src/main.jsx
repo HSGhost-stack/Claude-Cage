@@ -1349,7 +1349,7 @@ function App() {
     showHome,
     safetyOpen,
     dialog,
-    job: status.job,
+    job: status?.job,
     layout,
     tabs,
     select,
