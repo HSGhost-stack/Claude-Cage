@@ -19,25 +19,34 @@ export function reconcileSessionSnapshot(previous, incoming, inactive = false) {
   return changed ? next : previous;
 }
 
+export function retainArchivedSelection(selected, sessions) {
+  if (!selected.size) return selected;
+  const ids = new Set(sessions.map(session => session.id));
+  const retained = [...selected].filter(id => ids.has(id));
+  return retained.length === selected.size ? selected : new Set(retained);
+}
+
 // The first load (including a user-triggered refresh) shows feedback; routine
 // polling is silent. Schedule after completion so requests never overlap.
 export function startSessionPolling(request, { onResult, onError, onLoading }, {
   interval = 5000, schedule = setTimeout, cancel = clearTimeout,
 } = {}) {
-  let live = true, timer;
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timer;
   const load = async (foreground = false) => {
-    if (!live) return;
+    if (signal.aborted) return;
     if (foreground) onLoading?.(true);
     try {
-      const result = await request();
-      if (live) onResult(result);
+      const result = await request(signal);
+      if (!signal.aborted) onResult(result);
     } catch (error) {
-      if (live) onError(error);
+      if (!signal.aborted) onError(error);
     } finally {
-      if (live && foreground) onLoading?.(false);
+      if (!signal.aborted && foreground) onLoading?.(false);
     }
-    if (live) timer = schedule(() => void load(), interval);
+    if (!signal.aborted) timer = schedule(() => void load(), interval);
   };
   void load(true);
-  return () => { live = false; cancel(timer); };
+  return () => { controller.abort(); cancel(timer); };
 }

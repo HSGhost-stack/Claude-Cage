@@ -4,9 +4,9 @@ import { api } from "./api";
 import { InlineSelect } from "./inline-select";
 import "./cli-sessions.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
-import { reconcileSessionSnapshot, startSessionPolling } from "./cli-session-state.mjs";
+import { reconcileSessionSnapshot, retainArchivedSelection, startSessionPolling } from "./cli-session-state.mjs";
 
-export const desktopSessionRequest = (path, options = {}) => api("/cli" + path, options.body);
+export const desktopSessionRequest = (path, options = {}) => api("/cli" + path, options.body, undefined, {}, options);
 export const sessionsChanged = () => window.dispatchEvent(new Event("cage-cli-sessions-changed"));
 const archiveDateCache = new Map();
 function formatArchiveDate(date) {
@@ -44,16 +44,13 @@ export function useCLISessions(enabled, visible) {
   }, []);
   useEffect(() => {
     if (!enabled || !visible) { setLoading(false); return; }
-    return startSessionPolling(() => desktopSessionRequest("/sessions"), {
+    return startSessionPolling(signal => desktopSessionRequest("/sessions", { signal }), {
       onLoading: setLoading,
       onResult: result => {
         setSessions(previous => reconcileSessionSnapshot(previous, result.sessions || [], Boolean(result.notice)));
         setError(result.notice || "");
       },
-      onError: error => {
-        setError(error.message);
-        setSessions(previous => reconcileSessionSnapshot(previous, previous, true));
-      },
+      onError: error => setError(error.message),
     });
   }, [enabled, visible, revision]);
   const continued = view => {
@@ -79,20 +76,16 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, onRes
   const [resultMessage, setResultMessage] = useState("");
   const [progress, setProgress] = useState(null);
   useEffect(() => {
-    let live = true, timer;
-    const load = async () => {
-      try {
-        const result = await request("/sessions?archived=true");
-        if (live) {
-          const list = result.sessions || [];
-          setSessions(previous => reconcileSessionSnapshot(previous, list)); setReadError(result.notice || "");
-          setSelected(previous => new Set([...previous].filter(id => list.some(session => session.id === id))));
-        }
-      } catch (error) { if (live) setReadError(error.message); }
-      if (live) timer = setTimeout(load, 5000);
-    };
-    if (!busy) void load();
-    return () => { live = false; clearTimeout(timer); };
+    if (busy) return;
+    return startSessionPolling(signal => request("/sessions?archived=true", { signal }), {
+      onResult: result => {
+        const list = result.sessions || [];
+        setSessions(previous => reconcileSessionSnapshot(previous, list));
+        setSelected(previous => retainArchivedSelection(previous, list));
+        setReadError(result.notice || "");
+      },
+      onError: error => setReadError(error.message),
+    });
   }, [request, revision, busy]);
   const change = async (items, operation) => {
     if (busy) return;

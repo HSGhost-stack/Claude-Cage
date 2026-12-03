@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reconcileSessionSnapshot, startSessionPolling } from "./cli-session-state.mjs";
+import { reconcileSessionSnapshot, retainArchivedSelection, startSessionPolling } from "./cli-session-state.mjs";
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -65,4 +65,29 @@ test("a failed poll keeps polling and reports the error", async () => {
   await tick();
   assert.equal(requests, 2);
   stop();
+});
+
+test("an equivalent archive listing keeps the selection, removing only missing sessions", () => {
+  const selected = new Set(["b", "a"]);
+  const list = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  assert.equal(retainArchivedSelection(selected, list), selected);
+  assert.deepEqual([...retainArchivedSelection(selected, list.slice(1))], ["b"]);
+  assert.deepEqual([...selected], ["b", "a"]);
+});
+
+test("stopping a pending poll aborts its request without publishing or scheduling", async () => {
+  let signal, complete;
+  const events = [];
+  const stop = startSessionPolling(requestSignal => {
+    signal = requestSignal;
+    return new Promise(resolve => { complete = resolve; });
+  }, {
+    onResult: () => events.push("result"), onError: () => events.push("error"),
+    onLoading: value => events.push(value),
+  }, { schedule: () => events.push("next"), cancel: () => {} });
+  stop();
+  assert.equal(signal.aborted, true);
+  complete({ sessions: [] });
+  await tick();
+  assert.deepEqual(events, [true]);
 });
