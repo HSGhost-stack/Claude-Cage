@@ -124,11 +124,20 @@ type SearchClient struct {
 // servers table of a TOML file.
 type ClientConfig struct {
 	// Format is "json" or "toml".
-	Format string   `json:"format"`
-	File   string   `json:"file"`
-	Key    []string `json:"key,omitempty"`
-	Table  string   `json:"table,omitempty"`
+	Format string `json:"format"`
+	File   string `json:"file"`
+	// FallbackFiles are where other versions of the application keep the
+	// same file, newest first. In each home Cage writes the first of File
+	// and these whose folder exists, and File when none does, so a version
+	// that has not moved its configuration yet still gets the servers.
+	FallbackFiles []string `json:"fallbackFiles,omitempty"`
+	Key           []string `json:"key,omitempty"`
+	Table         string   `json:"table,omitempty"`
 }
+
+// fallbackFilesSince is the first application version that reads
+// searchClient.mcpConfig.fallbackFiles; older ones reject the field.
+var fallbackFilesSince = [3]int{0, 2, 9}
 
 // ClientRoute steers the application's own searches to the search tools:
 // a block Cage keeps in its global instructions file and, when its
@@ -232,6 +241,15 @@ func (c ClientConfig) check(where string) error {
 	switch {
 	case !validHomePath(c.File):
 		return fmt.Errorf("%s.file must be a path in the home folder, written ~/...", where)
+	case len(c.FallbackFiles) > 3:
+		return fmt.Errorf("%s.fallbackFiles: at most three", where)
+	}
+	for i, file := range c.FallbackFiles {
+		if !validHomePath(file) || file == c.File || slices.Contains(c.FallbackFiles[:i], file) {
+			return fmt.Errorf("%s.fallbackFiles: %q must be another path in the home folder, written ~/...", where, file)
+		}
+	}
+	switch {
 	case c.Format == "json":
 		if c.Table != "" || len(c.Key) == 0 || len(c.Key) > 4 {
 			return fmt.Errorf("%s: a json file names the servers object by key, one to four names", where)
@@ -433,6 +451,13 @@ func (m *Manifest) checkAccounts() error {
 	}
 	if floor, ok := engineFloor(m.Engines.Cage); !ok || slices.Compare(floor[:], accountsSince[:]) < 0 {
 		return fmt.Errorf("contributes.accounts needs engines.cage of at least %d.%d.%d", accountsSince[0], accountsSince[1], accountsSince[2])
+	}
+	for _, app := range apps {
+		if app.SearchClient != nil && len(app.SearchClient.MCPConfig.FallbackFiles) > 0 {
+			if floor, ok := engineFloor(m.Engines.Cage); !ok || slices.Compare(floor[:], fallbackFilesSince[:]) < 0 {
+				return fmt.Errorf("searchClient.mcpConfig.fallbackFiles needs engines.cage of at least %d.%d.%d", fallbackFilesSince[0], fallbackFilesSince[1], fallbackFilesSince[2])
+			}
+		}
 	}
 	var desktopApps []string
 	for _, app := range m.Contributes.DesktopApps {

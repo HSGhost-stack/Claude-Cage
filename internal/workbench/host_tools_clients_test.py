@@ -188,8 +188,19 @@ class DeclaredClientTests(unittest.TestCase):
     def test_an_empty_file_the_client_left_is_filled_in(self):
         # Antigravity creates mcp_config.json empty and never writes it.
         path = self.empty_file(self.home / ".example/mcp_config.json", "\n")
+        config.REPAIRS.clear()
         self.configure([JSON_CLIENT])
         self.assertEqual(json.loads(path.read_text())["mcpServers"]["computer"]["args"], self.relay_args())
+        # The repair is reported for the workbench's log, and only once.
+        self.assertIn({"file": str(path), "client": "example", "reason": "empty-file"}, config.REPAIRS)
+        config.REPAIRS.clear()
+        self.configure([JSON_CLIENT])
+        self.assertEqual(config.REPAIRS, [])
+        # A client that writes over its own file loses the entry; the next run puts it back.
+        path.write_text(json.dumps({"mcpServers": {"mine": {"command": "x"}}}))
+        self.configure([JSON_CLIENT])
+        self.assertEqual([r["reason"] for r in config.REPAIRS if r["file"] == str(path)], ["missing-entry"])
+        self.assertEqual(json.loads(path.read_text())["mcpServers"]["mine"], {"command": "x"})
 
     def test_a_file_that_has_just_become_empty_is_left_alone(self):
         # It may be part-way through a rewrite; the next run retries.
@@ -199,6 +210,38 @@ class DeclaredClientTests(unittest.TestCase):
         os.utime(path, (time.time() - 60, time.time() - 60))
         self.configure([JSON_CLIENT])
         self.assertIn("computer", json.loads(path.read_text())["mcpServers"])
+
+    def test_a_moved_configuration_is_written_where_each_home_keeps_it(self):
+        # Antigravity moved ~/.gemini/antigravity/mcp_config.json to
+        # ~/.gemini/config/ and then reads only the new one. Each home gets
+        # the file its version reads, left empty by the app or not there yet.
+        moved = dict(JSON_CLIENT, app="agy", mcpConfig={"format": "json", "file": "~/.gemini/config/mcp_config.json",
+                                                         "fallbackFiles": ["~/.gemini/antigravity/mcp_config.json"], "key": ["mcpServers"]},
+                     route={"instructions": "~/.gemini/GEMINI.md"})
+        newer, older, fresh = self.account("agy", A), self.account("agy", B), self.account("agy", "c" * 24)
+        self.empty_file(newer / ".gemini/config/mcp_config.json")
+        (newer / ".gemini/antigravity").mkdir(parents=True)
+        (older / ".gemini/antigravity").mkdir(parents=True)
+        (older / ".gemini/antigravity/mcp_config.json").write_text(json.dumps({"mcpServers": {"mine": {"command": "x"}}}))
+        self.configure([moved])
+        servers = lambda path: json.loads(path.read_text())["mcpServers"]
+        self.assertEqual(servers(newer / ".gemini/config/mcp_config.json")["computer"]["args"], self.relay_args())
+        self.assertFalse((newer / ".gemini/antigravity/mcp_config.json").exists())
+        old = servers(older / ".gemini/antigravity/mcp_config.json")
+        self.assertEqual(old["computer"]["args"], self.relay_args())
+        self.assertEqual(old["mine"], {"command": "x"})
+        self.assertFalse((older / ".gemini/config").exists())
+        self.assertIn("computer", servers(fresh / ".gemini/config/mcp_config.json"))
+        self.assertIn("computer", servers(self.home / ".gemini/config/mcp_config.json"))
+        # Removing visits every file it may have written, and keeps the user's own.
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertNotIn("computer", json.loads((newer / ".gemini/config/mcp_config.json").read_text()).get("mcpServers", {}))
+        self.assertEqual(servers(older / ".gemini/antigravity/mcp_config.json"), {"mine": {"command": "x"}})
+
+    def test_bad_fallback_files_are_refused(self):
+        for fallbacks in (["/etc/passwd"], ["~/.example/mcp_config.json"], ["~/a.json"] * 2, "~/a.json", ["~/a.json", "~/b.json", "~/c.json", "~/d.json"]):
+            spec = dict(JSON_CLIENT, mcpConfig=dict(JSON_CLIENT["mcpConfig"], fallbackFiles=fallbacks))
+            self.assertFalse(config.valid_client(spec), fallbacks)
 
     def test_empty_files_for_the_other_writers(self):
         entry = {"command": "x"}

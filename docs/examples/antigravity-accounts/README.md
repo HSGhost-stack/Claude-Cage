@@ -13,15 +13,15 @@
 
 ## 清单要点（`plugin.json`）
 
-- `kind: guest`、`roles: ["accounts"]`、`engines.cage >= 0.2.2`。
+- `kind: guest`、`roles: ["accounts"]`、`engines.cage >= 0.2.9`（`fallbackFiles` 从 0.2.9 起才被认识）。
 - `searchClient` 是硬性要求，有两项：
-  - MCP 配置写在每个 HOME 的 `~/.gemini/antigravity/mcp_config.json` 的 `mcpServers` 下；
+  - MCP 配置写在每个 HOME 的 `mcp_config.json` 的 `mcpServers` 下。Antigravity 新版读 `~/.gemini/config/mcp_config.json`：第一次启动时它把旧位置 `~/.gemini/antigravity/` 下的配置搬过去，留下 `~/.gemini/config/.migrated`，之后只读新位置。旧版读 `~/.gemini/antigravity/mcp_config.json`。清单把新位置写在 `file`、旧位置写在 `fallbackFiles`，Cage 按每个 HOME 里实际存在的文件夹选一个写；
   - 指令块写进 `~/.gemini/GEMINI.md`（共用文件，所以只写真实那一份）。
   
   Antigravity 没有调用前钩子，只能靠指令块引导它用搜索工具，做不到强制。
 - 没有 `cli`：Antigravity 只有桌面应用。所以 `cage antigravity <账号>` 会在工作台打开该账号的窗口。
 
-> ⚠️ 上面的路径（`~/.config/Antigravity`、`~/.gemini/antigravity/mcp_config.json`、`~/.gemini/GEMINI.md`、`~/.antigravity/extensions`）是按公开资料推测的，真正实现前要在**合成环境**里逐项核实。不要在用户正在用的环境上试。
+> MCP 配置的两个位置已在 Antigravity 2.35.2 上核实：它的语言服务自带的说明写明全局配置在 `~/.gemini/config/mcp_config.json`，并带有从旧目录搬迁、写 `.migrated` 标记的逻辑。其余路径（`~/.config/Antigravity`、`~/.gemini/GEMINI.md`、`~/.antigravity/extensions`）仍是按公开资料推测的，真正实现前要在**合成环境**里逐项核实。不要在用户正在用的环境上试。
 
 ## 服务程序要实现的工具
 

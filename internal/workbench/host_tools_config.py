@@ -117,6 +117,35 @@ def ours(entry, local):
     return lambda current: isinstance(current, dict) and (current.get("url") == entry["url"] or current.get("args") == local["args"])
 
 
+# REPAIRS lists every client file this run gave the server entry to, and
+# why, for the workbench's log: so that a client found without the entry,
+# after an install, an upgrade or the client writing over its own file,
+# can be traced. Paths are written from ~, never with the user's home.
+REPAIRS = []
+REPORT_PREFIX = "CAGE_CLIENT_REPAIRS "
+
+
+def note_repair(path, client, reason):
+    home = str(Path.home())
+    text = str(path)
+    if text == home or text.startswith(home + "/"):
+        text = "~" + text[len(home):]
+    REPAIRS.append({"file": text, "client": client, "reason": reason})
+
+
+def entry_state(path, servers, name):
+    """Why the entry is about to be written: the file is missing, empty, has
+    no such entry, or holds an earlier one of ours."""
+    if not path.exists():
+        return "missing-file"
+    try:
+        if not path.read_text(encoding="utf-8").strip():
+            return "empty-file"
+    except (OSError, ValueError):
+        pass
+    return "missing-entry" if name not in servers else "outdated-entry"
+
+
 # A client's JSON file that has been empty this long was created and never
 # written (Antigravity leaves an empty mcp_config.json), so it reads as {}.
 # One that has only just become empty may be part-way through a rewrite.
@@ -155,10 +184,14 @@ def add_server(path, name, entry, ours):
     current = servers.get(name)
     if current == entry or (current is not None and not ours(current)):
         return False
+    reason = entry_state(path, servers, name)
     servers[name] = entry
     data["mcpServers"] = servers
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-    return write_private(path, json.dumps(data, indent=2), mode)
+    written = write_private(path, json.dumps(data, indent=2), mode)
+    if written:
+        note_repair(path, path.name, reason)
+    return written
 
 
 def remove_server(path, name, ours):
@@ -460,6 +493,9 @@ def valid_client(spec):
     config, route = spec.get("mcpConfig"), spec.get("route")
     if not isinstance(config, dict) or not isinstance(route, dict) or client_path(config.get("file")) is None or client_path(route.get("instructions")) is None:
         return False
+    fallbacks = config.get("fallbackFiles", [])
+    if not isinstance(fallbacks, list) or len(fallbacks) > 3 or any(client_path(f) is None for f in fallbacks) or len({config["file"], *fallbacks}) != len(fallbacks) + 1:
+        return False
     if config.get("format") == "json":
         keys = config.get("key")
         if not isinstance(keys, list) or not 1 <= len(keys) <= 4 or not all(client_key(k) for k in keys):
@@ -598,11 +634,35 @@ class DeclaredClient(Adapter):
         rel = client_path(value)
         return [f for f in (client_file(h, self.real_home, rel) for h in client_homes(home, self.app)) if f is not None]
 
+    def config_files(self, home):
+        """The MCP configuration file to write in each home: the first of
+        file and fallbackFiles whose folder exists there, else file. An
+        application that moved the file in a newer version (Antigravity's
+        ~/.gemini/antigravity to ~/.gemini/config) keeps reading only one of
+        them, and its folders say which."""
+        config = self.spec["mcpConfig"]
+        candidates = [client_path(config["file"])] + [client_path(f) for f in config.get("fallbackFiles", [])]
+        chosen = []
+        for each in client_homes(home, self.app):
+            rel = next((c for c in candidates if (each / c).parent.is_dir()), candidates[0])
+            path = client_file(each, self.real_home, rel)
+            if path is not None:
+                chosen.append(path)
+        return chosen
+
+    def all_config_files(self, home):
+        """Every file written here may hold the entry, so removal visits all."""
+        config = self.spec["mcpConfig"]
+        found = []
+        for value in [config["file"]] + list(config.get("fallbackFiles", [])):
+            found += self.files(home, value)
+        return found
+
     # The MCP server entry.
 
     def register(self, home, server, local, is_ours):
         config = self.spec["mcpConfig"]
-        for path in dict.fromkeys(self.files(home, config["file"])):
+        for path in dict.fromkeys(self.config_files(home)):
             if config["format"] == "json":
                 self.add_json(path, config["key"], server, local, is_ours)
             else:
@@ -610,7 +670,7 @@ class DeclaredClient(Adapter):
 
     def unregister(self, home, server, is_ours):
         config = self.spec["mcpConfig"]
-        for path in dict.fromkeys(self.files(home, config["file"])):
+        for path in dict.fromkeys(self.all_config_files(home)):
             if config["format"] == "json":
                 self.remove_json(path, config["key"], server, is_ours)
             else:
@@ -624,8 +684,12 @@ class DeclaredClient(Adapter):
         current = servers.get(server)
         if current == local or current is not None and not is_ours(current):
             return False
+        reason = entry_state(path, servers, server)
         servers[server] = local
-        return write_client(self.real_home, self.app, path, json.dumps(data, indent=2) + "\n")
+        written = write_client(self.real_home, self.app, path, json.dumps(data, indent=2) + "\n")
+        if written:
+            note_repair(path, self.app, reason)
+        return written
 
     def remove_json(self, path, keys, server, is_ours):
         data = read_json_object(path)
@@ -659,7 +723,11 @@ class DeclaredClient(Adapter):
                 return False
         except tomllib.TOMLDecodeError:
             return False
-        return write_client(self.real_home, self.app, path, result)
+        reason = "missing-file" if not path.exists() else "empty-file" if not text.strip() else "missing-entry" if current is None else "outdated-entry"
+        written = write_client(self.real_home, self.app, path, result)
+        if written:
+            note_repair(path, self.app, reason)
+        return written
 
     def remove_toml(self, path, table, server, is_ours):
         text, data = read_toml(path)
@@ -933,3 +1001,4 @@ if __name__ == "__main__":
         unconfigure(Path.home(), sys.argv[1], json.loads(ENTRY), managed_dir)  # noqa: F821
     else:
         configure(Path.home(), sys.argv[1], json.loads(ENTRY), RELAY, search_state, route_source, managed_dir, proxy_list, client_list)  # noqa: F821
+        print(REPORT_PREFIX + json.dumps(REPAIRS))

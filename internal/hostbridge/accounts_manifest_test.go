@@ -65,6 +65,21 @@ func accountsEntry(m map[string]any) map[string]any {
 	return m["contributes"].(map[string]any)["accounts"].([]any)[0].(map[string]any)
 }
 
+// An application that moved its MCP configuration names the other place
+// too; the workbench picks one per home.
+func TestAccountsManifestFallbackFiles(t *testing.T) {
+	m, err := parseManifest(accountsManifest(t, func(m map[string]any) {
+		m["engines"] = map[string]any{"cage": ">=0.2.9"}
+		accountsEntry(m)["searchClient"].(map[string]any)["mcpConfig"].(map[string]any)["fallbackFiles"] = []any{"~/.example/old/mcp.json"}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Contributes.Accounts[0].SearchClient.MCPConfig.FallbackFiles; len(got) != 1 || got[0] != "~/.example/old/mcp.json" {
+		t.Fatalf("fallback files = %v", got)
+	}
+}
+
 func TestAccountsManifestValid(t *testing.T) {
 	m, err := parseManifest(accountsManifest(t, nil))
 	if err != nil {
@@ -209,6 +224,17 @@ func TestAccountsManifestRefusals(t *testing.T) {
 		}, "account_token_stats"},
 		"search role in the environment": {func(m map[string]any) { m["roles"] = []any{"accounts", "search"} }, `role "search" is for plugins that run on this computer`},
 		"unknown field":                  {func(m map[string]any) { accountsEntry(m)["rotate"] = true }, "unknown field"},
+		"fallback files on an old engine": {func(m map[string]any) {
+			accountsEntry(m)["searchClient"].(map[string]any)["mcpConfig"].(map[string]any)["fallbackFiles"] = []any{"~/.example/old/mcp.json"}
+		}, "at least 0.2.9"},
+		"fallback file outside the home": {func(m map[string]any) {
+			m["engines"] = map[string]any{"cage": ">=0.2.9"}
+			accountsEntry(m)["searchClient"].(map[string]any)["mcpConfig"].(map[string]any)["fallbackFiles"] = []any{"/etc/mcp.json"}
+		}, "fallbackFiles"},
+		"fallback file repeating file": {func(m map[string]any) {
+			m["engines"] = map[string]any{"cage": ">=0.2.9"}
+			accountsEntry(m)["searchClient"].(map[string]any)["mcpConfig"].(map[string]any)["fallbackFiles"] = []any{"~/.example/mcp.json"}
+		}, "fallbackFiles"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

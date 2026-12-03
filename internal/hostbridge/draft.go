@@ -126,6 +126,12 @@ func TranslateDraftManifest(draft DraftManifest, overrideKind, minEngine string)
 		if floor, ok := engineFloor(minEngine); (len(draft.Contributes.Accounts) > 0 || len(draft.Roles) > 0) && (!ok || slices.Compare(floor[:], accountsSince[:]) < 0) {
 			minEngine = fmt.Sprintf(">=%d.%d.%d", accountsSince[0], accountsSince[1], accountsSince[2])
 		}
+		// Fallback client files need the first version that reads them.
+		for _, app := range draft.Contributes.Accounts {
+			if floor, ok := engineFloor(minEngine); app.SearchClient != nil && len(app.SearchClient.MCPConfig.FallbackFiles) > 0 && (!ok || slices.Compare(floor[:], fallbackFilesSince[:]) < 0) {
+				minEngine = fmt.Sprintf(">=%d.%d.%d", fallbackFilesSince[0], fallbackFilesSince[1], fallbackFilesSince[2])
+			}
+		}
 		// The platform API needs the first version that serves it.
 		if floor, ok := engineFloor(minEngine); draft.Contributes.Platform != nil && (!ok || slices.Compare(floor[:], platformSince[:]) < 0) {
 			minEngine = fmt.Sprintf(">=%d.%d.%d", platformSince[0], platformSince[1], platformSince[2])

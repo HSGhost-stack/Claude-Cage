@@ -807,8 +807,8 @@ func (s *Server) writeHostToolsConfigFor(ctx context.Context, token, action stri
 		clients = s.declaredSearchClients()
 	}
 	cmd.Stdin = strings.NewReader(hostToolsConfigInputClients(entry, s.hostSearchGuestStatus(), hostSearchManagedDir, proxies, clients))
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err = cmd.Run(); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && stderr.Len() > 0 {
@@ -816,7 +816,51 @@ func (s *Server) writeHostToolsConfigFor(ctx context.Context, token, action stri
 		}
 		return err
 	}
+	if action == "add" {
+		s.logClientRepairs(stdout.String(), clients)
+	}
 	return nil
+}
+
+// clientRepair is one client file the configuration program gave the
+// server entry to, and why: the file was missing or empty, had no entry,
+// or held an earlier one of Cage's.
+type clientRepair struct {
+	File   string `json:"file"`
+	Client string `json:"client"`
+	Reason string `json:"reason"`
+}
+
+// hostToolsVersionFile records the version whose first registration was
+// logged, so that the first one after an install or an upgrade says so.
+const hostToolsVersionFile = "host-tools-version"
+
+// logClientRepairs writes to the log every client file the program had to
+// give the entry to. Every registration checks every client, in the real
+// home and each account's, and writes only what is missing or outdated, so
+// a line here is a client that had lost the entry or never had it. The
+// first registration of a version also says which clients it covered, so
+// a client that was never declared can be told from one that was repaired.
+func (s *Server) logClientRepairs(output string, clients []hostbridge.SearchClientSpec) {
+	var repairs []clientRepair
+	for _, line := range strings.Split(output, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "CAGE_CLIENT_REPAIRS "); ok {
+			_ = json.Unmarshal([]byte(rest), &repairs)
+		}
+	}
+	for _, r := range repairs {
+		diagnostics.Log("info", "host-tools", fmt.Sprintf("client repaired client=%s file=%s reason=%s", r.Client, r.File, r.Reason))
+	}
+	path := filepath.Join(s.profile, hostToolsVersionFile)
+	if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) == version.Version {
+		return
+	}
+	declared := make([]string, 0, len(clients))
+	for _, c := range clients {
+		declared = append(declared, c.App)
+	}
+	diagnostics.Log("info", "host-tools", fmt.Sprintf("first registration of version=%s declared-clients=%s repaired=%d", version.Version, strings.Join(declared, ","), len(repairs)))
+	_ = os.WriteFile(path, []byte(version.Version+"\n"), 0o600)
 }
 
 // hostToolsConfigInput is the script preceded by the values it reads back

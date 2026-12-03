@@ -629,7 +629,7 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
     },
     "quota": { "kinds": ["model"] },
     "searchClient": {
-      "mcpConfig": { "format": "json", "file": "~/.gemini/antigravity/mcp_config.json", "key": ["mcpServers"] },
+      "mcpConfig": { "format": "json", "file": "~/.gemini/config/mcp_config.json", "fallbackFiles": ["~/.gemini/antigravity/mcp_config.json"], "key": ["mcpServers"] },
       "route": { "instructions": "~/.gemini/GEMINI.md" }
     }
   }]
@@ -679,6 +679,7 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
 | 字段 | 说明 |
 | --- | --- |
 | `mcpConfig` | 应用的 MCP 服务配置文件。JSON：`{"format": "json", "file": "~/...", "key": ["mcpServers"]}`，`key` 是服务对象所在的路径。TOML：`{"format": "toml", "file": "~/.codex/config.toml", "table": "mcp_servers"}`。Cage 在这里加上 `computer` 服务 |
+| `mcpConfig.fallbackFiles` | 可选，最多 3 个：应用换过位置的同一个配置文件，在 `file` 之后按从新到旧写。每个 HOME 里，Cage 写 `file` 和这些路径中第一个所在文件夹存在的那个；都不存在时写 `file`。用于应用新旧版本读不同位置的情况，例如 Antigravity 新版把 `~/.gemini/antigravity/mcp_config.json` 搬到了 `~/.gemini/config/mcp_config.json`，之后只读新位置。收回时这些位置都会检查。需要 `engines.cage` 至少为 `0.2.9`：更早的应用不认识这个字段，会拒绝整份清单 |
 | `route.instructions` | 应用的全局指令文件。Cage 在里面维护一段托管的提示，写明搜索工具的名字，以及按上面的回退规则什么时候可以用应用自带的搜索 |
 | `route.disableTools` | 可选：应用配置里能关掉自带搜索工具的一项，写法 `{"format", "file", "key", "value"}`，TOML 的 `key` 先写表名再写键名。只有支持这种设置的应用才写 |
 

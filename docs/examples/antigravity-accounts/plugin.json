@@ -3,7 +3,7 @@
   "displayName": "Antigravity Accounts",
   "version": "1.0.0",
   "description": "Keeps several Antigravity accounts side by side, each in its own window, and reports who is signed in and how much model quota is left.",
-  "engines": { "cage": ">=0.2.2" },
+  "engines": { "cage": ">=0.2.9" },
   "kind": "guest",
   "permissions": [],
   "categories": ["productivity"],
@@ -46,7 +46,7 @@
         },
         "quota": { "kinds": ["model"] },
         "searchClient": {
-          "mcpConfig": { "format": "json", "file": "~/.gemini/antigravity/mcp_config.json", "key": ["mcpServers"] },
+          "mcpConfig": { "format": "json", "file": "~/.gemini/config/mcp_config.json", "fallbackFiles": ["~/.gemini/antigravity/mcp_config.json"], "key": ["mcpServers"] },
           "route": { "instructions": "~/.gemini/GEMINI.md" }
         }
       }

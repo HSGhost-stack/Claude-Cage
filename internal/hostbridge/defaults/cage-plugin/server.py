@@ -247,6 +247,7 @@ Top level: `"target": "workspace"`, `"roles": ["accounts"]`, exactly one `mcpSer
 ## searchClient (required)
 Without it the draft is refused: every assistant app must use the project search tools (see the `search` topic). The workbench itself writes, in every account's home and the real one, and only entries it owns:
 - `mcpConfig`: the app's MCP server file. JSON: `"key"` is the path to the servers object (`["mcpServers"]`); TOML: `"table"` is the servers table (`"mcp_servers"`). The `computer` server is added there.
+- `mcpConfig.fallbackFiles` (optional, workbench 0.2.9 and later): where older or newer versions of the app keep the same file, when the app has moved it, newest first after `file`. In each home the workbench writes the first of `file` and these whose folder exists, and `file` when none does. Antigravity, for example, moved `~/.gemini/antigravity/mcp_config.json` to `~/.gemini/config/mcp_config.json`.
 - `route.instructions`: the app's global instructions file. A managed block there tells the app to use `search_files`, `find_files` and `search_excludes` for shared projects, and when it may fall back to its own tools.
 - `route.disableTools` (optional): one setting that turns the app's own search tool off, as `{"format": "json"|"toml", "file": "~/...", "key": [...], "value": false}` (for TOML, the table then the key). Only apps whose configuration has such a setting.
 Never write these entries from the adapter's own code.
@@ -1285,11 +1286,14 @@ def validate_search_client(client: Any, where: str) -> list[str]:
     if not isinstance(config, dict):
         errors.append(f"{where}.mcpConfig is required: the file where the app keeps its MCP servers")
     else:
-        unknown = sorted(set(config.keys()) - {"format", "file", "key", "table"})
+        unknown = sorted(set(config.keys()) - {"format", "file", "fallbackFiles", "key", "table"})
         if unknown:
             errors.append(f"{where}.mcpConfig has unknown fields: {', '.join(unknown)}")
         if not valid_home_path(config.get("file")):
             errors.append(f"{where}.mcpConfig.file must be a path in the home folder, written ~/...")
+        fallbacks = config.get("fallbackFiles", [])
+        if not isinstance(fallbacks, list) or len(fallbacks) > 3 or not all(valid_home_path(f) for f in fallbacks) or len({config.get("file"), *fallbacks}) != len(fallbacks) + 1:
+            errors.append(f"{where}.mcpConfig.fallbackFiles must be up to three other paths in the home folder, written ~/...")
         fmt = config.get("format")
         if fmt == "json":
             if "table" in config:
