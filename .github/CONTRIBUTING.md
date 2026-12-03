@@ -87,6 +87,7 @@ Issue 按涉及的主机系统带有三个标签：`macOS 主机`、`Windows 主
 - 主机到客机的 SSH，macOS（vz）走 vsock，Windows 与 Linux 走 QEMU 的用户态网络。
 - 代理核心绑定网卡时，三个平台用的系统接口不同（`IP_BOUND_IF`、`IP_UNICAST_IF`、`SO_BINDTODEVICE`），同一份 `interface-name` 配置的行为不完全相同。
 - Windows 的终端经系统 ConPTY 转一层，macOS 与 Linux 的 PTY 原样透传字节。
+- Linux 原生窗口仍基于 GTK 3 与 WebKit2GTK 4.1（以兼容 Ubuntu 22.04 基线），不支持 Wayland 的 `wp_fractional_scale_v1` 分数缩放协议；X11 下的 `Xft.dpi` 分数缩放由 `cage-desktop.c` 透传给共用层保持 1:1 渲染，Wayland 125%/150%/175% 分数缩放仍依赖合成器缩放。Windows WebView2 与 macOS WKWebView 原生上报准确 `devicePixelRatio`。
 
 ### 防回归与防漂移
 

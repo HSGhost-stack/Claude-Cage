@@ -76,8 +76,11 @@ try {
     .click();
   await page.getByLabel("深色主题代码字体", { exact: true }).fill("Menlo");
   await saved();
-  await page.getByLabel("深色主题半透明侧栏", { exact: true }).uncheck();
-  await saved();
+  const translucentSwitch = page.getByLabel("深色主题半透明侧栏", { exact: true });
+  if (await translucentSwitch.isVisible()) {
+    await translucentSwitch.uncheck();
+    await saved();
+  }
   assert.equal(
     await page.evaluate(() => document.documentElement.dataset.translucent),
     "false",

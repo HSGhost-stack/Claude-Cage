@@ -96,6 +96,13 @@ export function displaySizeSync(resize, { onError = () => {}, onSuccess = () => 
   };
 }
 
+// Linux GTK3 leaves devicePixelRatio at 1 when X11 scales via Xft.dpi.
+// The native shell exposes that multiplier on window.cageHostDisplayScale.
+export function hostDisplayScale(view = window) {
+  const value = Number(view?.cageHostDisplayScale);
+  return Number.isFinite(value) && value > 1 ? Math.min(4, value) : 1;
+}
+
 // Keeps a guest display sized for the pane showing it, at the density of the
 // screen when the guest follows its viewer (follow). resize(size) applies a
 // size and resolves to the guest's reply; a reply without the requested
@@ -119,8 +126,12 @@ export function followDisplaySize({
   };
   const update = () => {
     if (disposed) return;
+    const rawZoom = zoom();
+    const effectiveZoom = followScreen && Number.isFinite(rawZoom) && rawZoom > 0
+      ? rawZoom * hostDisplayScale(view)
+      : rawZoom;
     sizeSync.update(displayGeometry(container.getBoundingClientRect(), {
-      desktop, zoom: zoom(), density,
+      desktop, zoom: effectiveZoom, density,
       pixelRatio: followScreen ? view.devicePixelRatio : undefined,
     }));
   };
@@ -142,6 +153,7 @@ export function followDisplaySize({
     },
   );
   container.addEventListener("pointerdown", reassert, true);
+  view.addEventListener?.("cage-display-scale", update);
   const observer = new view.ResizeObserver(update);
   observer.observe(container);
   const unwatch = watchPixelRatio(() => {
@@ -160,6 +172,7 @@ export function followDisplaySize({
       sizeSync.dispose();
       clearTimeout(verifyTimer);
       container.removeEventListener("pointerdown", reassert, true);
+      view.removeEventListener?.("cage-display-scale", update);
       observer.disconnect();
       unwatch();
     },

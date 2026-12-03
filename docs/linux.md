@@ -91,5 +91,6 @@ sudo apt remove claude-cage
 - 提示没有可读取的 UEFI 固件（OVMF）或 `could not find readable firmware`：Debian/Ubuntu 运行 `sudo apt install ovmf`；已安装时用 `ls -l /usr/share/OVMF/` 确认文件存在、非空且当前用户可读。
 - 提示找不到物理网卡：内置代理需要可识别的主机网络接口。Docker 容器的 veth、VPN 隧道和桥接接口不作为物理出口；桌面主机与容器测试的网络条件不同。
 - 能打开工作台但无法联网：在 Cage 内确认已选择代理节点并查看网络检查。主机浏览器能联网不能证明 Cage 代理已可用。
+- Claude Desktop 画面或字体发糊：先在“设置 → 通用”确认已关闭“优先流畅”，并确认环境工具已更新（需包含 `xsettingsd`）。在 X11 下通过 `Xft.dpi` 调整的 125% / 150% 缩放会自动同步到客机并保持 1:1 像素渲染；若使用 **Wayland 分数缩放（125% / 150% / 175%）**，由于当前 Linux 客户端基于 GTK 3 与 WebKit2GTK 4.1，不支持 `wp_fractional_scale_v1`，窗口会经合成器二次缩放而整体偏软——可暂时改用整数缩放（100% / 200%）或通过支持 Wayland 分数缩放的本机浏览器访问工作台。
 
 反馈时提供发行版、CPU 架构、Cage 版本、桌面环境以及失败步骤和错误原文。避免附带代理密码、订阅链接、账户文件和带会话信息的地址。

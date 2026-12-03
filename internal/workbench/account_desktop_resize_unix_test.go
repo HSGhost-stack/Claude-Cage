@@ -104,7 +104,7 @@ func TestAccountDesktopResizeScriptReachesTheInstanceDisplay(t *testing.T) {
 	if output, err := resize("1.5"); err != nil || output != "scale 1.5\n" {
 		t.Fatalf("applied density not reported: %q %v", output, err)
 	}
-	if conf := read(filepath.Join(run, "xsettings.conf")); conf != "Xft/DPI 147456\nGdk/WindowScalingFactor 1\nGdk/UnscaledDPI 147456\nGtk/DecorationLayout \":\"\n" {
+	if conf := read(filepath.Join(run, "xsettings.conf")); conf != "Xft/DPI 147456\nGdk/WindowScalingFactor 1\nGdk/UnscaledDPI 147456\nXft/Antialias 1\nXft/Hinting 1\nXft/HintStyle \"hintslight\"\nXft/RGBA \"none\"\nGtk/DecorationLayout \":\"\n" {
 		t.Fatalf("settings: %q", conf)
 	}
 	if read(filepath.Join(run, "display-scale")) != "1.5\n" {

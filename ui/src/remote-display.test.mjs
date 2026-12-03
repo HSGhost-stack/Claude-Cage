@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
-import { displayGeometry, displaySizeSync, followDisplaySize, watchPixelRatio } from "./remote-display.mjs";
+import { displayGeometry, displaySizeSync, followDisplaySize, hostDisplayScale, watchPixelRatio } from "./remote-display.mjs";
 
 test("normal size preserves logical pixels; zoom changes workspace, large displays retain aspect ratio", () => {
   assert.deepEqual(displayGeometry({ width: 1000, height: 700 }, { desktop: true }), { width: 2000, height: 1400 });
@@ -272,4 +272,44 @@ test("a guest that kept another size is asked again, at most every three seconds
     await pause(50);
     assert.equal(requests, 3);
   } finally { sizing.dispose(); }
+});
+
+test("Linux X11 host DPI scale updates guest density while keeping a 1:1 physical framebuffer", async () => {
+  assert.equal(hostDisplayScale({}), 1);
+  assert.equal(hostDisplayScale({ cageHostDisplayScale: 0.5 }), 1);
+  assert.equal(hostDisplayScale({ cageHostDisplayScale: 1.5 }), 1.5);
+  assert.equal(hostDisplayScale({ cageHostDisplayScale: 8 }), 4);
+
+  const fixture = displayFixture({ ratio: 1 });
+  const scaleListeners = new Set();
+  fixture.view.cageHostDisplayScale = 1.5;
+  fixture.view.addEventListener = (type, fn) => { if (type === "cage-display-scale") scaleListeners.add(fn); };
+  fixture.view.removeEventListener = (type, fn) => { if (type === "cage-display-scale") scaleListeners.delete(fn); };
+  const requests = [];
+  const sizing = followDisplaySize({
+    ...fixture, desktop: true, density: 2, follow: true,
+    resize: async (size) => { requests.push(size); return { ok: true, scale: size.scale }; },
+  });
+  try {
+    await pause(200);
+    assert.deepEqual(requests, [{ width: 1000, height: 700, scale: 1.5 }]);
+    fixture.view.cageHostDisplayScale = 1.25;
+    for (const fn of scaleListeners) fn();
+    await pause(200);
+    assert.deepEqual(requests.at(-1), { width: 1000, height: 700, scale: 1.25 });
+  } finally { sizing.dispose(); }
+  assert.equal(scaleListeners.size, 0);
+
+  // Legacy fixed-density guests ignore hostDisplayScale and keep their CSS size.
+  const fixedFixture = displayFixture({ ratio: 1 });
+  fixedFixture.view.cageHostDisplayScale = 1.5;
+  const fixedRequests = [];
+  const fixedSizing = followDisplaySize({
+    ...fixedFixture, desktop: true, density: 1, follow: false,
+    resize: async (size) => { fixedRequests.push(size); return { ok: true }; },
+  });
+  try {
+    await pause(200);
+    assert.deepEqual(fixedRequests, [{ width: 1000, height: 700 }]);
+  } finally { fixedSizing.dispose(); }
 });

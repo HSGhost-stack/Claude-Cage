@@ -442,7 +442,7 @@ fi
 ` + hold + `if test -n "$manager" && test "$(cat ` + run + `/display-scale 2>/dev/null)" != "$scale"; then
   dpi=$(awk -v scale="$scale" 'BEGIN {printf "%.0f", scale * 96 * 1024}')
   # A session started by an earlier version has no list of its other settings.
-  { printf 'Xft/DPI %s\nGdk/WindowScalingFactor 1\nGdk/UnscaledDPI %s\n' "$dpi" "$dpi"
+  { printf 'Xft/DPI %s\nGdk/WindowScalingFactor 1\nGdk/UnscaledDPI %s\nXft/Antialias 1\nXft/Hinting 1\nXft/HintStyle "hintslight"\nXft/RGBA "none"\n' "$dpi" "$dpi"
     cat ` + run + `/xsettings.fixed 2>/dev/null || printf 'Gtk/DecorationLayout ":"\n'; } > ` + run + `/xsettings.conf.new
   mv ` + run + `/xsettings.conf.new ` + run + `/xsettings.conf
   kill -HUP "$manager"

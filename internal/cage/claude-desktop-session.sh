@@ -99,7 +99,7 @@ if command -v xsettingsd >/dev/null; then
       gsettings set org.gnome.desktop.interface gtk-theme Adwaita 2>/dev/null || true
     fi
   fi
-  { printf 'Xft/DPI %s\nGdk/WindowScalingFactor 1\nGdk/UnscaledDPI %s\n' "$dpi" "$dpi"; cat "$XDG_RUNTIME_DIR/xsettings.fixed"; } > "$XDG_RUNTIME_DIR/xsettings.conf"
+  { printf 'Xft/DPI %s\nGdk/WindowScalingFactor 1\nGdk/UnscaledDPI %s\nXft/Antialias 1\nXft/Hinting 1\nXft/HintStyle "hintslight"\nXft/RGBA "none"\n' "$dpi" "$dpi"; cat "$XDG_RUNTIME_DIR/xsettings.fixed"; } > "$XDG_RUNTIME_DIR/xsettings.conf"
   xsettingsd --config="$XDG_RUNTIME_DIR/xsettings.conf" &
   printf '%s\n' "$!" > "$XDG_RUNTIME_DIR/xsettings.pid"
   /usr/bin/python3 - <<'CAGE_DESKTOP_DPI_READY'

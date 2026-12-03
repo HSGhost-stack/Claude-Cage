@@ -49,7 +49,10 @@ def set_display_scale(value):
     # A session started by an earlier version has no list of its other settings.
     fixed = Path('/run/cage-desktop/xsettings.fixed')
     rest = fixed.read_text() if fixed.exists() else 'Gtk/DecorationLayout ":"\n'
-    temporary.write_text(f'Xft/DPI {dpi}\nGdk/WindowScalingFactor 1\nGdk/UnscaledDPI {dpi}\n' + rest)
+    temporary.write_text(
+        f'Xft/DPI {dpi}\nGdk/WindowScalingFactor 1\nGdk/UnscaledDPI {dpi}\n'
+        'Xft/Antialias 1\nXft/Hinting 1\nXft/HintStyle "hintslight"\nXft/RGBA "none"\n' + rest
+    )
     temporary.replace(config)
     pid = int(Path('/run/cage-desktop/xsettings.pid').read_text())
     if Path(f'/proc/{pid}/comm').read_text().strip() != 'xsettingsd':
