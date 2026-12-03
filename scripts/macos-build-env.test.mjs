@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -12,7 +12,7 @@ const envScript = path.join(repoRoot, "scripts", "macos-build-env.sh");
 const bashPath = process.platform === "darwin" ? "/bin/bash" : "bash";
 
 async function createFixture(t, { sdks = [], xcrunScript }) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "cage-macos-build-env-"));
+  const root = await mkdtemp(path.join(await realpath(os.tmpdir()), "cage-macos-build-env-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const binDir = path.join(root, "bin");
   const sdkDir = path.join(root, "SDKs");
@@ -279,7 +279,7 @@ async function bridgingFixture(t, { oldMap, newMap = bridgingModule }) {
     workDir,
     cache,
     overlayLog,
-    run: (extra) => finish(runCheck({ ...fixture, workDir }, options(extra))),
+    run: (extra, directory = workDir) => finish(runCheck({ ...fixture, workDir: directory }, options(extra))),
     runAsync: async (extra) => finish(await runCheckAsync({ ...fixture, workDir }, options(extra))),
   };
 }
@@ -307,14 +307,36 @@ test(
     const probed = (await readFile(fx.overlayLog, "utf8")).trim().split("\n");
     assert.equal(probed.length, 1);
     assert.match(probed[0], /_output\/toolchain-check\.[^/]+\/bridging\.yaml$/);
-    const { roots } = JSON.parse(await readFile(overlay, "utf8"));
+    const mapping = JSON.parse(await readFile(overlay, "utf8"));
+    assert.equal(mapping["overlay-relative"], true);
+    const { roots } = mapping;
     assert.equal(roots[0].name, fx.include);
     assert.deepEqual(roots[0].contents, [
-      { name: "module.modulemap", type: "file", "external-contents": path.join(fx.cache, copyName) },
+      { name: "module.modulemap", type: "file", "external-contents": copyName },
     ]);
     const copy = await readFile(path.join(fx.cache, copyName), "utf8");
     assert.equal(copy, `// old toolchain\n\n${otherModule}`);
     assert.deepEqual(await readdir(path.join(fx.workDir, "_output")), ["cache"]);
+  },
+);
+
+test(
+  "reuses the published module map after moving a checkout (#1095)",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const fx = await bridgingFixture(t, { oldMap: bridgingModule + otherModule });
+    const first = await fx.run();
+    assert.equal(first.res.status, 0, first.res.stderr);
+    const original = await stat(first.flags[3]);
+    const moved = fx.workDir + "-moved";
+    await rename(fx.workDir, moved);
+    const next = await fx.run({}, moved);
+    assert.equal(next.res.status, 0, next.res.stderr);
+    const overlay = next.flags[3];
+    assert.equal((await stat(overlay)).ino, original.ino);
+    const mapping = JSON.parse(await readFile(overlay, "utf8"));
+    const replacement = mapping.roots[0].contents[0]["external-contents"];
+    assert.equal(await readFile(path.resolve(path.dirname(overlay), replacement), "utf8"), otherModule);
   },
 );
 

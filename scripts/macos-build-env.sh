@@ -69,11 +69,11 @@ macos_modulemap_names() {
     awk '$NF != "SwiftBridging" { print $NF }' | sort
 }
 
-# Prints a Clang VFS overlay that shows file $2 as $1/module.modulemap.
+# Resolve the replacement next to the overlay so a moved checkout can reuse both.
 macos_vfs_overlay() {
   local root external
   root="$(macos_json_string "$1")" && external="$(macos_json_string "$2")" || return 1
-  printf '{"version":0,"case-sensitive":"false","roots":[{"name":%s,"type":"directory","contents":[{"name":"module.modulemap","type":"file","external-contents":%s}]}]}\n' \
+  printf '{"version":0,"case-sensitive":"false","overlay-relative":true,"roots":[{"name":%s,"type":"directory","contents":[{"name":"module.modulemap","type":"file","external-contents":%s}]}]}\n' \
     "$root" "$external"
 }
 
@@ -113,7 +113,7 @@ macos_swift_bridging_overlay() {
   ' "$old" > "$probe/bridging.modulemap" &&
     ! grep -q SwiftBridging "$probe/bridging.modulemap" &&
     [[ "$(macos_modulemap_names "$old")" == "$(macos_modulemap_names "$probe/bridging.modulemap")" ]] &&
-    macos_vfs_overlay "$include" "$probe/bridging.modulemap" > "$probe/bridging.yaml" || return 1
+    macos_vfs_overlay "$include" "bridging.modulemap" > "$probe/bridging.yaml" || return 1
   local status=0
   local saved=(${swift_flags[@]+"${swift_flags[@]}"})
   swift_flags+=(-Xcc -ivfsoverlay -Xcc "$probe/bridging.yaml")
@@ -121,13 +121,13 @@ macos_swift_bridging_overlay() {
   macos_swift_probe "$probe/bridging" || status=1
   swift_flags=(${saved[@]+"${saved[@]}"})
   (( status == 0 )) || return 1
-  key="$( { printf 'swift-bridging-v1\n%s\n' "$include"; cat "$old"; } | shasum -a 256)" || return 1
+  key="$( { printf 'swift-bridging-v2\n%s\n' "$include"; cat "$old"; } | shasum -a 256)" || return 1
   key="${key%% *}"
   [[ "$key" =~ ^[0-9a-f]{64}$ ]] || return 1
   local cache="$macos_build_cache/swift-bridging"
   mkdir -p "$cache" &&
     macos_publish "$probe/bridging.modulemap" "$cache/$key.modulemap" &&
-    macos_vfs_overlay "$include" "$cache/$key.modulemap" > "$probe/published.yaml" &&
+    macos_vfs_overlay "$include" "$key.modulemap" > "$probe/published.yaml" &&
     macos_publish "$probe/published.yaml" "$cache/$key.yaml" || return 1
   swift_flags+=(-Xcc -ivfsoverlay -Xcc "$cache/$key.yaml")
   printf 'The Command Line Tools contain a leftover %s that duplicates SwiftBridging from bridging.modulemap; this build maps it to %s without that module. Reinstalling the Command Line Tools removes the leftover file.\n' "$old" "$cache/$key.modulemap" >&2
