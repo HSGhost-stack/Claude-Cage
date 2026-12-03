@@ -463,11 +463,16 @@ try {
   assert.equal(await page.getByRole("tab", { name: /终端 6/ }).count(), 0);
   assert.deepEqual(starts.at(-1), { kind: "claude-login", claude_account_id: "one", background_login:true });
   assert.equal(await page.getByText(lastLoginNotice, {exact:true}).count(), 0);
+  // Another window already has a login for a different account. The next
+  // catalog poll must leave this window attached to its own terminal.
+  state.terminals.unshift({ id: "other-login", kind: "claude-login", background_login: true, claude_account_id: "two" });
+  await page.waitForResponse(response => response.url().endsWith("/api/terminals") && response.request().method() === "GET");
   await page.getByRole("button", {name:"打开授权终端"}).click();
   const loginTerminal = page.getByRole("dialog", {name:"Claude 账号登录"});
   await loginTerminal.locator(".xterm-helper-textarea").pressSequentially("fixture-code");
   await loginTerminal.locator(".xterm-helper-textarea").press("Enter");
   assert.equal(await Promise.race([input.promise, page.waitForTimeout(3000)]), "fixture-code\r");
+  state.terminals.shift();
   lastLoginNotice = "本次登录未完成。";
   state.terminals.at(-1).closed = true;
   await loginTerminal.waitFor({state:"hidden"});

@@ -437,6 +437,7 @@ function App() {
       api("/browser/activate", { id: mixedBrowserId }).catch(error => setToast(error.message));
   }, [mixedBrowserId, status?.ready, browser.active]);
   const accountLogin = useRef("");
+  const loginAccount = useRef("");
   const accountBrowserLogin = useRef("");
   const tabsBeforeLogin = useRef("");
   const [enrollmentID, setEnrollmentID] = useState("");
@@ -894,6 +895,7 @@ function App() {
     });
     terminalListRevision.current++;
     accountLogin.current = result.id;
+    loginAccount.current = result.claude_account_id || id || "";
     accountBrowserLogin.current = browserProfile ? result.id : "";
     setEnrollmentID(result.id);
     setEnrollmentAccountID(result.claude_account_id || "");
@@ -1184,9 +1186,13 @@ function App() {
           }
           browserSnapshot.current = b;
           setBrowser((previous) => (sameState(previous, b) ? previous : b));
-          const enrollment = t.find(item => item.background_login);
+          const logins = t.filter(item => item.background_login);
+          const enrollment = accountLogin.current
+            ? logins.find(item => item.id === accountLogin.current && (item.claude_account_id || "") === loginAccount.current)
+            : logins.length === 1 ? logins[0] : undefined;
           if (enrollment) {
             accountLogin.current = enrollment.id;
+            loginAccount.current = enrollment.claude_account_id || "";
             setEnrollmentID(enrollment.id);
             setEnrollmentAccountID(enrollment.claude_account_id || "");
           } else if (accountLogin.current) {

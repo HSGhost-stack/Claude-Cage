@@ -484,7 +484,9 @@ func (s *Server) confirmClaudeLogin(ctx context.Context, id string) error {
 			notice = "读取账号状态超时，请确认环境已启动并检查 Claude Code"
 		}
 		m.mu.Lock()
-		m.loginNotice = notice
+		if m.loginAccount == "" || m.loginAccount == id {
+			m.loginNotice = notice
+		}
 		m.mu.Unlock()
 	}
 	return err
@@ -510,6 +512,9 @@ func (s *Server) refreshClaude(ctx context.Context, id string, finished bool) er
 		if finished {
 			// A poll can archive a draft under an existing account while
 			// its terminal is exiting. Resolve its current owner each time.
+			if id != "" && id == m.recoveredDraft {
+				id = m.recoveredOwner
+			}
 			for _, a := range list.Accounts {
 				if id != "" && a.ProfileID == id {
 					id = a.ID
@@ -555,7 +560,7 @@ const claudeAccountProbeTimeout = 20 * time.Second
 func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, call *claudeRefresh, finished bool) {
 	m := &s.claudeAccounts
 	var err error
-	var notice string
+	var notice, recoveredOwner string
 	defer func() { m.finish(id, call, err) }()
 	epoch, unlocked := s.account.access()
 	if !unlocked {
@@ -629,6 +634,7 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 						}
 						if recoveryErr == nil && recovered.subject() == reading.subject() {
 							err = list.observe(existing.ID, recovered, time.Now())
+							recoveredOwner = existing.ID
 							notice = "已恢复已有账号的登录，保留原目录、会话和参与设置"
 						} else {
 							notice = "此身份已在账号列表中，本次登录未更新原账号。请先等待该账号的 CLI 任务结束，并关闭仍使用它的终端，再从原账号卡片重新登录。"
@@ -668,7 +674,9 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 		} else if a := list.find(id); a != nil && reading.subject() != "" && (a.CodeUnlinked || a.Email != "" && claudeIdentityHash(a.Email, a.Organization) != reading.subject()) {
 			_, err = s.archiveCodeReading(ctx, &list, guestID, reading)
 			if err == nil {
-				m.loginNotice = "已按 Claude 确认的身份归档"
+				if m.loginAccount == "" || m.loginAccount == id {
+					m.loginNotice = "已按 Claude 确认的身份归档"
+				}
 			}
 			return
 		} else {
@@ -680,7 +688,10 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 			notice = "本次登录未完成。"
 		}
 		err = s.saveClaudeAccounts(list)
-		if err == nil && notice != "" {
+		if err == nil && recoveredOwner != "" {
+			m.recoveredDraft, m.recoveredOwner = id, recoveredOwner
+		}
+		if err == nil && notice != "" && (m.loginAccount == "" || m.loginAccount == id || (m.loginAccount == m.recoveredDraft && m.recoveredOwner == id)) {
 			m.loginNotice = notice
 		}
 	}

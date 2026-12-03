@@ -118,6 +118,9 @@ type claudeAccountManager struct {
 	panelUntil      time.Time
 	defaultGate     chan struct{}
 	loginNotice     string
+	loginAccount    string
+	recoveredDraft  string
+	recoveredOwner  string
 	defaultChecked  time.Time
 	defaultReading  claudeGuestSnapshot
 	defaultError    error
@@ -495,6 +498,7 @@ func (s *Server) selectClaudeAccount(requestedID string, login bool, workspace s
 		}
 		if err == nil {
 			m.loginNotice = ""
+			m.loginAccount = requestedID
 		}
 	}
 	m.mu.Unlock()
