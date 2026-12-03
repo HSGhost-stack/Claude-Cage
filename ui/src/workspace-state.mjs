@@ -62,6 +62,28 @@ export function togglePinnedProject(pinnedProjects = [], path) {
     : [...current, path];
 }
 
+// Sidebar-only project markers. Stored values are matched against these fixed
+// ids and never used as CSS, HTML or paths; anything else means "default".
+export const PROJECT_COLORS = ["blue", "green", "yellow", "red", "purple"];
+export const PROJECT_ICONS = ["code", "star", "book", "spark"];
+
+export function projectAppearance(saved, path) {
+  const entry = saved && typeof saved === "object" && Object.hasOwn(saved, path) ? saved[path] : null;
+  return {
+    color: PROJECT_COLORS.includes(entry?.color) ? entry.color : "",
+    icon: PROJECT_ICONS.includes(entry?.icon) ? entry.icon : "",
+  };
+}
+
+export function setProjectAppearance(saved, path, { color = "", icon = "" } = {}) {
+  const next = saved && typeof saved === "object" && !Array.isArray(saved) ? { ...saved } : {};
+  if (typeof path !== "string" || !path || path === "__proto__") return next;
+  const value = projectAppearance({ [path]: { color, icon } }, path);
+  if (!value.color && !value.icon) delete next[path];
+  else next[path] = Object.fromEntries(Object.entries(value).filter(([, item]) => item));
+  return next;
+}
+
 // /projects/save already connects every folder; opening after a sidebar edit
 // would only switch the active project away from the user's current work.
 export function projectSaveOpens(mode, editing) {

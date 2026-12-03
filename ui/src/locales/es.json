@@ -3952,5 +3952,13 @@
   "Agent 防休眠已生效": "El agente impide el reposo",
   "Agent 当前未阻止休眠": "El agente no impide el reposo en este momento",
   "有效至 {0}": "Hasta las {0}",
-  "已配对手机正在让主机保持唤醒，屏幕可正常熄灭。": "El teléfono emparejado mantiene activo el equipo. La pantalla puede apagarse normalmente."
+  "已配对手机正在让主机保持唤醒，屏幕可正常熄灭。": "El teléfono emparejado mantiene activo el equipo. La pantalla puede apagarse normalmente.",
+  "项目外观": "Apariencia del proyecto",
+  "颜色": "Color",
+  "图标": "Icono",
+  "紫色": "Morado",
+  "代码": "Código",
+  "文档": "Documentos",
+  "实验": "Experimento",
+  "仅改变侧栏中的显示，不会修改文件夹名称或系统设置": "Solo cambia cómo se muestra en la barra lateral; no modifica el nombre de la carpeta ni la configuración del sistema"
 }

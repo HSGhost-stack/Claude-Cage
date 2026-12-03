@@ -57,6 +57,47 @@ try {
         [projectB, projectA],
       );
       assert.equal(await page.locator(`[data-sidebar-project="${projectB}"]`).getAttribute("data-project-pinned"), "true");
+      // Appearance: cancel keeps the default, each project saves its own marker, reload keeps it, restore default clears it.
+      const alphaSection = page.locator(`[data-sidebar-project="${projectA}"]`);
+      const betaSection = page.locator(`[data-sidebar-project="${projectB}"]`);
+      const marker = async section => [await section.getAttribute("data-project-color"), await section.getAttribute("data-project-icon")];
+      const openAppearance = async name => {
+        await page.getByRole("button", { name: `${name} 的操作`, exact: true }).click();
+        await page.getByRole("menu", { name: `${name} 的操作`, exact: true }).getByRole("menuitem", { name: "外观", exact: true }).click();
+        const dialog = page.getByRole("dialog", { name: "项目外观", exact: true });
+        await dialog.waitFor();
+        return dialog;
+      };
+      let appearance = await openAppearance("alpha");
+      await appearance.getByRole("radio", { name: "红色", exact: true }).check();
+      await appearance.getByRole("button", { name: "取消", exact: true }).click();
+      await appearance.waitFor({ state: "detached" });
+      assert.deepEqual(await marker(alphaSection), [null, null]);
+      appearance = await openAppearance("alpha");
+      // Focus starts on the selected colour; arrow keys move within the native radio group.
+      assert.equal(await appearance.getByRole("radio", { name: "蓝色", exact: true }).isChecked(), false);
+      await page.keyboard.press("ArrowRight");
+      assert.equal(await appearance.getByRole("radio", { name: "蓝色", exact: true }).isChecked(), true);
+      await appearance.getByRole("radio", { name: "代码", exact: true }).check();
+      await appearance.getByRole("button", { name: "保存", exact: true }).click();
+      await appearance.waitFor({ state: "detached" });
+      assert.deepEqual(await marker(alphaSection), ["blue", "code"]);
+      assert.deepEqual(await marker(betaSection), [null, null]);
+      await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "alpha 的操作");
+      appearance = await openAppearance("beta");
+      await appearance.getByRole("radio", { name: "绿色", exact: true }).check();
+      await appearance.getByRole("button", { name: "保存", exact: true }).click();
+      await page.reload();
+      await page.getByRole("region", { name: "项目 beta", exact: true }).waitFor();
+      assert.deepEqual(await marker(alphaSection), ["blue", "code"]);
+      assert.deepEqual(await marker(betaSection), ["green", null]);
+      appearance = await openAppearance("alpha");
+      await appearance.getByRole("button", { name: "恢复默认", exact: true }).click();
+      assert.equal(await appearance.getByRole("button", { name: "恢复默认", exact: true }).isDisabled(), true);
+      await appearance.getByRole("button", { name: "保存", exact: true }).click();
+      await appearance.waitFor({ state: "detached" });
+      assert.deepEqual(await marker(alphaSection), [null, null]);
+      assert.deepEqual(await marker(betaSection), ["green", null]);
       // Quick rename beta from ... menu.
       await page.getByRole("button", { name: "beta 的操作", exact: true }).click();
       await page.getByRole("menuitem", { name: "重命名", exact: true }).click();
@@ -124,7 +165,7 @@ try {
       await offlineRename.getByRole("button", { name: "保存名称", exact: true }).click();
       await page.getByRole("region", { name: "项目 Beta 离线改名", exact: true }).waitFor();
       assert.deepEqual(errors, []);
-      console.log(`PASS ${platform}: 项目操作栏（新建终端+更多菜单）、置顶、重命名、编辑、移除、右键菜单和快捷键`);
+      console.log(`PASS ${platform}: 项目操作栏（新建终端+更多菜单）、置顶、外观、重命名、编辑、移除、右键菜单和快捷键`);
     } finally {
       await browser.close();
     }

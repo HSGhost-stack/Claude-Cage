@@ -3952,5 +3952,13 @@
   "Agent 防休眠已生效": "L’agent empêche la mise en veille",
   "Agent 当前未阻止休眠": "L’agent n’empêche pas la mise en veille actuellement",
   "有效至 {0}": "Jusqu’à {0}",
-  "已配对手机正在让主机保持唤醒，屏幕可正常熄灭。": "Le téléphone jumelé garde l’ordinateur éveillé. L’écran peut s’éteindre normalement."
+  "已配对手机正在让主机保持唤醒，屏幕可正常熄灭。": "Le téléphone jumelé garde l’ordinateur éveillé. L’écran peut s’éteindre normalement.",
+  "项目外观": "Apparence du projet",
+  "颜色": "Couleur",
+  "图标": "Icône",
+  "紫色": "Violet",
+  "代码": "Code",
+  "文档": "Documents",
+  "实验": "Expérience",
+  "仅改变侧栏中的显示，不会修改文件夹名称或系统设置": "Modifie uniquement l'affichage dans la barre latérale, sans renommer le dossier ni changer les réglages du système"
 }

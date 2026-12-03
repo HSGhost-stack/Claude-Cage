@@ -78,6 +78,7 @@ import {
   projectName,
   projectGroups,
   togglePinnedProject,
+  setProjectAppearance,
   tabName,
   sameState,
   mergeTabs,
@@ -199,6 +200,8 @@ function App() {
       readLocal(clientStorageKey("cage-sidebar-project-order"), {})),
     [savedProjectPins, setSavedProjectPins] = useState(() =>
       readLocal(clientStorageKey("cage-sidebar-project-pins"), {})),
+    [savedProjectAppearance, setSavedProjectAppearance] = useState(() =>
+      readLocal(clientStorageKey("cage-sidebar-project-appearance"), {})),
     [savedTabs, setSavedTabs] = useState(readLocal(clientStorageKey("cage-tab-layout"), {})),
     [privateTabMetadata, setPrivateTabMetadata] = useState({}),
     [projectDialog, setProjectDialog] = useState(null),
@@ -2158,6 +2161,7 @@ function App() {
             projectGroups={groups}
             projectOrder={savedProjectOrder[tabLayoutKey]}
             pinnedProjects={savedProjectPins[tabLayoutKey] || []}
+            projectAppearances={savedProjectAppearance[tabLayoutKey] || {}}
             tabs={displayTabs}
             sessions={cliSessions.sessions.map(session => ({ ...session,
               claudeAccountNumber: claudeNumbers.get(session.account_id) }))}
@@ -2193,6 +2197,9 @@ function App() {
             onProjectPin={path => persist("cage-sidebar-project-pins",
               { ...savedProjectPins, [tabLayoutKey]: togglePinnedProject(savedProjectPins[tabLayoutKey], path) }, setSavedProjectPins)}
             onProjectRename={path => setRename({ id: path, title: projectName(path, groups), project: true, error: "" })}
+            onProjectAppearance={(path, value) => persist("cage-sidebar-project-appearance",
+              { ...savedProjectAppearance, [tabLayoutKey]: setProjectAppearance(savedProjectAppearance[tabLayoutKey], path, value) },
+              setSavedProjectAppearance)}
             onProjectEdit={path => setProjectDialog({ path, mode: "edit" })}
             onProjectRemove={path => setProjectDialog({ path, mode: "remove" })}
             onSessionReorder={(path, order) => changeTabMetadata({ ...metadata,
@@ -2771,6 +2778,12 @@ function App() {
               persist("cage-sidebar-project-order",
                 { ...savedProjectOrder, [tabLayoutKey]: currentOrder.filter(path => !members.includes(path)) },
                 setSavedProjectOrder);
+            }
+            const currentAppearance = savedProjectAppearance[tabLayoutKey] || {};
+            if (members.some(path => Object.hasOwn(currentAppearance, path))) {
+              persist("cage-sidebar-project-appearance",
+                { ...savedProjectAppearance, [tabLayoutKey]: members.reduce((next, path) => setProjectAppearance(next, path), currentAppearance) },
+                setSavedProjectAppearance);
             }
             await refreshSettings();
             await refreshStatus.current?.();

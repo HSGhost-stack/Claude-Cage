@@ -11,11 +11,11 @@ import {
   CircleAlert,
   FileCode2,
   Folder,
-  FolderOpen,
   Globe2,
   Monitor,
   MoreHorizontal,
   Network,
+  Palette,
   PanelLeftClose,
   Pencil,
   PencilLine,
@@ -32,7 +32,8 @@ import {
 } from "lucide-react";
 import logo from "./logo.png";
 import claudeLogo from "./claude-logo.svg";
-import { dropAfter, isClientProjectPath, moveItem, orderedProjects as sortProjects, projectName } from "./workspace-state.mjs";
+import { dropAfter, isClientProjectPath, moveItem, orderedProjects as sortProjects, projectAppearance, projectName } from "./workspace-state.mjs";
+import { ProjectAppearanceDialog, ProjectIcon } from "./project-appearance";
 import { WorkspaceTabs } from "./workspace-tabs";
 import { SESSION_PREVIEW_LIMIT, previewSessionRows, projectSessionRows, sessionKey, unassignedTerminalTabs } from "./session-order.mjs";
 import { AccountMenu } from "./account";
@@ -50,6 +51,7 @@ function ProjectActionMenu({
   onEditor,
   onPin,
   onRename,
+  onAppearance,
   onEdit,
   onRemove,
 }) {
@@ -184,6 +186,15 @@ function ProjectActionMenu({
       <button
         type="button"
         role="menuitem"
+        disabled={busy || !onAppearance}
+        onClick={() => act(onAppearance)}
+      >
+        <Palette size={15} aria-hidden="true" />
+        {tr("外观")}
+      </button>
+      <button
+        type="button"
+        role="menuitem"
         disabled={busy || !ready || clientShare || !onEdit}
         onClick={() => act(onEdit)}
       >
@@ -212,6 +223,7 @@ export function WorkspaceSidebar({
   projectGroups = [],
   projectOrder = [],
   pinnedProjects = [],
+  projectAppearances = {},
   tabs,
   sessions = [],
   sessionError,
@@ -240,6 +252,7 @@ export function WorkspaceSidebar({
   onProjectReorder,
   onProjectPin,
   onProjectRename,
+  onProjectAppearance,
   onProjectEdit,
   onProjectRemove,
   onSelect,
@@ -277,6 +290,7 @@ export function WorkspaceSidebar({
   const [collapsed, setCollapsed] = useState({});
   const [allSessionsShown, setAllSessionsShown] = useState({});
   const [projectMenu, setProjectMenu] = useState(null);
+  const [appearanceFor, setAppearanceFor] = useState("");
   const sessionBaseline = useRef(new Map());
   const scroll = useRef(null);
   const projectPointer = useRef(null);
@@ -310,7 +324,15 @@ export function WorkspaceSidebar({
   };
   useEffect(() => {
     if (projectMenu && !projects.includes(projectMenu.path)) setProjectMenu(null);
-  }, [projectMenu, projects]);
+    if (appearanceFor && !projects.includes(appearanceFor)) setAppearanceFor("");
+  }, [projectMenu, appearanceFor, projects]);
+  const closeAppearance = () => {
+    const path = appearanceFor;
+    setAppearanceFor("");
+    // Return focus to the row's "..." button; compare datasets instead of building a selector from the path.
+    requestAnimationFrame(() => [...document.querySelectorAll("[data-sidebar-project]")]
+      .find(node => node.dataset.sidebarProject === path)?.querySelector(".project-more-button")?.focus());
+  };
   useEffect(() => {
     if (!projectDrag) return;
     const cancel = event => {
@@ -495,6 +517,7 @@ export function WorkspaceSidebar({
           const folders = group?.folders || [path];
           const project = projectName(path, projectGroups);
           const pinned = pinnedSet.has(path);
+          const appearance = projectAppearance(projectAppearances, path);
           const rows = projectSessionRows(tabs.filter(tab => tab.kind === "terminal" && folders.includes(tab.workspace)),
             sessions.filter(session => folders.includes(session.workspace)), saved, saved.sessionOrder?.[path], sessionBaseline.current);
           const rowMetadata = { ...saved };
@@ -509,6 +532,8 @@ export function WorkspaceSidebar({
               aria-label={tr("项目 {0}", (project))}
               data-sidebar-project={path}
               data-project-pinned={pinned || undefined}
+              data-project-color={appearance.color || undefined}
+              data-project-icon={appearance.icon || undefined}
               data-drop-position={projectDrag?.drop?.to === path ? projectDrag.drop.after ? "after" : "before" : undefined}
               data-project-dragging={projectDrag?.from === path || undefined}
             >
@@ -575,7 +600,7 @@ export function WorkspaceSidebar({
                     onProjectSelect(path);
                   }}
                 >
-                  {expanded ? <FolderOpen size={16} /> : <Folder size={16} />}
+                  <ProjectIcon icon={appearance.icon} expanded={expanded} />
                   <span>{project}</span>
                   {pinned && <Pin size={11} className="project-pin" aria-label={tr("已置顶")} />}
                 </button>
@@ -722,6 +747,7 @@ export function WorkspaceSidebar({
       onEditor={() => onEditor(projectMenu.path)}
       onPin={onProjectPin ? () => onProjectPin(projectMenu.path) : undefined}
       onRename={onProjectRename ? () => onProjectRename(projectMenu.path) : undefined}
+      onAppearance={onProjectAppearance ? () => setAppearanceFor(projectMenu.path) : undefined}
       onEdit={onProjectEdit ? () => onProjectEdit(projectMenu.path) : undefined}
       onRemove={onProjectRemove ? () => onProjectRemove(projectMenu.path) : undefined}
     />
@@ -730,6 +756,20 @@ export function WorkspaceSidebar({
     <div className="workspace-sidebar-stack">
       {mainSidebar}
       {activeProjectMenu}
+      {appearanceFor && onProjectAppearance && projects.includes(appearanceFor) && createPortal(
+        <ProjectAppearanceDialog
+          key={appearanceFor}
+          path={appearanceFor}
+          project={projectName(appearanceFor, projectGroups)}
+          saved={projectAppearances}
+          onClose={closeAppearance}
+          onSave={value => {
+            onProjectAppearance(appearanceFor, value);
+            closeAppearance();
+          }}
+        />,
+        document.body,
+      )}
       {plugins && <HostPluginsSidebar visible={plugins.open} model={plugins.model} page={plugins.page} onPage={plugins.onPage}
         onBack={plugins.onBack} onConfirm={plugins.onConfirm} />}
     </div>

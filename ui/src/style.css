@@ -1998,6 +1998,79 @@ svg {
 .project-heading:hover .project-disclosure > svg:first-child {
   color: var(--strong);
 }
+/* Sidebar project markers: only these fixed ids are ever rendered. */
+[data-project-color="blue"] { --project-color: #3b74d8; }
+[data-project-color="green"] { --project-color: #2f8f5b; }
+[data-project-color="yellow"] { --project-color: #b8860b; }
+[data-project-color="red"] { --project-color: #cc4444; }
+[data-project-color="purple"] { --project-color: #8a56c8; }
+:root[data-theme="dark"] [data-project-color="blue"] { --project-color: #7aa7f5; }
+:root[data-theme="dark"] [data-project-color="green"] { --project-color: #6cc493; }
+:root[data-theme="dark"] [data-project-color="yellow"] { --project-color: #e2bb4f; }
+:root[data-theme="dark"] [data-project-color="red"] { --project-color: #f08080; }
+:root[data-theme="dark"] [data-project-color="purple"] { --project-color: #b998ec; }
+.sidebar-project[data-project-color] > .project-heading::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--project-color);
+}
+.sidebar-project[data-project-color] .project-disclosure > svg:first-child {
+  color: var(--project-color);
+}
+.project-appearance-form fieldset {
+  border: 0;
+  margin: 0 0 14px;
+  padding: 0;
+}
+.project-appearance-form legend {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+.project-appearance-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.project-appearance-options label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.project-appearance-options input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  z-index: 1;
+  opacity: 0;
+  cursor: pointer;
+}
+.project-appearance-options label:has(input:checked) {
+  border-color: var(--strong);
+  background: var(--accent-soft);
+}
+.project-appearance-options label:has(input:focus-visible) {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+.project-appearance-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--project-color, transparent);
+  border: 1px solid var(--line);
+}
 .project-heading > .icon-button {
   width: 26px;
   height: 26px;
