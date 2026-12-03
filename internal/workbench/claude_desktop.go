@@ -166,8 +166,12 @@ func (s *Server) updateClaudeDesktop() error {
 	recoveryPath := filepath.Join(s.instanceDir(), "claude-desktop-update.json")
 	pending := map[string]*claudeGuestSnapshot{}
 	if data, err := os.ReadFile(recoveryPath); err == nil {
-		if err := json.Unmarshal(data, &pending); err != nil || pending == nil {
-			return errors.New("无法读取 Claude Desktop 更新前的窗口记录")
+		if decodeErr := json.Unmarshal(data, &pending); decodeErr != nil || pending == nil {
+			// Recovery state is auxiliary: a truncated record from an
+			// interrupted update must not block every later update.
+			_ = diagnostics.New(s.profile).Record("warn", "claude-desktop-update",
+				fmt.Sprintf("ignored unreadable recovery record: %v", decodeErr))
+			pending = map[string]*claudeGuestSnapshot{}
 		}
 	} else if !os.IsNotExist(err) {
 		return err
@@ -265,6 +269,9 @@ func (s *Server) restoreUpdatedDesktops(ctx context.Context, path string, pendin
 		changed := false
 		for _, id := range ids {
 			if identity := pending[id]; identity != nil && list.DesktopRedirects[id] == "" {
+				// bindDesktop may request a restart to apply a changed native
+				// identity. Every closed desktop is restarted below, so the
+				// signal is intentionally not acted on separately here.
 				bound, _, _ := list.bindDesktop(id, *identity)
 				changed = changed || bound
 			}

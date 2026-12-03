@@ -2809,7 +2809,7 @@ function App() {
                 { ...savedProjectOrder, [tabLayoutKey]: currentOrder.filter(path => !members.includes(path)) },
                 setSavedProjectOrder);
             }
-            updateProjectAppearance(members);
+            updateProjectAppearance(members, { color: "", icon: "" });
             await refreshSettings();
             await refreshStatus.current?.();
             if (members.includes(selectedProject)) setSelectedProject(workspace);

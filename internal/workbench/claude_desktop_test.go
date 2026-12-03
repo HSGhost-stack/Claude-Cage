@@ -139,6 +139,26 @@ func TestClaudeDesktopUpdateStopsAndRestartsRunningInstances(t *testing.T) {
 		}
 	})
 
+	t.Run("corrupt-recovery-record-does-not-block-update", func(t *testing.T) {
+		s, trace := setupServer(t)
+		if err := os.MkdirAll(s.instanceDir(), 0700); err != nil {
+			t.Fatal(err)
+		}
+		recoveryPath := filepath.Join(s.instanceDir(), "claude-desktop-update.json")
+		if err := os.WriteFile(recoveryPath, []byte("{corrupt"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.updateClaudeDesktop(); err != nil {
+			t.Fatalf("corrupt recovery record blocked update: %v", err)
+		}
+		want := []string{
+			"stop:" + acctA, "stop:default", "maintenance", "start:default", "start:" + acctA,
+		}
+		if !reflect.DeepEqual(*trace, want) {
+			t.Fatalf("trace=%v, want %v", *trace, want)
+		}
+	})
+
 	t.Run("failed-stop-reopens-earlier-desktops-before-maintenance", func(t *testing.T) {
 		s, trace := setupServer(t)
 		s.claudeDesktopHooks.stopDefault = func(context.Context) error { return errors.New("default stop failed") }

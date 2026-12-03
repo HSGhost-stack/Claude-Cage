@@ -138,10 +138,15 @@ func ProbeDelay(ctx context.Context, profile, route, target string) (int, error)
 	return probeDelay(ctx, profile, route, target, 5*time.Second)
 }
 
+// warmRouteBudget is longer than the five-second normal forwarding deadline so
+// a newly started route can finish its first connection, but bounded so a
+// safety check cannot stall on an unreachable target.
+const warmRouteBudget = 8 * time.Second
+
 // WarmSelectedRoute gives the applied chain time for its first connection
 // after a network change. A controller probe supplies no guest exit evidence.
 func WarmSelectedRoute(ctx context.Context, profile, target string) error {
-	_, err := probeDelay(ctx, profile, Group, target, 20*time.Second)
+	_, err := probeDelay(ctx, profile, Group, target, warmRouteBudget)
 	return err
 }
 
