@@ -157,15 +157,38 @@ func TestRunCagePreservesOriginalVMError(t *testing.T) {
 	}
 }
 
+// A QEMU guest memory failure alone does not say whether physical memory or
+// commit headroom ran out (issue #1395), so on Windows the hint names both
+// and does not claim either.
+func TestGuestMemoryFailureHintNamesBothWindowsMeasures(t *testing.T) {
+	windows := guestMemoryFailureHint("windows")
+	for _, part := range []string{"可用物理内存", "系统提交余量", "随时变化", "调低内存上限", "系统管理大小的页面文件"} {
+		if !strings.Contains(windows, part) {
+			t.Fatalf("Windows hint does not name %q: %s", part, windows)
+		}
+	}
+	for _, goos := range []string{"linux", "darwin"} {
+		if hint := guestMemoryFailureHint(goos); strings.Contains(hint, "提交") || strings.Contains(hint, "页面文件") {
+			t.Fatalf("%s hint mentions Windows commit: %s", goos, hint)
+		}
+	}
+	for _, part := range []string{"瞬时采样", "可用物理内存", "系统管理大小的页面文件"} {
+		if !strings.Contains(windowsCommitLowHint, part) {
+			t.Fatalf("commit hint does not name %q", part)
+		}
+	}
+}
+
 func TestRunCageExplainsCommonFailure(t *testing.T) {
 	if output := os.Getenv("CAGE_TEST_READABLE_FAILURE"); output != "" {
 		fmt.Fprintln(os.Stderr, output)
 		os.Exit(7)
 	}
 	for _, tc := range []struct{ output, want string }{
-		{"Error: QEMU 启动失败：cannot set up guest memory 'pc.ram': Cannot allocate memory\nError: Failed to start base VM", "虚拟机内存分配失败。请关闭占用内存的应用，或在“计算资源”中调低内存上限后重试"},
+		{"Error: QEMU 启动失败：cannot set up guest memory 'pc.ram': Cannot allocate memory\nError: Failed to start base VM", "虚拟机内存分配失败。" + guestMemoryFailureHint(runtime.GOOS)},
 		{"qemu[stderr]: cannot set up guest memory 'pc.ram'\nDriver stopped due to error: exit status 1", "虚拟机内存分配失败"},
 		{"Error: " + cage.WindowsStartupMemoryLow, "释放内存后重试"},
+		{"Error: " + cage.WindowsCommitLow + "（本次瞬时采样：可用物理内存 17.8 GiB，系统提交余量（提交上限减已提交量）2.1 GiB）", cage.WindowsCommitLow + "。" + windowsCommitLowHint},
 		{"curl: (28) Operation timed out", "超时"},
 		{"E: No space left on device", "空间不足"},
 		{"curl: (60) certificate verify failed", "证书验证"},

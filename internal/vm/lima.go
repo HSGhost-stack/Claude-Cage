@@ -817,7 +817,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		if loadErr != nil {
 			return loadErr
 		}
-		settings.MemoryGiB, settings.CPUs, err = allocation.StartLimits()
+		settings.MemoryGiB, settings.CPUs, err = allocation.StartLimits(log)
 		if err != nil {
 			return err
 		}

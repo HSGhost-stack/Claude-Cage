@@ -40,6 +40,8 @@ const deviceValueMessages = [
   ["虚拟 GPU 驱动：", "虚拟 GPU 驱动：{0}"],
 ];
 
+const memorySnapshot = "本次瞬时采样：可用物理内存 {0}，系统提交余量（提交上限减已提交量）{1}";
+
 export const backendMessageKeys = [
   // Accounts of apps that plugins add (item 7)
   "账号不存在，请刷新后重试",
@@ -86,6 +88,11 @@ export const backendMessageKeys = [
   "请关闭占用内存的应用，或在“计算资源”中调低内存上限后重试。",
   "Windows 可用物理内存不足 3 GiB",
   "请关闭占用内存的应用，释放内存后重试。",
+  "Windows 系统提交余量不足 3 GiB",
+  memorySnapshot,
+  "提交余量是系统提交上限减已提交量的瞬时采样，与可用物理内存分开计算，本次数值见操作详情。请关闭占用内存的应用以释放提交额度，或使用系统管理大小的页面文件后重试。",
+  "可用物理内存和 Windows 系统提交余量都可能不足，且随时变化。请关闭占用内存的应用以释放内存和提交额度，或在“计算资源”中调低内存上限；提交余量持续偏低时，可改用系统管理大小的页面文件。",
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动",
   "该账号命令名已被使用，请选择其他名称",
   "账号命令名须以字母或数字开头，最多 64 个字符，可含 -、_ 和 .。不能使用纯数字、内部 ID 或保留命令。",
   // Windows app update stopped by a PowerShell language-mode policy.
@@ -454,6 +461,10 @@ export function localizeBackendMessage(message, localize = translate) {
   }
   if ((m = trimmed.match(/^插件实际提供的工具与清单里声明的不一致，已拒绝加载：([\s\S]+)$/))) {
     return translateTemplate(localize, "插件实际提供的工具与清单里声明的不一致，已拒绝加载：{0}", m[1]) ?? trimmed;
+  }
+  if ((m = trimmed.match(/^(Windows (?:可用物理内存|系统提交余量)不足 3 GiB)（本次瞬时采样：可用物理内存 ([\d.]+ GiB|未知)，系统提交余量（提交上限减已提交量）([\d.]+ GiB|未知)）$/))) {
+    const detail = translateTemplate(localize, memorySnapshot, localize(m[2]), localize(m[3]));
+    return detail ? `${localize(m[1])} (${detail})` : trimmed;
   }
   // A failure that carries a code is translated as a whole under that code;
   // the code stays visible, as it names the failure in any language.

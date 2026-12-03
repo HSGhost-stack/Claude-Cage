@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -424,8 +425,17 @@ func (s *Server) runCage(args ...string) error {
 		if strings.Contains(output, cage.WindowsStartupMemoryLow) {
 			return usererror.New(action, cage.WindowsStartupMemoryLow, "请关闭占用内存的应用，释放内存后重试。", err)
 		}
+		if strings.Contains(output, cage.WindowsCommitLow) {
+			return usererror.New(action, cage.WindowsCommitLow, windowsCommitLowHint, err)
+		}
 		if strings.Contains(output, cage.QEMUGuestMemoryFailure) {
-			return usererror.New(action, "虚拟机内存分配失败", "请关闭占用内存的应用，或在“计算资源”中调低内存上限后重试。", err)
+			// QEMU has already exited. Record the timing with the figures so
+			// the operation details don't present them as the cause.
+			if m := cage.SampleHostMemory(); m.Physical > 0 || m.CommitKnown {
+				fmt.Fprintf(execution, "QEMU 退出后的采样记录。%s。\n", m.Describe())
+				diagnostics.Log("warn", "vm-memory", fmt.Sprintf("after guest memory failure: physical_available=%d commit_available=%d commit_known=%t", m.Physical, m.Commit, m.CommitKnown))
+			}
+			return usererror.New(action, "虚拟机内存分配失败", guestMemoryFailureHint(runtime.GOOS), err)
 		}
 		for _, line := range strings.Split(output, "\n") {
 			if _, reason, ok := strings.Cut(line, "Error: QEMU 启动失败："); ok {
@@ -440,6 +450,21 @@ func (s *Server) runCage(args ...string) error {
 	}
 	return nil
 }
+
+// windowsCommitLowHint follows cage.WindowsCommitLow. It names what was
+// measured and that it was one sample; the values are in the operation log.
+const windowsCommitLowHint = "提交余量是系统提交上限减已提交量的瞬时采样，与可用物理内存分开计算，本次数值见操作详情。请关闭占用内存的应用以释放提交额度，或使用系统管理大小的页面文件后重试。"
+
+// guestMemoryFailureHint follows a QEMU guest memory failure. On Windows
+// either physical memory or commit headroom can be what ran out, and the
+// failure alone does not tell which.
+func guestMemoryFailureHint(goos string) string {
+	if goos == "windows" {
+		return "可用物理内存和 Windows 系统提交余量都可能不足，且随时变化。请关闭占用内存的应用以释放内存和提交额度，或在“计算资源”中调低内存上限；提交余量持续偏低时，可改用系统管理大小的页面文件。"
+	}
+	return "请关闭占用内存的应用，或在“计算资源”中调低内存上限后重试。"
+}
+
 func setupProxyPreflightFailure(cause error) error {
 	reason := "启动前的代理出口检查未通过"
 	if errors.Is(cause, cage.ErrProxyConnectFailed) && usererror.Code(cause) == "" {

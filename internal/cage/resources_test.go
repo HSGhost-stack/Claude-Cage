@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -45,12 +46,12 @@ func TestWindowsVMCPUsStayBelowQEMUEventLimit(t *testing.T) {
 	host.CPUs = func() int { return 192 }
 	want := vmCPULimit(runtime.GOOS, 96)
 	for _, a := range []ResourceAllocation{{Automatic: true}, {MemoryGiB: 8, CPUs: want}} {
-		if _, cpus, err := a.Limits(0); err != nil || cpus != want {
+		if _, cpus, err := a.Limits(HostMemory{}); err != nil || cpus != want {
 			t.Fatalf("%+v on a 192-thread host: %d %v", a, cpus, err)
 		}
 	}
 	// A larger value saved earlier never reaches the VM, and still starts it.
-	if _, cpus, err := (ResourceAllocation{MemoryGiB: 8, CPUs: want + 1}).Limits(0); err != nil || cpus != want {
+	if _, cpus, err := (ResourceAllocation{MemoryGiB: 8, CPUs: want + 1}).Limits(HostMemory{}); err != nil || cpus != want {
 		t.Fatalf("a saved %d vCPUs gave %d %v, want the host's %d", want+1, cpus, err, want)
 	}
 }
@@ -196,28 +197,43 @@ func TestAutomaticAllocationIsCappedButManualKeepsHostShare(t *testing.T) {
 	host.CPUs = func() int { return 10 }
 	for _, tc := range []struct{ host, automatic, share int }{{64, 8, 32}, {24, 8, 12}, {16, 8, 8}, {8, 4, 4}, {4, 2, 2}} {
 		host.MemGiB = func() int { return tc.host }
-		memory, _, err := ResourceAllocation{Automatic: true}.Limits(0)
+		memory, _, err := ResourceAllocation{Automatic: true}.Limits(HostMemory{})
 		if err != nil || memory != tc.automatic {
 			t.Fatalf("automatic on %d GiB host: %d %v", tc.host, memory, err)
 		}
 		if share, _ := ResourceLimits(); share != tc.share {
 			t.Fatalf("share on %d GiB host: %d", tc.host, share)
 		}
-		memory, _, err = ResourceAllocation{MemoryGiB: tc.share, CPUs: 2}.Limits(0)
+		memory, _, err = ResourceAllocation{MemoryGiB: tc.share, CPUs: 2}.Limits(HostMemory{})
 		if err != nil || memory != tc.share {
 			t.Fatalf("manual allocation up to the host share rejected: %d %v", memory, err)
 		}
 	}
 }
 
+// fakeHostMemory stands in for both Windows samples until the test ends.
+type fakeHostMemory struct {
+	physical, commit uint64
+	commitKnown      bool
+}
+
+func setHostMemory(t *testing.T) *fakeHostMemory {
+	t.Helper()
+	oldAvailable, oldCommit := host.WindowsAvailableMemory, host.WindowsCommitAvailable
+	t.Cleanup(func() { host.WindowsAvailableMemory, host.WindowsCommitAvailable = oldAvailable, oldCommit })
+	f := &fakeHostMemory{}
+	host.WindowsAvailableMemory = func() uint64 { return f.physical }
+	host.WindowsCommitAvailable = func() (uint64, bool) { return f.commit, f.commitKnown }
+	return f
+}
+
 func TestWindowsStartMemoryAt16VCPUs(t *testing.T) {
-	oldMem, oldCPU, oldAvailable := host.MemGiB, host.CPUs, host.WindowsAvailableMemory
-	t.Cleanup(func() { host.MemGiB, host.CPUs, host.WindowsAvailableMemory = oldMem, oldCPU, oldAvailable })
+	oldMem, oldCPU := host.MemGiB, host.CPUs
+	t.Cleanup(func() { host.MemGiB, host.CPUs = oldMem, oldCPU })
 	t.Setenv("AGENT_VM_HOST_SHARE", "2")
 	host.MemGiB = func() int { return 15 }
 	host.CPUs = func() int { return 32 }
-	var available uint64
-	host.WindowsAvailableMemory = func() uint64 { return available }
+	sample := setHostMemory(t)
 	auto := ResourceAllocation{Automatic: true}
 	for _, tc := range []struct {
 		available uint64
@@ -225,17 +241,115 @@ func TestWindowsStartMemoryAt16VCPUs(t *testing.T) {
 	}{
 		{10 << 30, 7}, {6042 << 20, 4}, {3 << 30, 2}, {0, 7},
 	} {
-		available = tc.available
-		if mem, cpu, err := auto.StartLimits(); err != nil || mem != tc.want || cpu != 16 {
-			t.Fatalf("available %d: got %d GiB / %d vCPU, %v", available, mem, cpu, err)
+		sample.physical = tc.available
+		if mem, cpu, err := auto.StartLimits(io.Discard); err != nil || mem != tc.want || cpu != 16 {
+			t.Fatalf("available %d: got %d GiB / %d vCPU, %v", tc.available, mem, cpu, err)
 		}
 	}
-	available = 3<<30 - 1
-	if _, _, err := auto.StartLimits(); err == nil || err.Error() != WindowsStartupMemoryLow {
+	sample.physical = 3<<30 - 1
+	if _, _, err := auto.StartLimits(io.Discard); err == nil || !strings.HasPrefix(err.Error(), WindowsStartupMemoryLow) {
 		t.Fatalf("minimum allocation would consume the reserve, got %v", err)
 	}
-	if mem, cpu, err := (ResourceAllocation{MemoryGiB: 7, CPUs: 16}).StartLimits(); err != nil || mem != 7 || cpu != 16 {
+	if mem, cpu, err := (ResourceAllocation{MemoryGiB: 7, CPUs: 16}).StartLimits(io.Discard); err != nil || mem != 7 || cpu != 16 {
 		t.Fatalf("manual allocation changed: %d GiB / %d vCPU, %v", mem, cpu, err)
+	}
+}
+
+// Issue #1395: 31.78 GiB host, 17.83 GiB physical available but only about
+// 2.1 GiB commit headroom; the automatic 8 GiB guest failed in QEMU.
+func TestWindowsStartMemoryFollowsCommitHeadroom(t *testing.T) {
+	oldMem, oldCPU := host.MemGiB, host.CPUs
+	t.Cleanup(func() { host.MemGiB, host.CPUs = oldMem, oldCPU })
+	t.Setenv("AGENT_VM_HOST_SHARE", "2")
+	host.MemGiB = func() int { return 31 }
+	host.CPUs = func() int { return 16 }
+	sample := setHostMemory(t)
+	auto := ResourceAllocation{Automatic: true}
+	const physical = 18257 << 20 // 17.83 GiB
+
+	sample.physical, sample.commit, sample.commitKnown = physical, 2150<<20, true
+	_, _, err := auto.StartLimits(io.Discard)
+	if err == nil || !strings.HasPrefix(err.Error(), WindowsCommitLow) {
+		t.Fatalf("reported host must stop before QEMU on commit headroom, got %v", err)
+	}
+	for _, part := range []string{"瞬时采样", "可用物理内存 17.8 GiB", "系统提交余量", "2.1 GiB"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Fatalf("error does not name %q: %v", part, err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		physical uint64
+		commit   uint64
+		known    bool
+		want     int
+	}{
+		{"after the page file grew", physical, 12 << 30, true, 8},
+		{"commit is the smaller sample", physical, 6656 << 20, true, 5},
+		{"physical is the smaller sample", 6042 << 20, 20 << 30, true, 4},
+		{"exactly the minimum plus reserve", physical, 3 << 30, true, 2},
+		{"commit not readable falls back to physical", physical, 0, false, 8},
+		{"commit not readable, physical small", 6042 << 20, 0, false, 4},
+		{"physical not readable falls back to commit", 0, 6656 << 20, true, 5},
+		{"nothing readable keeps the old ceiling", 0, 0, false, 8},
+	} {
+		sample.physical, sample.commit, sample.commitKnown = tc.physical, tc.commit, tc.known
+		if mem, _, err := auto.StartLimits(io.Discard); err != nil || mem != tc.want {
+			t.Errorf("%s: got %d GiB, %v; want %d GiB", tc.name, mem, err, tc.want)
+		}
+	}
+
+	for _, tc := range []struct {
+		name             string
+		physical, commit uint64
+		known            bool
+		want             string
+	}{
+		{"commit below minimum plus reserve", physical, 3<<30 - 1, true, WindowsCommitLow},
+		{"commit really zero", physical, 0, true, WindowsCommitLow},
+		{"commit zero, physical not readable", 0, 0, true, WindowsCommitLow},
+		{"physical low is reported as physical", 2 << 30, 20 << 30, true, WindowsStartupMemoryLow},
+		{"physical low first when both are low", 2 << 30, 1 << 30, true, WindowsStartupMemoryLow},
+	} {
+		sample.physical, sample.commit, sample.commitKnown = tc.physical, tc.commit, tc.known
+		if _, _, err := auto.StartLimits(io.Discard); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want %s", tc.name, err, tc.want)
+		}
+	}
+
+	// A manual limit is the user's: never lowered or refused by the sample,
+	// only noted when the sample looks too small for it.
+	manual := ResourceAllocation{MemoryGiB: 8, CPUs: 4}
+	for _, tc := range []struct {
+		name             string
+		physical, commit uint64
+		known            bool
+		note             bool
+	}{
+		{"reported host", physical, 2150 << 20, true, true},
+		{"commit really zero", physical, 0, true, true},
+		{"enough of both", physical, 12 << 30, true, false},
+		{"nothing readable", 0, 0, false, false},
+	} {
+		sample.physical, sample.commit, sample.commitKnown = tc.physical, tc.commit, tc.known
+		var warn strings.Builder
+		mem, cpus, err := manual.StartLimits(&warn)
+		if err != nil || mem != 8 || cpus != 4 {
+			t.Errorf("%s: manual allocation changed to %d GiB / %d vCPU, %v", tc.name, mem, cpus, err)
+		}
+		if got := strings.Contains(warn.String(), "Note:"); got != tc.note {
+			t.Errorf("%s: note %v, want %v: %q", tc.name, got, tc.note, warn.String())
+		}
+	}
+
+	// The settings page recommends from the same comparison.
+	share, _ := ResourceLimits()
+	if got := AutomaticMemoryGiB(share, HostMemory{Physical: physical, Commit: 0, CommitKnown: true}); got != MinGuestMemoryGiB {
+		t.Fatalf("exhausted commit recommended %d GiB", got)
+	}
+	if got := AutomaticMemoryGiB(share, HostMemory{Physical: physical}); got != AutomaticMemoryCapGiB {
+		t.Fatalf("unknown commit recommended %d GiB", got)
 	}
 }
 
