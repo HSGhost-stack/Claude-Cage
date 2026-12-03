@@ -764,8 +764,7 @@ export function WorkspaceSidebar({
           saved={projectAppearances}
           onClose={closeAppearance}
           onSave={value => {
-            onProjectAppearance(appearanceFor, value);
-            closeAppearance();
+            if (onProjectAppearance(appearanceFor, value)) closeAppearance();
           }}
         />,
         document.body,

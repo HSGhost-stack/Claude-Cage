@@ -87,14 +87,19 @@ try {
       assert.deepEqual(await marker(alphaSection), ["blue", "code"]);
       assert.deepEqual(await marker(betaSection), [null, null]);
       await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "alpha 的操作");
-      // Window 2 saves beta's colour in the same browser context; alpha's marker must survive reload.
-      appearance = await openAppearance("beta", secondPage);
-      await appearance.getByRole("radio", { name: "绿色", exact: true }).check();
-      await appearance.getByRole("button", { name: "保存", exact: true }).click();
-      await appearance.waitFor({ state: "detached" });
+      // Two windows submit different project edits at the same time.
+      const [alphaEdit, betaEdit] = await Promise.all([openAppearance("alpha"), openAppearance("beta", secondPage)]);
+      await alphaEdit.getByRole("radio", { name: "红色", exact: true }).check();
+      await betaEdit.getByRole("radio", { name: "绿色", exact: true }).check();
+      const bounds = await Promise.all([alphaEdit, betaEdit].map(dialog => dialog.getByRole("button", {name: "保存", exact: true}).boundingBox()));
+      await Promise.all([page, secondPage].map((target, index) => {
+        const {x, y, width, height} = bounds[index];
+        return target.mouse.click(x + width / 2, y + height / 2);
+      }));
+      await Promise.all([alphaEdit, betaEdit].map(dialog => dialog.waitFor({state: "detached"})));
       await page.reload();
       await page.getByRole("region", { name: "项目 beta", exact: true }).waitFor();
-      assert.deepEqual(await marker(alphaSection), ["blue", "code"]);
+      assert.deepEqual(await marker(alphaSection), ["red", "code"]);
       assert.deepEqual(await marker(betaSection), ["green", null]);
       appearance = await openAppearance("alpha");
       await appearance.getByRole("button", { name: "恢复默认", exact: true }).click();
@@ -151,7 +156,10 @@ try {
       await page.getByRole("region", { name: "项目 beta", exact: true }).waitFor();
       assert.equal(await page.getByRole("region", { name: "项目 alpha", exact: true }).count(), 0);
       assert.deepEqual(await marker(betaSection), ["green", null]);
-      const storedAppearances = await page.evaluate(() => JSON.parse(localStorage.getItem("cage-sidebar-project-appearance") || "{}"));
+      const storedAppearances = await page.evaluate(async () => {
+        const { readProjectAppearances } = await import("/src/workspace-state.mjs");
+        return readProjectAppearances("cage-sidebar-project-appearance");
+      });
       const scopedAppearances = storedAppearances[state.status.environment_directory] || {};
       assert.equal(Object.hasOwn(scopedAppearances, projectA), false);
       assert.deepEqual(scopedAppearances[projectB], { color: "green" });

@@ -84,38 +84,43 @@ export function setProjectAppearance(saved, path, { color = "", icon = "" } = {}
   return next;
 }
 
-export function removeProjectAppearances(saved, paths = []) {
-  const base = saved && typeof saved === "object" && !Array.isArray(saved) ? { ...saved } : {};
-  return paths.reduce((next, path) => setProjectAppearance(next, path), base);
+function appearanceJSON(raw) {
+  try { return JSON.parse(raw); }
+  catch { return null; }
 }
 
-export function normalizeProjectAppearanceStore(value) {
-  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-}
-
-export function updateProjectAppearances(allSaved, scope, updater) {
-  const root = { ...normalizeProjectAppearanceStore(allSaved) };
-  if (typeof scope !== "string" || !scope || scope === "__proto__") return root;
-  const current = Object.hasOwn(root, scope) ? normalizeProjectAppearanceStore(root[scope]) : {};
-  const updated = normalizeProjectAppearanceStore(updater(current));
-  if (Object.keys(updated).length === 0) delete root[scope];
-  else root[scope] = updated;
-  return root;
-}
-
-export function persistProjectAppearances(storageKey, scope, updater, storage = globalThis.localStorage) {
-  const raw = storage.getItem(storageKey);
-  let latest = {};
-  if (raw !== null) {
-    try {
-      latest = normalizeProjectAppearanceStore(JSON.parse(raw));
-    } catch {
-      latest = {};
-    }
+export function readProjectAppearances(key, storage = globalThis.localStorage) {
+  const legacy = appearanceJSON(storage.getItem(key));
+  const result = legacy && typeof legacy === "object" && !Array.isArray(legacy) ? legacy : {};
+  const prefix = key + "/";
+  for (let i = 0; i < storage.length; i++) {
+    const entryKey = storage.key(i);
+    if (!entryKey?.startsWith(prefix)) continue;
+    const pair = appearanceJSON(entryKey.slice(prefix.length));
+    if (!Array.isArray(pair) || pair.length !== 2) continue;
+    const [scope, path] = pair;
+    if (typeof scope !== "string" || scope === "__proto__" || typeof path !== "string") continue;
+    const value = appearanceJSON(storage.getItem(entryKey));
+    result[scope] = setProjectAppearance(result[scope], path, value || {});
   }
-  const next = updateProjectAppearances(latest, scope, updater);
-  if (!sameState(latest, next)) storage.setItem(storageKey, JSON.stringify(next));
-  return next;
+  return result;
+}
+
+// Separate storage entries let independent windows save different projects
+// without replacing each other's edits. The old scope map stays readable.
+export function persistProjectAppearance(key, scope, path, value, storage = globalThis.localStorage) {
+  if (typeof scope !== "string" || !scope || scope === "__proto__" ||
+      typeof path !== "string" || !path || path === "__proto__") return;
+  const entryKey = key + "/" + JSON.stringify([scope, path]);
+  const entry = setProjectAppearance({}, path, value)[path];
+  if (entry) {
+    storage.setItem(entryKey, JSON.stringify(entry));
+  } else {
+    const legacy = appearanceJSON(storage.getItem(key));
+    // A reset must also override any color or icon saved in the old map.
+    if (Object.hasOwn(legacy?.[scope] || {}, path)) storage.setItem(entryKey, "null");
+    else storage.removeItem(entryKey);
+  }
 }
 
 // /projects/save already connects every folder; opening after a sidebar edit
