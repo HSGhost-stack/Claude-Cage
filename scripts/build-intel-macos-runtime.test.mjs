@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { createServer } from "node:https";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -230,8 +232,49 @@ test(
     assert.match(res.stderr, /Failed to fetch QEMU Python build wheel pip-test\.whl/);
     const { readdir } = await import("node:fs/promises");
     const files = await readdir(wheelDir);
-    assert.ok(!files.includes("pip-test.whl.partial"), "partial file must be removed on checksum mismatch");
+    assert.deepEqual(files, ["pip-test.whl"], "checksum failure must remove the temporary download");
     assert.equal(await readFile(path.join(wheelDir, "pip-test.whl"), "utf8"), "stale-bad-bytes");
+  },
+);
+
+test("concurrent source downloads retry a transient response and publish independently",
+  { skip: process.platform === "win32" || !hasTool("openssl") || !hasTool("curl"), timeout: 15000 },
+  async (t) => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "cage-intel-source-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = path.join(dir, "source.tar.xz");
+    const cert = path.join(dir, "cert.pem");
+    const key = path.join(dir, "key.pem");
+    const config = path.join(dir, "openssl.ini");
+    await writeFile(config, "[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=tls\n[dn]\nCN=localhost\n[tls]\nsubjectAltName=IP:127.0.0.1\n");
+    const run = promisify(execFile);
+    await run("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+      "-config", config, "-keyout", key, "-out", cert]);
+    const payload = Buffer.from("verified source fixture");
+    await writeFile(file, "old cache entry");
+    let requests = 0;
+    const observed = [];
+    const ready = [];
+    const server = createServer({ key: await readFile(key), cert: await readFile(cert) }, (_request, response) => {
+      observed.push(readFileSync(file, "utf8"));
+      if (++requests === 1) {
+        response.writeHead(503).end();
+        return;
+      }
+      ready.push(response);
+      if (ready.length === 2) for (const pending of ready) pending.end(payload);
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => new Promise(resolve => {
+      server.close(resolve);
+      server.closeAllConnections();
+    }));
+    const download = () => run(bashPath, ["-c", 'source "$1"; download_to "$2" source.tar.xz "$3" "$4"', "download",
+      runtimeScript, dir, `https://127.0.0.1:${server.address().port}/source`, createHash("sha256").update(payload).digest("hex")],
+      { timeout: 10000, env: { ...process.env, CURL_CA_BUNDLE: cert, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" } });
+    await Promise.all([download(), download()]);
+    assert.deepEqual(observed, ["old cache entry", "old cache entry", "old cache entry"]);
+    assert.deepEqual(await readFile(file), payload);
   },
 );
 

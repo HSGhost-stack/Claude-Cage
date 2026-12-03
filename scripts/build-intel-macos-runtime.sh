@@ -12,22 +12,23 @@ QEMU_PYTHON_WHEELS=(
     "packaging-26.4-py3-none-any.whl|https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl|81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
 )
 
-download_to() {
+download_to() (
     local dest_dir=$1 name=$2 url=$3 expected=$4
-    local file="$dest_dir/$name"
+    local file="$dest_dir/$name" partial
     mkdir -p "$dest_dir" || return 1
-    if [[ ! -f $file ]] || [[ $(shasum -a 256 "$file" | cut -d' ' -f1) != "$expected" ]]; then
-        curl --disable -fLsS --proto '=https' --proto-redir '=https' --retry 2 "$url" -o "$file.partial" || {
-            rm -f "$file.partial"
-            return 1
-        }
-        if [[ $(shasum -a 256 "$file.partial" | cut -d' ' -f1) != "$expected" ]]; then
-            rm -f "$file.partial"
-            return 1
-        fi
-        mv "$file.partial" "$file" || return 1
+    if [[ -f $file && $(shasum -a 256 "$file" | cut -d' ' -f1) == "$expected" ]]; then
+        return 0
     fi
-}
+    partial=$(mktemp "$dest_dir/.$name.XXXXXXXX") || return 1
+    trap 'rm -f "$partial"' EXIT
+    curl --disable -fLsS --proto '=https' --proto-redir '=https' \
+        --connect-timeout 20 --max-time 300 --retry 2 --retry-all-errors "$url" -o "$partial" || return 1
+    if [[ $(shasum -a 256 "$partial" | cut -d' ' -f1) != "$expected" ]]; then
+        printf 'SHA-256 mismatch for %s.\n' "$name" >&2
+        return 1
+    fi
+    mv -f "$partial" "$file"
+)
 
 prepare_qemu_python_wheels() {
     local python=$1 wheel_dir=$2
