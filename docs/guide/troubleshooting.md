@@ -149,7 +149,7 @@ Desktop 文件服务退出或连接中断时，Cage 会提示原因并降低重�
 
 ## SSH 或云端部署失败
 
-先确认 SSH 地址、端口、用户、认证方式和服务器网络。主机指纹变化时独立核对，避免直接接受未知身份。首次部署失败需检查 Linux x86_64、cgroup v2、systemd 用户服务的 cgroup 委派（`cpu`、`memory`、`pids`）、UID/GID 映射及 FUSE/TUN 前提。
+先确认 SSH 地址、端口、用户、认证方式和服务器网络。主机指纹变化时独立核对，避免直接接受未知身份。首次部署失败需检查服务器是否为 Linux x86_64 或 ARM64、cgroup v2、systemd 用户服务的 cgroup 委派（`cpu`、`memory`、`pids`）、UID/GID 映射及 FUSE/TUN 前提。若提示缺少部署包或包的架构不匹配，使用随附目标服务器架构部署包的构建，或按[部署说明](https://github.com/Lee-xeo/Claude-Cage/blob/main/deploy/cloud/README.md)手动部署后连接。
 
 服务退出时重连可尝试启动；持续失败查看用户服务日志。关闭本机 App 不停止远端，若希望停止任务，须在对应服务器工作台停止环境。无人登录后服务停止时由管理员检查 linger；服务器重启恢复需单独配置和验证。
 
