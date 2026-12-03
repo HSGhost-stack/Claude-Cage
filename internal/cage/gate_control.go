@@ -365,7 +365,7 @@ func (c *GateClient) SetObservedFault(ctx context.Context, observed GateStatus, 
 	if observed.SupportsObservedClose {
 		return c.request(ctx, &gateCommand{Action: "fault-observed", ExpectedEpoch: observed.Epoch, Fault: fault})
 	}
-	if err := c.checkObservation(ctx, observed); err != nil {
+	if err := c.CheckObservation(ctx, observed); err != nil {
 		return GateStatus{}, err
 	}
 	return c.SetFault(ctx, fault)
@@ -397,13 +397,14 @@ func (c *GateClient) CloseObserved(ctx context.Context, observed GateStatus, rea
 	if observed.SupportsObservedClose {
 		return c.request(ctx, &gateCommand{Action: "close-observed", ExpectedEpoch: observed.Epoch, Configuration: observed.Configuration, Reason: gateCloseReason(reason)})
 	}
-	if err := c.checkObservation(ctx, observed); err != nil {
+	if err := c.CheckObservation(ctx, observed); err != nil {
 		return GateStatus{}, err
 	}
 	return c.Close(ctx, "请重启环境加载新版网络组件。"+reason)
 }
 
-func (c *GateClient) checkObservation(ctx context.Context, observed GateStatus) error {
+// CheckObservation confirms that the gate still owns the sampled transition.
+func (c *GateClient) CheckObservation(ctx context.Context, observed GateStatus) error {
 	current, err := c.Status(ctx)
 	if err != nil {
 		return err

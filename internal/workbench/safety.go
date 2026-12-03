@@ -23,6 +23,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"go.yaml.in/yaml/v3"
@@ -827,6 +828,26 @@ func (s *Server) checkExitPolicy(ctx context.Context, cfg cage.Config, ip string
 	return state, message
 }
 
+// Normal forwarding has a five-second dial deadline. Before checking a closed
+// or newly started route, let the core complete one longer connection. Even
+// a failed warm-up proceeds to the full check: this target may be blocked.
+func (s *Server) warmColdRoute(ctx context.Context, client *cage.GateClient, previous *cage.GateStatus, checking cage.GateStatus) error {
+	// BeginCheck advances the epoch once. A gap means the last published
+	// open state could predate a closure that the controller has yet to see.
+	if previous != nil && previous.Mode == cage.GateOpen && previous.RunID == checking.RunID &&
+		previous.Epoch+1 == checking.Epoch && previous.Configuration == checking.Configuration {
+		return nil
+	}
+	started := time.Now()
+	s.setMessage("正在检查代理出口和环境隔离…")
+	err := managedproxy.WarmSelectedRoute(ctx, s.profile, proxyDelayPrimaryURL)
+	_ = diagnostics.New(s.profile).Record("info", "safety-probe", fmt.Sprintf("stage=route-warmup elapsed_ms=%d error=%v", time.Since(started).Milliseconds(), err))
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return client.CheckObservation(ctx, checking)
+}
+
 func (s *Server) runSafetyCheck() (returned error) {
 	defer func() {
 		s.mu.Lock()
@@ -910,6 +931,9 @@ func (s *Server) runSafetyCheck() (returned error) {
 		}
 		s.mu.Unlock()
 	}()
+	if err := s.warmColdRoute(ctx, client, previous, state); err != nil {
+		return err
+	}
 	if cfg.ExitPolicy.NeedsBinding() {
 		s.setMessage("正在首次绑定此出口节点的 IP 或地区…")
 		s.mu.Lock()

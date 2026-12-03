@@ -746,27 +746,18 @@ const (
 	proxyDelayFallbackURL = "https://cp.cloudflare.com/generate_204"
 )
 
-// coreDelay asks the running core to time one node against one target.
-func coreDelay(ctx context.Context, profile, nodeID, target string) (int, error) {
-	var v struct {
-		Delay int `json:"delay"`
-	}
-	err := managedproxy.API(ctx, profile, "GET", "/proxies/"+url.PathEscape(nodeID)+"/delay?timeout=5000&url="+url.QueryEscape(target), nil, &v)
-	return v.Delay, err
-}
-
 // measureProxyDelay times one node and returns the target that answered.
 // Only a timeout falls back: an unloaded node or an upstream connection error
 // would fail the same way on any target. Tests replace it.
 var measureProxyDelay = func(ctx context.Context, profile, nodeID string) (int, string, error) {
-	delay, err := coreDelay(ctx, profile, nodeID, proxyDelayPrimaryURL)
+	delay, err := managedproxy.ProbeDelay(ctx, profile, nodeID, proxyDelayPrimaryURL)
 	if err == nil {
 		return delay, proxyDelayPrimaryURL, nil
 	}
 	if !managedproxy.DelayTimedOut(err) || ctx.Err() != nil {
 		return 0, "", managedproxy.DelayError(err)
 	}
-	delay, fallbackErr := coreDelay(ctx, profile, nodeID, proxyDelayFallbackURL)
+	delay, fallbackErr := managedproxy.ProbeDelay(ctx, profile, nodeID, proxyDelayFallbackURL)
 	if fallbackErr == nil {
 		return delay, proxyDelayFallbackURL, nil
 	}

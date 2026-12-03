@@ -3,16 +3,83 @@ package workbench
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
+
+func TestColdRouteWarmupRequiresFreshFullCheck(t *testing.T) {
+	for _, scenario := range []string{"cold", "target timeout", "paused", "route changed", "already open", "unobserved closure"} {
+		t.Run(scenario, func(t *testing.T) {
+			s, gate := grantedToolUpdateServer(t)
+			if scenario != "already open" && scenario != "unobserved closure" {
+				gate.Close("network changed")
+			}
+			previous := gate.Status()
+			if scenario == "unobserved closure" {
+				gate.Close("network changed before the next status poll")
+			}
+			client, err := s.gateClient()
+			if err != nil {
+				t.Fatal(err)
+			}
+			checking, err := client.BeginCheck(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			serveDelayCore(t, s.profile, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.URL.Path != "/proxies/"+managedproxy.Group+"/delay" || r.URL.Query().Get("url") != proxyDelayPrimaryURL || r.URL.Query().Get("timeout") != "20000" {
+					t.Errorf("unexpected warm-up request: %s", r.URL)
+				}
+				switch scenario {
+				case "target timeout":
+					w.WriteHeader(http.StatusGatewayTimeout)
+					return
+				case "paused":
+					if err := s.pauseNetworkNow("user pause"); err != nil {
+						t.Error(err)
+					}
+				case "route changed":
+					cfg, err := loadConfig(s.configPath)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					cfg.ProxyRevision = "new-route"
+					if err := gate.SyncProxyRevision(cfg); err != nil {
+						t.Error(err)
+					}
+				}
+				_, _ = fmt.Fprint(w, `{"delay":1}`)
+			})
+			err = s.warmColdRoute(t.Context(), client, &previous, checking)
+			wantCalls := int32(1)
+			if scenario == "already open" {
+				wantCalls = 0
+			}
+			if got := calls.Load(); got != wantCalls {
+				t.Fatalf("warm-up calls = %d, want %d", got, wantCalls)
+			}
+			if scenario == "paused" || scenario == "route changed" {
+				if !errors.Is(err, cage.ErrObservationSuperseded) || gate.Status().Mode != cage.GateClosed {
+					t.Fatalf("superseded warm-up: error=%v gate=%s", err, gate.Status().Mode)
+				}
+			} else if err != nil || gate.Status().Mode != cage.GateChecking {
+				t.Fatalf("expected the ordinary full check to remain pending: error=%v gate=%s", err, gate.Status().Mode)
+			}
+		})
+	}
+}
 
 func TestExitProbeTimeoutKeepsExistingLeaseWithoutRenewing(t *testing.T) {
 	s, gate := grantedToolUpdateServer(t)
