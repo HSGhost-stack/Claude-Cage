@@ -446,11 +446,32 @@ try {
   await openAccounts();
   await card.getByRole("checkbox", { name: "参与自动分配" }).click();
   await card.getByRole("checkbox", { checked: false }).waitFor();
+  const input = Promise.withResolvers();
+  let received = "";
+  await page.routeWebSocket("**/api/terminals/6/stream?**", socket => {
+    socket.onMessage(raw => {
+      const message = JSON.parse(String(raw));
+      if (message.type === "input") {
+        received += message.data;
+        if (received.endsWith("\r")) input.resolve(received);
+      }
+    });
+    socket.send(Buffer.from("Paste code here if prompted > "));
+  });
   await card.getByRole("button", { name: "重新授权 Code" }).click();
   await page.getByText("正在等待 Claude 授权…").waitFor();
   assert.equal(await page.getByRole("tab", { name: /终端 6/ }).count(), 0);
   assert.deepEqual(starts.at(-1), { kind: "claude-login", claude_account_id: "one", background_login:true });
+  assert.equal(await page.getByText(lastLoginNotice, {exact:true}).count(), 0);
+  await page.getByRole("button", {name:"打开授权终端"}).click();
+  const loginTerminal = page.getByRole("dialog", {name:"Claude 账号登录"});
+  await loginTerminal.locator(".xterm-helper-textarea").pressSequentially("fixture-code");
+  await loginTerminal.locator(".xterm-helper-textarea").press("Enter");
+  assert.equal(await Promise.race([input.promise, page.waitForTimeout(3000)]), "fixture-code\r");
+  lastLoginNotice = "本次登录未完成。";
   state.terminals.at(-1).closed = true;
+  await loginTerminal.waitFor({state:"hidden"});
+  await page.getByText(lastLoginNotice, {exact:true}).waitFor();
   await page.getByText("正在等待 Claude 授权…").waitFor({state:"hidden"});
   await back();
   assert.ok(!state.requests.some((r) => r.path.startsWith("/claude-desktop") && r.method === "POST"));

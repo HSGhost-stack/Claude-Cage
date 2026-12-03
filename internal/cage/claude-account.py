@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Launch the official guest CLI and export only its subscription status fields."""
+import errno
 import runpy
 from datetime import datetime
 import hashlib
@@ -2863,8 +2864,12 @@ def entrypoint(args):
         print("未找到官方 Claude Code CLI，请先在环境中安装后重试。", file=sys.stderr)
     except _runtime["RuntimePathConflict"]:
         print("终端运行路径发生冲突，原数据已保留，请同步环境组件后重试。", file=sys.stderr)
-    except (OSError, ValueError, subprocess.SubprocessError, TypeError):
-        # No raw CLI output, paths, credentials or callback URLs go to logs.
+    except (OSError, ValueError, subprocess.SubprocessError, TypeError) as error:
+        # Record only the exception class and OS error name. The raw exception
+        # can contain user paths, credentials, CLI arguments or callback URLs.
+        kind = type(error).__name__
+        os_error = errno.errorcode.get(getattr(error, "errno", None))
+        print("account helper:", kind if os_error is None else f"{kind} {os_error}", file=sys.stderr)
         print("准备终端或启动官方 Claude CLI 失败，请检查目录权限并同步环境组件后重试；现有登录信息已保留。", file=sys.stderr)
     return 1
 

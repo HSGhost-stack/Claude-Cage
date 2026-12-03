@@ -253,6 +253,7 @@
   color: var(--strong);
 }
 .claude-profile-rename input { min-width: 0; flex: 1; height: 34px !important; }
+.claude-login-terminal { position: relative; height: min(48vh, 360px); }
 .claude-add-profile button { min-height: 34px; flex: none; }
 .claude-profiles .account-error, .claude-profile-note { margin: 0 0 10px; font-size: 0.85rem; }
 .claude-profile-note { color: var(--muted); }

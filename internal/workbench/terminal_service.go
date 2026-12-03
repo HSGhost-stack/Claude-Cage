@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
@@ -483,7 +482,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 				}
 				if input.loginDraft == nil {
 					finished = func() {
-						ctx, cancel := context.WithTimeout(s.lifetimeContext(), 12*time.Second)
+						ctx, cancel := context.WithTimeout(s.lifetimeContext(), 2*claudeAccountProbeTimeout)
 						defer cancel()
 						_ = s.confirmClaudeLogin(ctx, selection.ID)
 					}
@@ -646,6 +645,12 @@ func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 		strings.Contains(lower, "claude: command not found"):
 		return &accountProbeError{
 			message:  "未找到官方 Claude Code CLI，请先在环境中安装后重试",
+			cause:    err,
+			exitCode: exitCode,
+		}
+	case strings.Contains(stderr, "准备终端或启动官方 Claude CLI 失败"):
+		return &accountProbeError{
+			message:  "准备终端或启动官方 Claude CLI 失败，请检查目录权限并同步环境组件后重试" + exitSuffix,
 			cause:    err,
 			exitCode: exitCode,
 		}

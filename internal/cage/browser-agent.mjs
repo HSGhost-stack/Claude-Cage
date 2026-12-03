@@ -750,6 +750,7 @@ function publicState() {
       incognito: Boolean(t.incognito),
       login: Boolean(t.login),
       plugin: Boolean(t.plugin),
+      resumeAuthorization: t.resumeAuthorization || undefined,
       title: displayTitle(t),
       url: publicURL(t),
       document: documents.get(t.targetId) || "",
@@ -1153,6 +1154,10 @@ const server = http.createServer(async (req, res) => {
             { url: checkedURL(input.url) },
             await session(id),
           );
+          break;
+        case "/resume-authorization":
+          if (!targets.get(input.id)?.resumeAuthorization) throw new Error("授权页面已关闭");
+          await loginBrowser.resumeAuthorization(input.id, session);
           break;
         case "/reload":
           await cdp("Page.reload", {}, await session(id));

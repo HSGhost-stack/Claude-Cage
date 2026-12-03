@@ -487,12 +487,14 @@ func (s *Server) selectClaudeAccount(requestedID string, login bool, workspace s
 		if requestedID == "" {
 			if list.PendingLogin == "" {
 				list.PendingLogin = randomToken()[:24]
-				m.loginNotice = ""
 				err = s.saveClaudeAccounts(list)
 			}
 			requestedID = list.PendingLogin
 		} else if a := list.find(requestedID); a == nil || a.Source != "managed" {
 			err = errors.New("请在普通终端管理环境的默认登录")
+		}
+		if err == nil {
+			m.loginNotice = ""
 		}
 	}
 	m.mu.Unlock()

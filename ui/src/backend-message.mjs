@@ -100,6 +100,8 @@ export const backendMessageKeys = [
   ...desktopProgressMessages.map(([, key]) => key),
   "Claude 账号登录",
   signInHistoryHint,
+  "本次登录未完成。",
+  "未能确认 Claude 登录状态，请重新检查账号",
   // Manual update notices returned by the desktop launcher.
   "Linux 版本使用系统安装包更新。请保存工作、停止环境并退出 Cage，再安装新版 .deb；用户数据会保留。",
   "轻量客户端使用独立安装包更新。退出客户端后更换程序；连接配置会保留，云端任务继续运行。",
