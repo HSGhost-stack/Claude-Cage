@@ -166,11 +166,11 @@ func (s *Server) updateClaudeDesktop() error {
 	recoveryPath := filepath.Join(s.instanceDir(), "claude-desktop-update.json")
 	pending := map[string]*claudeGuestSnapshot{}
 	if data, err := os.ReadFile(recoveryPath); err == nil {
-		if decodeErr := json.Unmarshal(data, &pending); decodeErr != nil || pending == nil {
+		if err := json.Unmarshal(data, &pending); err != nil || pending == nil {
 			// Recovery state is auxiliary: a truncated record from an
 			// interrupted update must not block every later update.
 			_ = diagnostics.New(s.profile).Record("warn", "claude-desktop-update",
-				fmt.Sprintf("ignored unreadable recovery record: %v", decodeErr))
+				"窗口恢复记录无效，将按当前检测到的实例恢复窗口")
 			pending = map[string]*claudeGuestSnapshot{}
 		}
 	} else if !os.IsNotExist(err) {

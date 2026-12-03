@@ -828,9 +828,9 @@ func (s *Server) checkExitPolicy(ctx context.Context, cfg cage.Config, ip string
 	return state, message
 }
 
-// Normal forwarding has a five-second dial deadline and warmRouteBudget caps
-// the longer pre-check connection. Even a failed warm-up proceeds to the full
-// check: this target may be blocked.
+// Normal forwarding has a five-second dial deadline. Before checking a closed
+// or newly started route, let the core complete one longer connection. Even
+// a failed warm-up proceeds to the full check: this target may be blocked.
 func (s *Server) warmColdRoute(ctx context.Context, client *cage.GateClient, previous *cage.GateStatus, checking cage.GateStatus) error {
 	// BeginCheck advances the epoch once. A gap means the last published
 	// open state could predate a closure that the controller has yet to see.
