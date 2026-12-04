@@ -20,8 +20,9 @@ from urllib.parse import urlsplit
 _controller_context = {**os.environ, **globals().get("_controller_context", {})}
 runtime_source = Path(__file__).resolve()
 runtime_path = runtime_source.with_name("client_runtime.py")
-if not runtime_path.exists():
-    runtime_path = runtime_source.parent.parent / "client_runtime.py"
+# The Debian guest keeps this helper under libexec and the runtime under bin.
+runtime_path = next((path for path in (runtime_path, runtime_source.parent.parent / "bin/client_runtime.py",
+                                       runtime_source.parent.parent / "client_runtime.py") if path.is_file()), runtime_path)
 _runtime = runpy.run_path(runtime_path, init_globals={"_controller_context": _controller_context})
 PRIVATE_MODE = _runtime.get("PRIVATE_MODE", 0o700)
 

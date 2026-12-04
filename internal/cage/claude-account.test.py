@@ -592,6 +592,18 @@ printf '%s\\n' "$@"
                                 cwd=self.home, text=True, capture_output=True, check=True)
         self.assertEqual(json.loads(result.stdout)["email"], self.email)
 
+    def test_guest_layout_finds_the_runtime_installed_beside_libexec(self):
+        # guest.go installs libexec/claude-account and bin/client_runtime.py (#1459).
+        installed = self.home / "local"
+        (installed / "libexec").mkdir(parents=True)
+        (installed / "bin").mkdir()
+        account = installed / "libexec/claude-account"
+        account.write_bytes(source.read_bytes())
+        (installed / "bin/client_runtime.py").write_bytes(source.with_name("client_runtime.py").read_bytes())
+        result = subprocess.run([sys.executable, str(account), "snapshot", FIRST], env=self.env,
+                                cwd=self.home, text=True, capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout)["email"], self.email)
+
     def test_default_drops_an_inherited_config_dir_naming_home_claude(self):
         # The session channel exports CLAUDE_CONFIG_DIR, through a symlink,
         # for the default ~/.claude; Claude must still read ~/.claude.json (#662).
