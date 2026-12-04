@@ -139,7 +139,10 @@ exec(sys.stdin.read())
  esac
 }
 `
-	cmd := exec.Command("bash", "-c", prelude+strings.ReplaceAll(markGuestStart(body), "/etc/claude-cage", filepath.ToSlash(dir)))
+	// Git Bash on Windows truncates long -c arguments. Pass the complete
+	// guest script on stdin, including the final manifest heredoc.
+	cmd := exec.Command("bash", "-s")
+	cmd.Stdin = strings.NewReader(prelude + strings.ReplaceAll(markGuestStart(body), "/etc/claude-cage", filepath.ToSlash(dir)))
 	cmd.Env = append(os.Environ(), "TEST_PYTHON="+filepath.ToSlash(python), "TEST_BOOTSTRAP="+bootstrap, "MANIFEST_DIR="+filepath.ToSlash(dir), "INITIAL="+initial, fmt.Sprintf("FAIL_PUBLISH=%t", failPublish))
 	return cmd.CombinedOutput()
 }
