@@ -25,6 +25,11 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
+// errCoreFromOtherInstall refuses to stop a core that is still running from
+// another install directory. A record whose process has exited is stale
+// whichever directory wrote it, and is discarded instead (#1439).
+var errCoreFromOtherInstall = errors.New("Cage 代理进程不属于当前安装目录")
+
 // Preserve causes for errors.Is/As without exposing private socket paths,
 // request URLs, credentials or response contents in displayed/logged errors.
 type coreError struct {

@@ -203,4 +203,9 @@ func TestLinuxCoreStopPinsAndChecksProcessIdentity(t *testing.T) {
 	if err := stopLinuxProcess(record, record.Executable); err != nil {
 		t.Fatal("stopping an exited process should succeed", err)
 	}
+	// #1439: a record left by another install directory whose core has exited
+	// is stale and must not block the start from this one.
+	if err := stopLinuxProcess(record, "/proc/self/exe"); err != nil {
+		t.Fatal("an exited core from another install blocked recovery", err)
+	}
 }
