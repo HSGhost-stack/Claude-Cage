@@ -234,6 +234,10 @@ internal sealed class MainWindow : Form
         InterfaceLanguage.Text("保存并停止环境后安装重启"), MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK;
 
     public void RestoreWindow() { Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); PublishVisibility(); }
+    // Closes this window for a launch on another Win32 desktop, where this one
+    // cannot be shown. The control service and the environment keep running;
+    // an installation in progress keeps its window.
+    public void HandOver() { if (bootstrapping) return; allowQuit = true; Close(); }
     private async Task ReloadWorkbench()
     {
         RestoreWindow();

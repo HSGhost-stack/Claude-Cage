@@ -60,13 +60,23 @@ internal static class Program
         }
         var key = InstanceKey();
         using var mutex = new Mutex(true, @"Local\Cage-" + key, out var owner);
+        var desktopMarker = SingleInstance.DesktopMarker(key, SingleInstance.CurrentDesktop());
         if (!owner)
         {
             if (SmokeOutput != null) return 3;
+            var here = Mutex.TryOpenExisting(desktopMarker, out var marker);
+            marker?.Dispose();
             try
             {
-                using var client = new NamedPipeClientStream(".", "Cage-" + key, PipeDirection.Out, PipeOptions.CurrentUserOnly);
-                client.Connect(3000); client.WriteByte(1);
+                SingleInstance.Signal(key, SingleInstance.Request(here));
+                if (!here)
+                {
+                    // The other instance closes its window and exits. Its
+                    // mutex then passes to this launch, which opens here.
+                    try { owner = mutex.WaitOne(TimeSpan.FromSeconds(15)); }
+                    catch (AbandonedMutexException) { owner = true; }
+                    if (!owner) MessageBox.Show(InterfaceLanguage.Text("Cage 已在运行，但窗口暂时无法唤起。请从任务栏打开 Cage。"), "Cage");
+                }
             }
             // CurrentUserOnly rejects a pipe whose owner is the other elevation's
             // default owner (the user or Administrators) with UnauthorizedAccessException.
@@ -75,27 +85,17 @@ internal static class Program
                 MessageBox.Show(InterfaceLanguage.Text("Cage 已在运行，但窗口暂时无法唤起。请从任务栏打开 Cage。"), "Cage");
             }
             catch (TimeoutException) { MessageBox.Show(InterfaceLanguage.Text("Cage 正在启动，请稍候。"), "Cage"); }
-            return 0;
+            if (!owner) return 0;
         }
+        // Held, never locked: its existence tells a later launch that this
+        // instance's window is on the same desktop.
+        using var onThisDesktop = new Mutex(false, desktopMarker);
         using var form = new MainWindow();
         using var cancellation = new CancellationTokenSource();
-        _ = Task.Run(async () =>
-        {
-            while (!cancellation.IsCancellationRequested)
-            {
-                try
-                {
-                    await using var pipe = new NamedPipeServerStream("Cage-" + key, PipeDirection.In, 1,
-                        PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-                    await pipe.WaitForConnectionAsync(cancellation.Token);
-                    var data = new byte[1];
-                    if (await pipe.ReadAsync(data, cancellation.Token) == 1 && data[0] == 1 && form.IsHandleCreated)
-                        form.BeginInvoke(form.RestoreWindow);
-                }
-                catch (OperationCanceledException) { break; }
-                catch (IOException) { }
-            }
-        });
+        _ = Task.Run(() => SingleInstance.Serve(key,
+            () => { if (form.IsHandleCreated) form.BeginInvoke(form.RestoreWindow); },
+            () => { if (form.IsHandleCreated) form.BeginInvoke(form.HandOver); },
+            cancellation.Token));
         // The wake pipe remains available while a terminal downloads an update.
         form.Shown += (_, _) => _ = Task.Run(() => CliUpdatePipe.Serve(key, form.RunCLIUpdate, cancellation.Token));
         Application.Run(form); cancellation.Cancel();
