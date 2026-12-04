@@ -10,7 +10,7 @@ action=${5:-start}
 if [[ $id == default && $action == restore-default ]]; then
   # Archive only the original Electron profile. Account-specific Desktop
   # homes, Claude Code data and the user's keyrings are separate.
-  sudo systemctl stop cage-claude-desktop.service
+  if systemctl cat cage-claude-desktop.service >/dev/null 2>&1; then sudo systemctl stop cage-claude-desktop.service; fi
   python3 - <<'PYRESTORE'
 import os
 import tempfile

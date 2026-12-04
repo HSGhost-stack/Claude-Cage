@@ -20,6 +20,10 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
+// The unit is written the first time Desktop opens. An environment that has
+// never opened it has nothing to stop, which must not fail an update (#1476).
+const stopDefaultDesktop = "if systemctl cat cage-claude-desktop.service >/dev/null 2>&1; then sudo systemctl stop cage-claude-desktop.service; fi"
+
 type claudeDesktopTestHooks struct {
 	inspect      func(context.Context) (map[string]desktopObservation, error)
 	stopDefault  func(context.Context) error
@@ -121,7 +125,7 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 			return s.startClaudeDesktop()
 		default:
 			s.setMessage("正在关闭 Claude Desktop…")
-			return s.runDesktopScript("sudo systemctl stop cage-claude-desktop.service", 30*time.Second)
+			return s.runDesktopScript(stopDefaultDesktop, 30*time.Second)
 		}
 	})
 }
@@ -222,7 +226,7 @@ func (s *Server) updateClaudeDesktop() error {
 			if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.stopDefault != nil {
 				err = s.claudeDesktopHooks.stopDefault(ctx)
 			} else {
-				err = s.runDesktopScript("sudo systemctl stop cage-claude-desktop.service", 30*time.Second)
+				err = s.runDesktopScript(stopDefaultDesktop, 30*time.Second)
 			}
 		} else {
 			err = s.stopDesktopInstance(ctx, id)
@@ -237,7 +241,7 @@ func (s *Server) updateClaudeDesktop() error {
 		observed[id] = window
 	}
 	s.setMessage("正在把 Claude Desktop 更新到官方最新版本，可在操作详情查看进度…")
-	script := "set -e\nsudo systemctl stop cage-claude-desktop.service\n" + cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
+	script := "set -e\n" + stopDefaultDesktop + "\n" + cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
 	var err error
 	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
 		err = s.claudeDesktopHooks.maintenance(ctx, script)
