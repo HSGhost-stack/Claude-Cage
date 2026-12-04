@@ -2,9 +2,23 @@
 set -euo pipefail
 sudo ln -sf "/usr/share/zoneinfo/$CAGE_TZ" /etc/localtime
 printf '%s\n' "$CAGE_TZ" | sudo tee /etc/timezone >/dev/null
-if ! locale -a | tr '[:upper:]' '[:lower:]' | grep -qx "${CAGE_LOCALE,,}" && ! locale -a | grep -q "${CAGE_LOCALE%%.*}.utf8"; then
-  printf '%s UTF-8\n' "$CAGE_LOCALE" | sudo tee -a /etc/locale.gen >/dev/null
+# glibc lists a generated locale by its normalized name (en_US.UTF-8 is
+# en_US.utf8). Compare that exact name: the language and territory are
+# case-sensitive, and a substring or case-folded match can skip generation.
+cage_locale_generated() {
+  local available
+  available=$(locale -a 2>/dev/null) || return 1
+  grep -qxF "${CAGE_LOCALE%%.*}.utf8" <<< "$available"
+}
+if ! cage_locale_generated; then
+  if ! grep -qxF "$CAGE_LOCALE UTF-8" /etc/locale.gen 2>/dev/null; then
+    printf '%s UTF-8\n' "$CAGE_LOCALE" | sudo tee -a /etc/locale.gen >/dev/null
+  fi
   sudo locale-gen >/dev/null
+  if ! cage_locale_generated; then
+    printf 'Error: the configured locale %s was not generated in the guest (locale -a lacks %s). Check that it is a locale glibc supports.\n' "$CAGE_LOCALE" "${CAGE_LOCALE%%.*}.utf8" >&2
+    exit 1
+  fi
 fi
 printf 'TZ=%s\nLANG=%s\nLC_ALL=%s\nCAGE_LANGUAGE=%s\nBROWSER=/usr/local/bin/xdg-open\nPULSE_SERVER=unix:/run/cage-audio/native\n' "$CAGE_TZ" "$CAGE_LOCALE" "$CAGE_LOCALE" "$CAGE_LANGUAGE" | sudo tee /etc/claude-cage/environment >/dev/null
 sudo update-locale "LANG=$CAGE_LOCALE" "LC_ALL=$CAGE_LOCALE"
