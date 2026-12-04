@@ -366,7 +366,10 @@ func (l *appAccountList) noteIdentity(id string, identity appIdentity, now int64
 }
 
 // noteQuota keeps the newest reading of each window: an empty answer does
-// not erase the last one, and an older one never replaces a newer.
+// not erase the last one, and an older one never replaces a newer. A
+// reported answer names every window the account has: one it no longer
+// names is gone (an app that groups its quota anew); a partial one adds to
+// the last.
 func (a *appAccountRecord) noteQuota(reading appQuota, now int64) {
 	a.UsageStatus, a.UsageCheckedAt = reading.Status, now
 	if reading.Status != accounts.StatusReported && reading.Status != accounts.StatusPartial {
@@ -381,5 +384,10 @@ func (a *appAccountRecord) noteQuota(reading appQuota, now int64) {
 		case w.ObservedAt >= a.Windows[i].ObservedAt:
 			a.Windows[i] = w
 		}
+	}
+	if reading.Status == accounts.StatusReported && len(reading.Windows) > 0 {
+		a.Windows = slices.DeleteFunc(a.Windows, func(old accounts.Window) bool {
+			return !slices.ContainsFunc(reading.Windows, func(w accounts.Window) bool { return w.Key == old.Key && w.Kind == old.Kind })
+		})
 	}
 }

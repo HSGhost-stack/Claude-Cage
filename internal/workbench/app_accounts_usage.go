@@ -85,7 +85,10 @@ func (s *Server) readAppAccount(ctx context.Context, p pluginApp, id string, now
 		if err := s.callAdapterRole(ctx, adapter, p, accounts.ToolQuota, id, &reading); err != nil {
 			reading = appQuota{Status: accounts.StatusError}
 		} else {
-			reading = checkQuota(reading, p.app.Quota.Kinds, now)
+			// Held against the time the answer came, not the start of the
+			// refresh: an adapter that reads live stamps its windows with
+			// the moment it asked, later than now.
+			reading = checkQuota(reading, p.app.Quota.Kinds, time.Now())
 		}
 	}
 	return identity, reading, nil

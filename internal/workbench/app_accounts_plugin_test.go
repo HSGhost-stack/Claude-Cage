@@ -238,6 +238,8 @@ func TestPluginAppAccountsLifecycle(t *testing.T) {
 			map[string]any{"key": "model-a", "kind": "model", "remaining_percent": 40, "resets_at": now + 3600, "observed_at": now},
 			map[string]any{"key": "bad", "kind": "model", "remaining_percent": 140, "observed_at": now},
 			map[string]any{"key": "future", "kind": "model", "remaining_percent": 10, "observed_at": now + 3600},
+			// Read live, a moment after the refresh began: kept, as taken now.
+			map[string]any{"key": "model-b", "kind": "model", "remaining_percent": 70, "observed_at": now + 30},
 			map[string]any{"key": "five_hour", "kind": "window", "remaining_percent": 10, "observed_at": now},
 		}},
 	}})
@@ -251,7 +253,8 @@ func TestPluginAppAccountsLifecycle(t *testing.T) {
 		t.Fatalf("role call: %+v", call)
 	}
 	a := f.list(t)["example"].Accounts[0]
-	if a.Status != "ready" || a.Email != "ann@example.com" || a.Plan != "pro" || a.Scope != "model-a" || len(a.Windows) != 1 || a.Windows[0].Key != "model-a" || a.Name != "ann" {
+	if a.Status != "ready" || a.Email != "ann@example.com" || a.Plan != "pro" || a.Scope != "model-a" || len(a.Windows) != 2 || a.Windows[0].Key != "model-a" || a.Name != "ann" ||
+		a.Windows[1].Key != "model-b" || a.Windows[1].ObservedAt > time.Now().Unix() {
 		t.Fatalf("read account: %+v", a)
 	}
 
@@ -953,5 +956,28 @@ func TestGuestPluginRouteScript(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(note); string(data) != "1\n" {
 		t.Fatalf("pid note changed: %q", data)
+	}
+}
+
+func TestAppQuotaReportedReplacesWindows(t *testing.T) {
+	win := func(key string, left float64, at int64) accounts.Window {
+		return accounts.Window{Key: key, Kind: accounts.KindModel, Remaining: left, ObservedAt: at}
+	}
+	a := appAccountRecord{Windows: []accounts.Window{win("model-a", 95, 10), win("model-b", 100, 10)}}
+	// A partial answer adds to the last readings.
+	a.noteQuota(appQuota{Status: accounts.StatusPartial, Windows: []accounts.Window{win("model-a", 80, 20)}}, 20)
+	if len(a.Windows) != 2 || a.Windows[0].Remaining != 80 {
+		t.Fatalf("partial: %+v", a.Windows)
+	}
+	// Nothing read keeps them all.
+	a.noteQuota(appQuota{Status: accounts.StatusReported}, 25)
+	a.noteQuota(appQuota{Status: accounts.StatusUnavailable}, 26)
+	if len(a.Windows) != 2 {
+		t.Fatalf("empty answers: %+v", a.Windows)
+	}
+	// A reported answer is the whole set: the app grouped its quota anew.
+	a.noteQuota(appQuota{Status: accounts.StatusReported, Windows: []accounts.Window{win("group", 2, 30)}}, 30)
+	if len(a.Windows) != 1 || a.Windows[0].Key != "group" || a.UsageStatus != accounts.StatusReported {
+		t.Fatalf("reported: %+v", a.Windows)
 	}
 }

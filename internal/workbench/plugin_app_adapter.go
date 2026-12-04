@@ -338,9 +338,14 @@ func checkIdentity(identity appIdentity) appIdentity {
 
 var appQuotaStatuses = []string{accounts.StatusReported, accounts.StatusPartial, accounts.StatusUnavailable, accounts.StatusNotApplicable, accounts.StatusError}
 
+// appQuotaSkew is how far ahead of the workbench's clock an adapter's
+// reading may be stamped, as the environment's clock can drift from the
+// host's: such a reading counts as taken now.
+const appQuotaSkew = 2 * time.Minute
+
 // checkQuota drops what does not hold: an unknown status is an error, a
 // window must be valid, of a kind the manifest names, and observed no
-// later than now.
+// later than now (within appQuotaSkew, then counted as now).
 func checkQuota(reading appQuota, kinds []string, now time.Time) appQuota {
 	if !slices.Contains(appQuotaStatuses, reading.Status) {
 		return appQuota{Status: accounts.StatusError}
@@ -348,9 +353,10 @@ func checkQuota(reading appQuota, kinds []string, now time.Time) appQuota {
 	var windows []accounts.Window
 	for _, w := range reading.Windows {
 		if len(windows) == 32 || !w.Valid() || !slices.Contains(kinds, w.Kind) || w.Key == "" || len(w.Key) > 80 || len(w.Label) > 80 ||
-			w.ObservedAt <= 0 || w.ObservedAt > now.Unix() || math.IsInf(w.Remaining, 0) {
+			w.ObservedAt <= 0 || w.ObservedAt > now.Add(appQuotaSkew).Unix() || math.IsInf(w.Remaining, 0) {
 			continue
 		}
+		w.ObservedAt = min(w.ObservedAt, now.Unix())
 		windows = append(windows, w)
 	}
 	reading.Windows = windows
