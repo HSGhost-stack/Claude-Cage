@@ -64,6 +64,19 @@ func CorePath() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return corePathFor(exe)
+}
+
+// corePathFor resolves symlinks first (macOS os.Executable keeps an install-cli
+// alias), so only the real Cage executable's directory is searched.
+func corePathFor(exe string) (string, error) {
+	if runtime.GOOS != "windows" {
+		resolved, err := filepath.EvalSymlinks(exe)
+		if err != nil {
+			return "", &coreError{stage: "解析 cage 可执行文件", err: err}
+		}
+		exe = resolved
+	}
 	name := "mihomo"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
