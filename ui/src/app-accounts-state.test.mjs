@@ -22,6 +22,9 @@ test("readings: windows first, the model in use first, stale and bounded", () =>
   assert.equal(rows[1].remaining, 100);
   assert.equal(rows[1].stale, true);
   assert.equal(rows[1].resetsAt, 0, "a reset that has passed is not shown");
+  assert.equal(rows[1].expired, true, "a reading taken before its window reset is waiting for an update");
+  assert.equal(rows[0].expired, false, "no reset time is not a reset that has passed");
+  assert.equal(rows[2].expired, false);
   assert.equal(rows[1].current, true);
   assert.equal(rows[2].stale, false);
   assert.equal(rows[2].resetsAt, now + 60);

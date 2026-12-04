@@ -21,6 +21,9 @@ export function windowRows(account, now) {
     kind: w.kind,
     remaining: Math.max(0, Math.min(100, Number(w.remaining_percent) || 0)),
     resetsAt: w.resets_at > now ? w.resets_at : 0,
+    // The window has reset since it was read: what was left then says
+    // nothing about now, as Claude's panel shows such a reading.
+    expired: w.resets_at > 0 && w.resets_at <= now,
     observedAt: w.observed_at || 0,
     stale: !w.observed_at || now - w.observed_at > FRESH_SECONDS,
     current: w.kind === "model" && !!account?.scope && w.key === account.scope,

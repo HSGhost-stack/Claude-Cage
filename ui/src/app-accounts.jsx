@@ -258,9 +258,13 @@ function Readings({ account }) {
         {shown.map((row) => (
           <li key={row.kind + ":" + row.key} className={row.stale ? "stale" : ""}>
             <span className="app-account-reading-label" title={row.label}>{row.label}{row.current ? " ·" : ""}</span>
-            <span className="app-account-reading-bar" aria-hidden="true"><span style={{ width: `${row.remaining}%` }} /></span>
-            <span className="app-account-reading-value">{tr("剩余 {0}%", Math.round(row.remaining))}</span>
-            <small>{row.resetsAt ? tr("{0} 重置", timeLabel(row.resetsAt)) : tr("重置时间未知")}{row.stale ? " · " + tr("历史读数") : ""}</small>
+            <span className="app-account-reading-bar" aria-hidden="true">{!row.expired && <span style={{ width: `${row.remaining}%` }} />}</span>
+            <span className="app-account-reading-value">{row.expired ? tr("等待更新") : tr("剩余 {0}%", Math.round(row.remaining))}</span>
+            <small title={row.observedAt ? tr("读取于") + " " + timeLabel(row.observedAt) : undefined}>
+              {row.expired
+                ? tr("上次 {0}% ·", Math.round(row.remaining)) + " " + (row.observedAt ? tr("读取于") + " " + timeLabel(row.observedAt) : tr("读数时间未知"))
+                : (row.resetsAt ? tr("{0} 重置", timeLabel(row.resetsAt)) : tr("重置时间未知")) + (row.stale ? " · " + tr("历史读数") : "")}
+            </small>
           </li>
         ))}
       </ul>
