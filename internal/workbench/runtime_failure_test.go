@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -175,6 +176,53 @@ func TestGuestMemoryFailureHintNamesBothWindowsMeasures(t *testing.T) {
 	for _, part := range []string{"瞬时采样", "可用物理内存", "系统管理大小的页面文件"} {
 		if !strings.Contains(windowsCommitLowHint, part) {
 			t.Fatalf("commit hint does not name %q", part)
+		}
+	}
+}
+
+// Issue #1486: the base system's first boot ran the Debian APT bootstrap under
+// cloud-init. Its download failed with an APT marker that Lima relayed as a
+// logrus line, and the job only said the program ended with exit status 1.
+func TestRunCageExplainsCloudInitAPTFailure(t *testing.T) {
+	if os.Getenv("CAGE_TEST_CLOUD_INIT_APT_FAILURE") == "1" {
+		for _, line := range []string{
+			"Detected dependency provisioning scripts, running before default dependency installation",
+			"Updating Debian APT 3.0.3 to a version with the delayed-item memory fix...",
+			"Err:1 http://user:secret@deb.debian.org/debian-security trixie-security/main amd64 apt amd64 3.0.4",
+			"  SSL connection failed: unexpected eof while reading [IP: 10.0.2.2 7890]",
+			"E: Failed to fetch https://deb.debian.org/debian-security/pool/updates/main/a/apt/apt_3.0.4_amd64.deb  unexpected eof while reading [IP: 10.0.2.2 7890]",
+			"E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?",
+			"APT_FAILED exit=100 command=apt-get install -y --only-upgrade --no-install-recommends apt libapt-pkg7.0",
+			"+ CODE=1",
+			"+ exit 1",
+		} {
+			fmt.Fprintln(os.Stderr, `time="2026-12-04T10:00:00+08:00" level=info msg=`+strconv.Quote("[cloud-init] "+line))
+		}
+		fmt.Fprintln(os.Stderr, "Error: Failed to start base VM. Full log: local diagnostic logs")
+		os.Exit(1)
+	}
+	t.Setenv("CAGE_TEST_CLOUD_INIT_APT_FAILURE", "1")
+	s := testServer(t)
+	if err := writePrivate(s.profile+string(os.PathSeparator)+"environment.json", map[string]string{"directory": t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.exe = exe
+	if _, err := s.submitJob("setup", func() error { return s.runCage("-test.run=^TestRunCageExplainsCloudInitAPTFailure$") }); err != nil {
+		t.Fatal(err)
+	}
+	job := awaitJobIdle(t, &s.jobs)
+	for _, want := range []string{"APT 下载连接提前中断", "失败命令：apt-get install", "涉及软件包：apt libapt-pkg7.0", "unexpected eof", "重试安装"} {
+		if !strings.Contains(job.Error, want) {
+			t.Fatalf("missing %q in job error: %+v", want, job)
+		}
+	}
+	for _, bad := range []string{"退出码 1", "secret", "deb.debian.org", "10.0.2.2", "7890", "msg="} {
+		if strings.Contains(job.Error, bad) {
+			t.Fatalf("job error contains %q: %s", bad, job.Error)
 		}
 	}
 }
