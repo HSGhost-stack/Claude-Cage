@@ -126,7 +126,7 @@ func (r *Runtime) Start(ctx context.Context, configPath string, log io.Writer) e
 		if err := r.updateResources(ctx, inspection.State.ContainerID); err != nil {
 			return err
 		}
-		if _, err := r.output(ctx, "start", inspection.State.ContainerID); err != nil {
+		if err := r.startExisting(ctx, inspection.State.ContainerID, log); err != nil {
 			return err
 		}
 	}
