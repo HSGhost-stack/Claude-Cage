@@ -917,6 +917,50 @@ func (s *Server) warmColdRoute(ctx context.Context, client *cage.GateClient, pre
 	return client.CheckObservation(ctx, checking)
 }
 
+// Show the first failure to the user. Recovery still needs to distinguish a
+// superseded check from one that owns the current closure.
+type supersededCheckFailure string
+
+func (e supersededCheckFailure) Error() string { return string(e) }
+func (supersededCheckFailure) Unwrap() error   { return cage.ErrObservationSuperseded }
+
+// finishSafetyCheck closes only the checking authorization the run still owns.
+// When a newer transition already replaced it, the run returns the superseded
+// sentinel while keeping its own first failure available to the job and log.
+func (s *Server) finishSafetyCheck(client *cage.GateClient, owned cage.GateStatus, granted bool, returned error) error {
+	s.safetyOp.Lock()
+	defer s.safetyOp.Unlock()
+	s.mu.Lock()
+	paused := s.networkPaused
+	s.mu.Unlock()
+	if !granted && !paused {
+		reason := "联网检查尚未完成，还没有取得全部检测结果。外网保持关闭。"
+		if returned != nil {
+			reason = returned.Error()
+		}
+		closed, e := client.CloseObserved(context.Background(), owned, reason)
+		if errors.Is(e, cage.ErrObservationSuperseded) {
+			if returned != nil && !errors.Is(returned, cage.ErrObservationSuperseded) {
+				_ = diagnostics.New(s.profile).Record("warn", "safety", fmt.Sprintf("stage=cleanup superseded=true epoch=%d first_error=%v", owned.Epoch, returned))
+				first := usererror.Display("检查联网条件", returned, "请重新检测。")
+				return supersededCheckFailure(diagnostics.RedactWithPublicNames(first.Error(), map[string]bool{usererror.Code(first): true}))
+			}
+			return cage.ErrObservationSuperseded
+		}
+		if e == nil {
+			s.publishGate(closed)
+		}
+	}
+	s.mu.Lock()
+	if returned != nil {
+		s.safety.Error = returned.Error()
+	} else {
+		s.safety.Error = ""
+	}
+	s.mu.Unlock()
+	return returned
+}
+
 func (s *Server) runSafetyCheck() (returned error) {
 	defer func() {
 		s.mu.Lock()
@@ -972,33 +1016,14 @@ func (s *Server) runSafetyCheck() (returned error) {
 	}
 	owned := state
 	granted := false
+	// The report below is published only after this cleanup has decided
+	// whether the check still owned its authorization.
+	var saveReport func()
 	defer func() {
-		s.safetyOp.Lock()
-		defer s.safetyOp.Unlock()
-		s.mu.Lock()
-		paused := s.networkPaused
-		s.mu.Unlock()
-		if !granted && !paused {
-			reason := "联网检查尚未完成，还没有取得全部检测结果。外网保持关闭。"
-			if returned != nil {
-				reason = returned.Error()
-			}
-			closed, e := client.CloseObserved(context.Background(), owned, reason)
-			if errors.Is(e, cage.ErrObservationSuperseded) {
-				returned = cage.ErrObservationSuperseded
-				return
-			}
-			if e == nil {
-				s.publishGate(closed)
-			}
+		returned = s.finishSafetyCheck(client, owned, granted, returned)
+		if saveReport != nil && !errors.Is(returned, cage.ErrObservationSuperseded) {
+			saveReport()
 		}
-		s.mu.Lock()
-		if returned != nil {
-			s.safety.Error = returned.Error()
-		} else {
-			s.safety.Error = ""
-		}
-		s.mu.Unlock()
 	}()
 	if err := s.warmColdRoute(ctx, client, previous, state); err != nil {
 		return err
@@ -1035,12 +1060,9 @@ func (s *Server) runSafetyCheck() (returned error) {
 		s.publishGate(state)
 	}
 	report := cage.SafetyReport{Policy: cage.SafetyPolicyVersion, ID: randomToken()[:32], RunID: state.RunID, CheckID: state.CheckID, Configuration: cfg.Fingerprint(), CreatedAt: time.Now()}
-	defer func() {
+	saveReport = func() {
 		// Preserve partial reports too: cancellation or a transport failure must
 		// not leave the last successful report as the only diagnostic evidence.
-		if errors.Is(returned, cage.ErrObservationSuperseded) {
-			return
-		}
 		s.publishReport(report)
 		if err := writePrivate(filepath.Join(s.profile, "last-safety-report.json"), report); err != nil {
 			_ = diagnostics.New(s.profile).Record("error", "safety", "保存检测报告失败: "+err.Error())
@@ -1052,7 +1074,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 			}
 			_ = diagnostics.New(s.profile).Record(level, "safety", fmt.Sprintf("check_started=%s check=%s state=%s critical=%t evidence=%s remedy=%s operation_error=%v", report.CreatedAt.UTC().Format(time.RFC3339Nano), check.ID, check.State, check.Critical, check.Evidence, check.Remedy, returned))
 		}
-	}()
+	}
 	for _, item := range [][2]string{{"egress_policy", "环境外出站约束"}, {"proxy_transport", "终端检测通道"}, {"dns_transport", "DNS 与解析约束"}, {"guest_settings", "系统时区与语言"}, {"browser_settings", "浏览器时区与语言"}, {"filesystem_boundary", "共享文件与宿主私有目录"}, {"management_boundary", "宿主管理接口"}, {"fail_closed", "代理故障关闭"}, {"udp_policy", "UDP 出站约束"}, {"ipv6_policy", "IPv6 出站约束"}, {"exit_consistency", "出口符合已保存规则"}} {
 		report.Checks = append(report.Checks, cage.SafetyCheck{ID: item[0], Title: item[1], Critical: true, State: cage.CheckUnknown, Evidence: "尚未取得证据", Remedy: "完成检测后查看结果；未知项目不会自动通过", CheckedAt: report.CreatedAt})
 	}
