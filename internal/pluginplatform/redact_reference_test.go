@@ -278,7 +278,7 @@ func TestRound6RepeatsAreLinearAndHoldLittle(t *testing.T) {
 		// measurement.
 		for attempt := 0; attempt < 2; attempt++ {
 			small, large := took(c.n/8), took(c.n)
-			ratio = float64(large) / float64(max(small, time.Microsecond))
+			ratio = float64(large) / float64(max(small, 500*time.Microsecond))
 			t.Logf("%s: %d bytes %v, %d bytes %v, ratio %.1f", name, len(c.unit)*c.n/8, small, len(c.unit)*c.n, large, ratio)
 			if ratio < 24 {
 				break

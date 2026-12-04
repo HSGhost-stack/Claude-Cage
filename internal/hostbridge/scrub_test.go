@@ -121,7 +121,7 @@ func TestScrubAddressNumbersStayStable(t *testing.T) {
 		t.Fatalf("first address = %q", got)
 	}
 	ips = []net.IP{net.ParseIP("10.0.0.9"), net.ParseIP("10.0.0.5")}
-	s.maxAge = 0
+	s.maxAge = -1
 	if got := s.Scrub("10.0.0.5 10.0.0.9"); got != "{{HOST_IP_1}} {{HOST_IP_2}}" {
 		t.Fatalf("after a reload = %q", got)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -164,11 +165,11 @@ func TestCommandScrubsOutputAndRestoresPaths(t *testing.T) {
 	if err != nil || result.IsError {
 		t.Fatalf("call %v %+v", err, result)
 	}
-	if approved.Command != "echo "+dir+"/sub zelda {{HOST_USER}}" {
+	if approved.Command != "echo "+filepath.ToSlash(dir)+"/sub zelda {{HOST_USER}}" {
 		t.Fatalf("approved %q", approved.Command)
 	}
 	text, _ := json.Marshal(result.StructuredContent)
-	if strings.Contains(string(text), dir) || strings.Contains(string(text), "zelda") ||
+	if strings.Contains(string(text), dir) || strings.Contains(string(text), filepath.ToSlash(dir)) || strings.Contains(string(text), "zelda") ||
 		!strings.Contains(string(text), "{{HOST_HOME}}/sub {{HOST_USER}} {{HOST_USER}}") {
 		t.Fatalf("output %s", text)
 	}
