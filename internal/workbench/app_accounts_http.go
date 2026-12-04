@@ -40,6 +40,8 @@ type appAccountInput struct {
 	// ProxyNodeID changes the account's egress node; "" follows the
 	// environment's.
 	ProxyNodeID *string `json:"proxy_node_id,omitempty"`
+	// LaunchArgs sets per-account custom desktop launch arguments.
+	LaunchArgs *[]string `json:"launch_args,omitempty"`
 }
 
 // POST /api/app-accounts changes the accounts of an app a plugin
@@ -174,6 +176,16 @@ func (in appAccountInput) apply(list *appAccountList) error {
 		}
 		a.HandoffGroup = group
 	}
+	if in.LaunchArgs != nil {
+		if a.isDefault() {
+			return errors.New("默认窗口的启动参数请在应用设置中修改")
+		}
+		cleaned, err := validateDesktopLaunchArgs(*in.LaunchArgs)
+		if err != nil {
+			return err
+		}
+		a.LaunchArgs = cleaned
+	}
 	return nil
 }
 
@@ -284,7 +296,7 @@ func (s *Server) appAccountDesktopTarget(p pluginApp, id string) (desktopAppTarg
 		return desktopAppTarget{}, err
 	}
 	target := *p.desktop
-	target.account = &appAccountLaunch{app: p.app.App, id: id, record: p.desktop.id, home: home, spec: p, node: a.ProxyNodeID}
+	target.account = &appAccountLaunch{app: p.app.App, id: id, record: p.desktop.id, home: home, spec: p, node: a.ProxyNodeID, userArgs: slices.Clone(a.LaunchArgs)}
 	target.id = appAccountInstance(p.desktop.plugin, p.desktop.app.ID, id)
 	target.account.args, target.account.env = appAccountLaunchValues(p.app.Launch, home)
 	return target, nil

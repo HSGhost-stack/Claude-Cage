@@ -62,8 +62,9 @@ type appAccountLaunch struct {
 	id     string // the account
 	record string // the default instance, whose installation it runs
 	home   string // the account's home, as linuxTemplate renders it
-	args   []string
-	env    map[string]string
+	args     []string
+	userArgs []string
+	env      map[string]string
 	spec   pluginApp
 	// node is the account's egress node: the window runs in net-<id>.
 	node string
@@ -381,10 +382,11 @@ type desktopAppState struct {
 	FailureReason string `json:"failure_reason,omitempty"`
 	// Busy, Action, Message and Error report an in-flight or failed per-app
 	// start/stop operation independently of global maintenance jobs.
-	Busy    bool   `json:"busy,omitempty"`
-	Action  string `json:"action,omitempty"`
-	Message string `json:"message,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Busy       bool     `json:"busy,omitempty"`
+	Action     string   `json:"action,omitempty"`
+	Message    string   `json:"message,omitempty"`
+	Error      string   `json:"error,omitempty"`
+	LaunchArgs []string `json:"launch_args,omitempty"`
 }
 
 const desktopAppSnapshot = `python3 -I - %s %s <<'APP_STATE'
@@ -410,8 +412,8 @@ APP_STATE`
 // and, while it runs, its display, clipboard and input method.
 func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
-	get := map[string]bool{"status": true, "vnc": true, "vnc-credentials": true, "clipboard": true, "input": true}
-	post := map[string]bool{"install": true, "update": true, "remove": true, "start": true, "stop": true, "resize": true}
+	get := map[string]bool{"status": true, "vnc": true, "vnc-credentials": true, "clipboard": true, "input": true, "launch-args": true}
+	post := map[string]bool{"install": true, "update": true, "remove": true, "start": true, "stop": true, "resize": true, "launch-args": true}
 	if r.Method == http.MethodGet && !get[action] || r.Method == http.MethodPost && !post[action] {
 		http.NotFound(w, r)
 		return
@@ -428,8 +430,12 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 // application or on an account's own instance of it.
 func (s *Server) serveDesktopApp(w http.ResponseWriter, r *http.Request, target desktopAppTarget, action string) {
 	var ok bool
-	if target.account != nil && (action == "install" || action == "update" || action == "remove") {
+	if target.account != nil && (action == "install" || action == "update" || action == "remove" || action == "launch-args") {
 		http.Error(w, "请在应用自己的页面安装、更新或卸载", http.StatusBadRequest)
+		return
+	}
+	if action == "launch-args" {
+		s.handleDesktopAppLaunchArgs(w, r, target)
 		return
 	}
 	var size displaySize
@@ -467,6 +473,9 @@ func (s *Server) serveDesktopApp(w http.ResponseWriter, r *http.Request, target 
 			s.desktopAppOps.clearError(target.id)
 		}
 		state.Busy, state.Action, state.Message, state.Error = s.desktopAppOps.snapshot(target.id)
+		if target.account == nil {
+			state.LaunchArgs = s.desktopAppLaunchArgs(desktopAppTargetKey(target))
+		}
 		jsonReply(w, state)
 		return
 	case "vnc":
@@ -629,12 +638,19 @@ func (s *Server) runDesktopApp(ctx context.Context, t desktopAppTarget, action s
 	ctx, cancel := context.WithTimeout(ctx, 100*time.Second)
 	defer cancel()
 	command := fmt.Sprintf("exec %s/bin/bash -c %s -- %s %s", s.appAccountNetworkEnv(t, action), shellescape.Quote(linuxAppDesktop), t.id, action)
+	extraArgs := s.effectiveDesktopAppArgs(t)
 	if t.account != nil {
-		launch, err := json.Marshal(map[string]any{"args": t.account.args, "env": t.account.env})
+		launch, err := json.Marshal(map[string]any{"args": extraArgs, "env": t.account.env})
 		if err != nil {
 			return err
 		}
 		command += " " + t.account.record + " " + shellescape.Quote(t.account.home) + " " + base64.StdEncoding.EncodeToString(launch)
+	} else if len(extraArgs) > 0 {
+		launch, err := json.Marshal(map[string]any{"args": extraArgs})
+		if err != nil {
+			return err
+		}
+		command += " " + t.id + " '' " + base64.StdEncoding.EncodeToString(launch)
 	}
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
 	cmd.Stdin = bytes.NewReader(key)

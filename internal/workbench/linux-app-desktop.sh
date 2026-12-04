@@ -15,9 +15,9 @@ action=$2
 installed=${3:-$id}
 account_home=${4:-}
 launch=${5:-}
-[[ $id =~ ^[0-9a-f]{24}$ && $installed =~ ^[0-9a-f]{24}$ ]]
+[[ $id =~ ^[0-9a-f]{24}$ && $installed =~ ^[0-9a-f]{24}$ && $launch =~ ^[A-Za-z0-9+/=]*$ ]]
 if [[ -n $account_home ]]; then
-  [[ $account_home =~ ^"$HOME"/\.local/share/cage/apps/[a-z0-9-]+/accounts/[0-9a-f]{24}/home$ && $launch =~ ^[A-Za-z0-9+/=]*$ ]]
+  [[ $account_home =~ ^"$HOME"/\.local/share/cage/apps/[a-z0-9-]+/accounts/[0-9a-f]{24}/home$ ]]
   test -d "$account_home" && ! test -L "$account_home" || { echo '账号目录缺失' >&2; exit 1; }
 fi
 # An account with an egress node (CAGE_APP_NETWORK names the account) runs in
@@ -311,9 +311,14 @@ if [[ -x /usr/local/bin/cage-input-session ]]; then
   input_session=(/usr/bin/env HOME="$base/input" /usr/local/bin/cage-input-session /usr/bin/env HOME="$HOME")
 fi
 # An account's instance: its home, no folders of the real one, and what
-# its plugin adds.
+# its plugin adds. Launch args also apply when configured for the default window.
 account_env=()
 extra_args=()
+if [[ -n $launch ]]; then
+  mapfile -d '' -t extra_args < <(python3 -I -c 'import base64,json,sys
+for value in json.loads(base64.b64decode(sys.argv[1])).get("args") or []:
+    if "\0" not in value: sys.stdout.write(value + "\0")' "$launch")
+fi
 if [[ $app_home != "$HOME" ]]; then
   account_env=(/usr/bin/env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME HOME="$app_home")
   if [[ -n $launch ]]; then
@@ -321,9 +326,6 @@ if [[ $app_home != "$HOME" ]]; then
 spec = json.loads(base64.b64decode(sys.argv[1]))
 for name, value in sorted((spec.get("env") or {}).items()):
     if re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", name) and "\0" not in value: sys.stdout.write(name + "=" + value + "\0")' "$launch")
-    mapfile -d '' -t extra_args < <(python3 -I -c 'import base64,json,sys
-for value in json.loads(base64.b64decode(sys.argv[1])).get("args") or []:
-    if "\0" not in value: sys.stdout.write(value + "\0")' "$launch")
     account_env+=(${added_env[@]+"${added_env[@]}"})
   fi
   if [[ ${#input_session[@]} -gt 0 ]]; then

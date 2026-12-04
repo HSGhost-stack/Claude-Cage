@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Download, Monitor, RefreshCw, Trash2 } from "lucide-react";
+import { Download, Monitor, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
 import { api, nativeAvailable } from "./api";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { DesktopPane } from "./account-desktops";
 import { BrowserUploads } from "./browser-uploads";
+import { DesktopLaunchArgsForm } from "./desktop-launch-args";
 import { ProjectDialog } from "./project-dialog";
 import { SafetyMessage } from "./safety-message";
 import { useWindowVisibility } from "./window-visibility";
@@ -29,6 +30,9 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
   const [jobID, setJobID] = useState("");
   const [pollRevision, setPollRevision] = useState(0);
   const [closedChooser, setClosedChooser] = useState("");
+  const [launchOpen, setLaunchOpen] = useState(false);
+  const [launchSaving, setLaunchSaving] = useState(false);
+  const [launchSaved, setLaunchSaved] = useState(false);
   const opened = useRef(false);
   const seenJob = useRef(false);
   const lastRunning = useRef(null);
@@ -91,6 +95,8 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
     setJobID("");
     setError("");
     setState(null);
+    setLaunchOpen(false);
+    setLaunchSaved(false);
   }, [path]);
   useEffect(() => {
     if (!state) return;
@@ -160,6 +166,21 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
   const remove = async () => {
     if (!await onConfirm({ title: tr("卸载 {0}？", app.title), body: tr("卸载会删除应用文件。登录、设置和项目留在环境中，重新安装后继续使用。"), confirm: tr("卸载应用") })) return;
     run("remove");
+  };
+  const saveLaunchArgs = async (args) => {
+    setLaunchSaving(true);
+    setError("");
+    setLaunchSaved(false);
+    try {
+      const reply = await api(`${path}/launch-args`, { args });
+      const saved = Array.isArray(reply?.args) ? reply.args : args;
+      setState((prev) => (prev ? { ...prev, launch_args: saved } : prev));
+      setLaunchSaved(true);
+    } catch (e) {
+      setError(localizeBackendMessage(e.message, tr));
+    } finally {
+      setLaunchSaving(false);
+    }
   };
   const visibleError = error || state?.error || "";
   return (
@@ -241,6 +262,10 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
                     <button className="quiet-button" disabled={maintenanceBusy} title={maintenanceHint} onClick={update}>
                       {tr("更新应用")}
                     </button>
+                    <button type="button" className={`quiet-button claude-config-toggle ${launchOpen ? "open" : ""}`} aria-expanded={launchOpen} onClick={() => { setLaunchOpen(!launchOpen); setLaunchSaved(false); }}>
+                      <SlidersHorizontal size={14} />{tr("启动参数")}
+                      {state.launch_args?.length > 0 && <i className="claude-config-dot" aria-hidden="true" />}
+                    </button>
                     <button className="quiet-button" disabled={maintenanceBusy} title={maintenanceHint} onClick={remove}>
                       <Trash2 size={15} />{tr("卸载")}
                     </button>
@@ -256,6 +281,19 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
                 </button>
               ) : null}
             </div>
+            {state?.installed && launchOpen && (
+              <div className="desktop-launch-args-panel">
+                <DesktopLaunchArgsForm
+                  args={state.launch_args || []}
+                  label={tr("自定义启动参数")}
+                  ariaLabel={tr("{0} 启动参数", app.title)}
+                  hint={tr("启动桌面应用时附加的参数，多个参数用空格分隔，修改后需重启应用窗口生效。")}
+                  busy={launchSaving}
+                  onSave={saveLaunchArgs}
+                />
+                {launchSaved && <p className="field-help" role="status">{tr("启动参数已保存，重启应用窗口后生效。")}</p>}
+              </div>
+            )}
           </div>
         )}
       </div>

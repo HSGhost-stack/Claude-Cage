@@ -3929,5 +3929,21 @@
   "账号浏览器未能打开，请检查 Chromium 和账号出口。": "Biraawsarka akoonka lama furi karin. Hubi Chromium iyo marinka bixitaanka akoonka.",
   "账号浏览器未能打开页面，请确认配置已打开。": "Biraawsarka akoonku bogga ma furi karin. Hubi in astaanta biraawsarku furan tahay.",
   "请先关闭账号浏览器和 Desktop。": "Marka hore xidh biraawsarka akoonka iyo Desktop.",
-  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "Akoonka lagu soo galay kuma habboona astaanta biraawsarka. Mar kale ku oggolow akoonka ku habboon."
+  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "Akoonka lagu soo galay kuma habboona astaanta biraawsarka. Mar kale ku oggolow akoonka ku habboon.",
+  "启动参数": "Halbeegyada bilowga",
+  "自定义启动参数": "Halbeegyada bilowga ee gaarka ah",
+  "{0} 启动参数": "Halbeegyada bilowga ee {0}",
+  "{0} 的启动参数": "Halbeegyada bilowga ee {0}",
+  "启动参数引号未闭合": "Xigasho aan xidhnayn ayaa ku jirta halbeegyada bilowga",
+  "启动桌面应用时附加的参数，多个参数用空格分隔，修改后需重启应用窗口生效。": "Halbeegyo dheeraad ah oo la raaciyo marka barnaamijka la furo, una kala soocan meelo bannaan. Dib u fur daaqadda barnaamijka si isbeddelku u dhaqan galo.",
+  "启动参数已保存，重启应用窗口后生效。": "Halbeegyada bilowga waa la kaydiyay. Dib u fur daaqadda barnaamijka si ay u dhaqan galaan.",
+  "仅附加到此账号窗口，修改后需重启该窗口生效。": "Waxaa lagu daraa oo keliya daaqadda akoonkan. Dib u fur daaqaddan si isbeddelku u dhaqan galo.",
+  "默认窗口的启动参数请在应用设置中修改": "Halbeegyada bilowga ee daaqadda caadiga ah ka beddel dejimaha barnaamijka",
+  "启动参数最多 16 项": "Ugu badnaan 16 halbeeg bilow ayaa la oggol yahay",
+  "启动参数不能为空": "Halbeegga bilowga ma madhnaan karo",
+  "单条启动参数过长": "Hal halbeeg bilow ayaa aad u dheer",
+  "启动参数不能包含控制字符或换行": "Halbeegyada bilowga ma yeelan karaan xarfaha xakamaynta ama sadar-jebin",
+  "出于安全限制，调试地址仅允许本机回环（127.0.0.1 / localhost）": "Sababo ammaan dartood, cinwaanka cilad-saarka waxaa loo oggol yahay oo keliya loopback maxalli ah (127.0.0.1 / localhost)",
+  "桌面应用启动参数文件来自更新版本的 Cage，已保留原样，未作修改。请升级 Cage 后再更改": "Faylka halbeegyada bilowga barnaamijyada miiska wuxuu ka yimid nooc cusub oo Cage ah, waxaana loo daayay sidii uu ahaa. Fadlan cusboonaysii Cage ka hor inta aadan wax ka beddelin",
+  "桌面应用启动参数文件无法识别，已保留原样，未作修改": "Faylka halbeegyada bilowga barnaamijyada miiska lama aqoonsan karo; waxaa loo daayay sidii uu ahaa"
 }

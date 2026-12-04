@@ -13,6 +13,7 @@
 .app-account-reading-bar span { display: block; height: 100%; background: var(--accent); }
 .app-account-readings-toggle { justify-self: start; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .app-account-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.app-accounts-launch-args { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-subtle, var(--line)); }
 @media (max-width: 560px) {
   .app-account-readings li { grid-template-columns: minmax(70px, 1fr) minmax(50px, 1fr) auto; }
   .app-account-readings li small { display: none; }

@@ -405,6 +405,9 @@ func (a pluginAppAdapter) snapshot(context.Context) (appAccountsEntry, error) {
 	}
 	entry := appAccountsEntry{appAccountInfo: a.info(), Scheduling: list.Scheduling, Accounts: make([]appAccountView, len(list.Accounts)),
 		UnknownFields: list.unknownFields(), LastSwitch: list.LastSwitch}
+	if a.p.desktop != nil {
+		entry.DesktopLaunchArgs = a.s.desktopAppLaunchArgs(desktopAppTargetKey(*a.p.desktop))
+	}
 	if read {
 		reading.Windows = slices.Clone(reading.Windows)
 		if reading.Windows == nil {
@@ -418,7 +421,7 @@ func (a pluginAppAdapter) snapshot(context.Context) (appAccountsEntry, error) {
 	for i, c := range list.Accounts {
 		view := appAccountView{ID: c.ID, Number: c.Number, Name: c.Name, Label: c.Label, Enabled: c.Enabled, Status: c.Status,
 			Email: c.Email, Organization: c.Organization, Plan: c.Plan, HandoffGroup: c.HandoffGroup, Windows: c.Windows,
-			UsageStatus: c.UsageStatus, UsageCheckedAt: c.UsageCheckedAt, Scope: c.Scope, Notices: c.Notices, Source: c.Source, ProxyNodeID: c.ProxyNodeID}
+			UsageStatus: c.UsageStatus, UsageCheckedAt: c.UsageCheckedAt, Scope: c.Scope, Notices: c.Notices, Source: c.Source, ProxyNodeID: c.ProxyNodeID, LaunchArgs: slices.Clone(c.LaunchArgs)}
 		if view.Windows == nil {
 			view.Windows = []accounts.Window{}
 		}

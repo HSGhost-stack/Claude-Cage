@@ -73,6 +73,9 @@ type appAccountView struct {
 	// ProxyNodeID is the account's egress node; empty follows the
 	// environment's.
 	ProxyNodeID string `json:"proxy_node_id,omitempty"`
+	// LaunchArgs are optional per-account arguments appended to the
+	// account's desktop application when it starts.
+	LaunchArgs []string `json:"launch_args,omitempty"`
 }
 
 type appAccountScheduling struct {
@@ -94,6 +97,9 @@ type appAccountsEntry struct {
 	// Default is the sign-in of the app's default window, once read.
 	// Plugin apps only.
 	Default *appDefaultView `json:"default,omitempty"`
+	// DesktopLaunchArgs are the user-configured launch arguments for this
+	// app's desktop application (applied to both default and account windows).
+	DesktopLaunchArgs []string `json:"desktop_launch_args,omitempty"`
 }
 
 // appDefaultID names the default window in the refresh action. Account

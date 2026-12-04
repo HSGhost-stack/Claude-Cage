@@ -74,6 +74,33 @@
   gap: 10px;
   padding: 8px 0;
 }
+.desktop-launch-args-panel {
+  width: 100%;
+  max-width: 480px;
+  text-align: start;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--chrome);
+}
+.desktop-launch-args-block {
+  display: grid;
+  gap: 6px;
+}
+.desktop-launch-args-form input {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+.desktop-launch-args-error {
+  color: var(--danger);
+}
+.plugin-desktop-launch-settings {
+  display: grid;
+  gap: 14px;
+  margin-top: 16px;
+}
+.plugin-desktop-launch-settings:first-child {
+  margin-top: 0;
+}
 .desktop-progress {
   display: flex;
   align-items: center;

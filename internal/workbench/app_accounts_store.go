@@ -59,6 +59,9 @@ type appAccountRecord struct {
 	// window and terminals run in net-<id>, bound to that node, and never
 	// fall back to the environment's egress. Empty follows the environment.
 	ProxyNodeID string `json:"proxy_node_id,omitempty"`
+	// LaunchArgs are optional per-account arguments appended when this
+	// account's desktop window starts.
+	LaunchArgs []string `json:"launch_args,omitempty"`
 	// Windows are the last readings, kept until a newer reading replaces
 	// them; Scope is the model in use when they were taken.
 	Windows        []accounts.Window  `json:"windows,omitempty"`
