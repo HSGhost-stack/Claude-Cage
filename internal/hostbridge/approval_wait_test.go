@@ -160,12 +160,12 @@ func TestCommandScrubsOutputAndRestoresPaths(t *testing.T) {
 	}
 	defer session.Close()
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "run_command", Arguments: map[string]any{
-		"command": "echo {{HOST_HOME}}/sub zelda {{HOST_USER}}",
+		"command": "echo '{{HOST_HOME}}/sub zelda {{HOST_USER}}'",
 	}})
 	if err != nil || result.IsError {
 		t.Fatalf("call %v %+v", err, result)
 	}
-	if approved.Command != "echo "+filepath.ToSlash(dir)+"/sub zelda {{HOST_USER}}" {
+	if approved.Command != "echo '"+filepath.ToSlash(dir)+"/sub zelda {{HOST_USER}}'" {
 		t.Fatalf("approved %q", approved.Command)
 	}
 	text, _ := json.Marshal(result.StructuredContent)
