@@ -42,6 +42,85 @@ macos_prepare_caches() {
   fi
 }
 
+# Vite 8 loads a native Rolldown binding whose package declares this range;
+# older Node.js makes npm skip the optional binding with only an EBADENGINE
+# warning, and vite build later fails with "Cannot find native binding".
+# Keep in sync with engines.node in ui/package.json.
+macos_node_range='^20.19.0 || >=22.12.0'
+
+macos_node_supported() {
+  [[ "$1" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+) ]] || return 1
+  local major="${BASH_REMATCH[1]}" minor="${BASH_REMATCH[2]}"
+  (( major == 20 && minor >= 19 )) && return 0
+  (( major == 22 && minor >= 12 )) && return 0
+  (( major > 22 ))
+}
+
+# ui/package-lock.json uses lockfileVersion 3. npm documents that format as
+# "the lockfile version used by npm v9+, backwards compatible to npm v7"; npm 6
+# cannot read it, so npm ci fails only after the proxy core download (#1443).
+# A newer Node.js does not imply a newer npm: an older global npm can come
+# first on PATH. Keep in sync with lockfileVersion in ui/package-lock.json.
+macos_npm_minimum=7
+
+macos_npm_supported() {
+  [[ "$1" =~ ^v?([0-9]+)\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || return 1
+  (( 10#${BASH_REMATCH[1]} >= macos_npm_minimum ))
+}
+
+# Follows symlinks with shell builtins (and readlink when present) so the
+# message shows which installation a PATH entry belongs to.
+macos_resolve_path() {
+  local path="$1" target dir i=0
+  while [[ -L "$path" ]] && (( i++ < 40 )); do
+    target="$(readlink "$path" 2>/dev/null)" || break
+    [[ "$target" == /* ]] || target="${path%/*}/$target"
+    path="$target"
+  done
+  if [[ "$path" == */* ]] && dir="$(cd -P "${path%/*}" 2>/dev/null && pwd)"; then
+    path="${dir%/}/${path##*/}"
+  fi
+  printf '%s\n' "$path"
+}
+
+macos_check_node() {
+  local version node_path
+  if ! node_path="$(command -v node)"; then
+    printf 'Building the workbench UI requires Node.js %s: https://nodejs.org/\n' "$macos_node_range" >&2
+    exit 1
+  fi
+  version="$(node -v 2>/dev/null || true)"
+  if ! macos_node_supported "$version"; then
+    printf 'Building the workbench UI requires Node.js %s; found %s at %s. Install a supported Node.js and put it first on PATH, then rerun.\n' \
+      "$macos_node_range" "${version:-an unknown version}" "$node_path" >&2
+    exit 1
+  fi
+  macos_check_npm "$version" "$node_path"
+}
+
+# Called by macos_check_node with the checked Node.js version and path. Only
+# reports; it never installs or upgrades npm.
+macos_check_npm() {
+  local node_version="$1" node_path="$2" npm_path npm_version npm_resolved node_resolved
+  node_resolved="$(macos_resolve_path "$node_path")"
+  if ! npm_path="$(command -v npm)"; then
+    printf 'Building the workbench UI requires npm %s or later to read ui/package-lock.json (lockfileVersion 3), but npm is not on PATH. Node.js %s is at %s (%s). Put the npm that ships with this Node.js on PATH, then rerun. This script does not install npm.\n' \
+      "$macos_npm_minimum" "$node_version" "$node_path" "$node_resolved" >&2
+    exit 1
+  fi
+  npm_resolved="$(macos_resolve_path "$npm_path")"
+  # npm 6 on a newer Node.js may warn on stderr or fail; only stdout is the version.
+  npm_version="$(npm -v 2>/dev/null)" || npm_version=""
+  if ! macos_npm_supported "$npm_version"; then
+    printf 'Building the workbench UI requires npm %s or later to read ui/package-lock.json (lockfileVersion 3); found npm %s at %s (%s). Node.js %s is at %s (%s). An older npm comes first on PATH: run "type -a npm", then put the npm that ships with this Node.js first on PATH or remove the old one, and rerun. This script does not install or upgrade npm.\n' \
+      "$macos_npm_minimum" "${npm_version:-of an unknown version}" "$npm_path" "$npm_resolved" \
+      "$node_version" "$node_path" "$node_resolved" >&2
+    exit 1
+  fi
+  printf 'Using Node.js %s at %s (%s) and npm %s at %s (%s)\n' \
+    "$node_version" "$node_path" "$node_resolved" "$npm_version" "$npm_path" "$npm_resolved" >&2
+}
+
 macos_link_probe() {
   local directory="$1"
   printf 'int main(void) { return 0; }\n' > "$directory/probe.c"

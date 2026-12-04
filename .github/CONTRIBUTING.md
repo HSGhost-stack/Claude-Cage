@@ -125,7 +125,7 @@ bash scripts/build-app.sh
 
 使用 `GOTOOLCHAIN=local` 时，先让 `PATH` 中的 Go 本身满足两个模块的要求，例如 Go 1.27.3 或更新版本；仅准备 Go 1.26.10 会在构建 `tools/tailnet` 时失败。离线构建还需预先准备 Go 模块、前端依赖和构建脚本所需的下载材料。Windows 与 Linux 构建也会使用该子模块，须核对同一版本要求。
 
-前端由 `make` 通过 `npm --prefix ui ci` 和 `npm run --prefix ui build` 构建。macOS CI 使用 Node.js 24；`ui` 依赖的 Vite 8 及其 Rolldown 打包器要求 Node.js 20.19+ 或 22.12+。建议与 CI 一致，使用 Node 24 的最新补丁版，构建前用 `node -v` 确认。
+前端由 `make` 通过 `npm --prefix ui ci` 和 `npm run --prefix ui build` 构建。macOS CI 使用 Node.js 24；`ui` 依赖的 Vite 8 及其 Rolldown 打包器要求 Node.js 20.19+ 或 22.12+。建议与 CI 一致，使用 Node 24 的最新补丁版，构建前用 `node -v` 确认。`ui/package-lock.json` 为 lockfileVersion 3，需要 npm 7 或更新版本才能读取（Node.js 20.19+ 自带的 npm 均满足）；`PATH` 上较早出现的旧版全局 npm 会让 `npm ci` 失败，构建前用 `npm -v` 和 `type -a npm` 确认。macOS 上的 `build-app.sh` 和构建 UI 的 `build-client.sh` 会在下载 Mihomo 等依赖前检查 Node.js 与 npm，并打印两者的版本和解析后的路径；脚本不会安装或升级 npm。
 
 `build-app.sh` 会先获取随附的代理核心 Mihomo。单独运行 `make cage` 只生成 `_output/bin/cage`，不含代理核心，此时代理导入会直接报“随附代理核心缺失”；在 macOS 或 Linux x86_64 上运行 `make cage-core`，它会校验并放到 `_output/proxy-core/mihomo`，`cage` 运行时从这里或同目录加载。
 
@@ -140,6 +140,7 @@ bash scripts/build-app.sh
 | 图标生成阶段出现与 Swift 无关的报错 | `PATH` 上可能有同名的非 Apple `swift`。构建脚本通过 `xcrun` 调用 Swift，若仍失败，检查 `xcode-select -p`。 |
 | 签名报 `resource fork, Finder information, or similar detritus not allowed` | 文件同步软件可能在签名期间写入 Finder 属性。脚本在本机临时目录签名，使用 `--install` 可直接安装到 `~/Applications`。若只需构建且同步目录中的成品无法通过校验，可将 `CAGE_BUILD_OUTPUT` 设为同步目录外的绝对 `.app` 路径。 |
 | `npm ci` 报 `EBADENGINE`，随后 Rolldown 可能报 `Cannot find native binding` | 用 `node -v` 与警告中的版本要求对照。若当前 Node 版本不符合要求，切换到 Node 24 后重新构建。 |
+| 构建开始时报 `requires npm 7 or later to read ui/package-lock.json`，或 `npm ci` 报无法识别 lockfile | `PATH` 上的 npm 比当前 Node.js 自带的旧（例如 Node 24 搭配 npm 6.14）。按提示用 `type -a npm` 查看所有 npm，把当前 Node.js 自带的 npm（通常与 `node` 位于同一目录）放到 `PATH` 首位，或移除旧的全局 npm，再重新构建。提示中会列出 npm 与 Node.js 的版本和解析后的真实路径。 |
 | Rolldown 报 `Cannot find native binding`，内层 `dlopen` 错误含 `different Team IDs` | 用 `node -p 'process.execPath'` 查看实际运行的 Node。如果路径指向其他桌面应用内置的 Node，将 Node.js 官方 macOS 发行包的 `bin` 目录放到当前终端的 `PATH` 首位，再运行构建。 |
 | 只允许写入工作区的沙箱中 npm、uv 或 Swift 模块缓存报 `Operation not permitted` | 脚本发现默认缓存目录不可写时，改用 `_output/cache` 下的 npm、uv 和 Swift 模块缓存。`iconutil` 在部分沙箱中仍会报 `Failed to generate ICNS`，这一步需要在沙箱外运行构建。 |
 | 检出路径经过 `/tmp` 等符号链接 | 构建脚本按真实路径判断入口，可以在符号链接目录中构建。 |
