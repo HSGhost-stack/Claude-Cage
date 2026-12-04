@@ -48,7 +48,9 @@ exec 9>"$base/launch.lock"
 flock -w 55 9
 if [[ $action == stop ]]; then
   if systemctl is-active --quiet "$unit.service"; then
-    sudo systemctl stop "$unit.service" 2>/dev/null || ! systemctl is-active --quiet "$unit.service"
+    # A failed stop is fine only when the unit is no longer active (set -e
+    # ignores a status inverted with `!`).
+    sudo systemctl stop "$unit.service" 2>/dev/null || if systemctl is-active --quiet "$unit.service"; then echo 'Could not stop the application.' >&2; exit 1; fi
   fi
   exit 0
 fi
