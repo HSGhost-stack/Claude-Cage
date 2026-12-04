@@ -97,6 +97,9 @@ func limaInstanceReady(dir string) bool {
 	}
 	return false
 }
+// errSSHUnavailable is returned when the host has no trusted OpenSSH client.
+var errSSHUnavailable = errors.New("找不到可信的 OpenSSH 客户端（ssh）：请通过系统软件包安装；NixOS 与 GNU Guix 需将 OpenSSH 加入系统配置")
+
 func (s *Server) sshCommand(ctx context.Context, args ...string) *exec.Cmd {
 	return s.sshCommandOptions(ctx, false, args...)
 }
@@ -126,6 +129,10 @@ func (s *Server) sshProgram(ctx context.Context, program, verbosity string, main
 	}
 	base = append(base, args...)
 	cmd := exec.CommandContext(ctx, program, base...)
+	if program == "" {
+		// No trusted client: fail at Start rather than look ssh up anywhere.
+		cmd.Err = errSSHUnavailable
+	}
 	cmd.Env = sshEnvironment()
 	host.HideCommandWindow(cmd)
 	return cmd
