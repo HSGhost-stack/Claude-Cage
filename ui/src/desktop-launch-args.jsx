@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api } from "./api";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { useTranslation } from "./interface-language.mjs";
-import { formatLaunchArgs, parseLaunchArgs, sameLaunchArgs } from "./desktop-launch-args.mjs";
+import { formatLaunchArgs, parseLaunchArgs, sameLaunchArgs } from "./desktop-launch-args-state.mjs";
 
 export function DesktopLaunchArgsForm({
   args = [],

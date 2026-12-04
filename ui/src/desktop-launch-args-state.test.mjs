@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatLaunchArgs, parseLaunchArgs, sameLaunchArgs } from "./desktop-launch-args.mjs";
+import { formatLaunchArgs, parseLaunchArgs, sameLaunchArgs } from "./desktop-launch-args-state.mjs";
 
 test("parseLaunchArgs splits flags, preserves quoted spaces, and rejects unclosed quotes", () => {
   assert.deepEqual(parseLaunchArgs(""), { args: [], error: "" });
