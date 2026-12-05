@@ -85,13 +85,33 @@
 }
 .desktop-launch-args-block {
   display: grid;
-  gap: 6px;
+  gap: 5px;
+  min-width: 0;
+}
+.desktop-launch-args-block .field-help {
+  margin: 0;
+  font-size: 0.7857rem;
+  color: var(--muted);
 }
 .desktop-launch-args-form input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--input);
+  color: var(--ink);
+  font-size: 0.8571rem;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
 }
+.desktop-launch-args-form input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
 .desktop-launch-args-error {
-  color: var(--danger);
+  color: var(--danger) !important;
 }
 .plugin-desktop-launch-settings {
   display: grid;
