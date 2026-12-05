@@ -145,6 +145,19 @@ sys.exit(subprocess.call([str(compiler), *arguments]))
     } else {
         Write-Warning 'Skipping the MSYS2 compiler environment check: run on Windows with CAGE_MSYS2_ROOT set.'
     }
+    # Issue #1525: the selected Node must copy licenses under a non-ASCII path before QEMU.
+    $crash = Get-NodeCopyPreflightError 'C:\node\node.exe' 'v24.14.0' (-1073740791) 'D:\源码\licenses'
+    if ($crash -notlike '*v24.14.0*0xC0000409*fs.cpSync*Node.js 24*' -or (Get-NodeCopyPreflightError 'node' 'v24.23.0' 0 'x')) {
+        throw 'The Node copy preflight must name the version and crash status and suggest a supported Node.'
+    }
+    $node = Get-BuildCommand @('node.exe', 'node') -Optional
+    if ($node) {
+        $copyProbe = Join-Path $root '中文 路径/licenses'
+        Assert-NodeFileCopy $node (Split-Path $PSScriptRoot -Parent) $copyProbe
+        if (-not (Test-Path -LiteralPath (Join-Path $copyProbe 'exit-country-data') -PathType Container)) {
+            throw 'The Node preflight did not exercise the recursive directory copy.'
+        }
+    }
     $downloads = Join-Path $root 'downloads'
     $script:downloadContent = 'truncated payload'
     # Exercise the built-in download path offline: without Node on the lookup,
@@ -240,5 +253,5 @@ sys.exit(subprocess.call([str(compiler), *arguments]))
             throw 'Get-VerifiedDependency did not fall back to Invoke-WebRequest after shared downloader failure.'
         }
     }
-    Write-Output "PASS: QEMU cache locking, rollback, interrupted rebuild recovery, custom output ownership, compiler preflight diagnosis$environmentChecked, dependency retry, and GitHub mirror downloads."
+    Write-Output "PASS: QEMU cache locking, rollback, interrupted rebuild recovery, custom output ownership, compiler preflight diagnosis$environmentChecked, Node copy preflight, dependency retry, and GitHub mirror downloads."
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }

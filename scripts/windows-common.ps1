@@ -327,6 +327,32 @@ function Get-BuildCommand {
     if (-not $Optional) { throw "Missing build tool: $($Names -join ' or ')" }
 }
 
+function Get-NodeCopyPreflightError {
+    param([string]$Node, [string]$Version, [long]$ExitCode, [string]$Directory)
+    if ($ExitCode -eq 0) { return $null }
+    $status = '0x{0:X8}' -f ($ExitCode -band 0xFFFFFFFFL)
+    $message = "Node.js $Version ($Node) failed the license-copy preflight in '$Directory' with exit code $status, before the QEMU build."
+    if ($status -eq '0xC0000409') {
+        return "$message This Node.js build crashed during fs.cpSync. Install the latest Node.js 24 patch release, put it first on PATH, and rerun. See docs/windows.md#windows-源码构建."
+    }
+    return "$message See the collector output above for the copy error."
+}
+
+# Runs the license collector's first copies with the selected Node in the build's
+# own output tree, so a Node that crashes there fails in seconds, not after QEMU.
+function Assert-NodeFileCopy {
+    param([string]$Node, [string]$Repository, [string]$Directory)
+    $version = (& $Node '--version' | Select-Object -Last 1)
+    $savedNative = $PSNativeCommandUseErrorActionPreference
+    $PSNativeCommandUseErrorActionPreference = $false
+    try {
+        & $Node (Join-Path $Repository 'scripts/collect-app-licenses.mjs') '--preflight' $Directory
+        $exitCode = $LASTEXITCODE
+    } finally { $PSNativeCommandUseErrorActionPreference = $savedNative }
+    $failure = Get-NodeCopyPreflightError $Node $version $exitCode $Directory
+    if ($failure) { throw $failure }
+}
+
 function Get-WindowsRepositoryLinks {
     param([Parameter(Mandatory)][string]$Repository)
     $Repository = [IO.Path]::GetFullPath($Repository).TrimEnd('\', '/')

@@ -84,7 +84,7 @@ Windows 同时安装了原生 Claude Desktop（MSIX）或 CLI 时，先确认连
 | 工具 | 版本与用途 |
 | --- | --- |
 | [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/install-powershell-on-windows) | 用 `pwsh --version` 检查。系统自带的 `powershell.exe` 是 5.1。 |
-| [Git](https://git-scm.com/install/windows)、[Node.js](https://nodejs.org/en/download) | Git 用于获取源码，CI 使用 Node.js 24 和随附的 npm 构建工作台。建议使用 24.x 的最新补丁版。若旧版 Node 以 `0xC0000409` 退出，可切换到较新的 Node 24。Node 24.22.1 已在相同的 Windows 检出目录通过复验。[#301](https://github.com/Lee-xeo/Claude-Cage/issues/301) |
+| [Git](https://git-scm.com/install/windows)、[Node.js](https://nodejs.org/en/download) | Git 用于获取源码，CI 使用 Node.js 24 和随附的 npm 构建工作台。建议使用 24.x 的最新补丁版。若旧版 Node 以 `0xC0000409` 退出，可切换到较新的 Node 24。Node 24.22.1 已在相同的 Windows 检出目录通过复验。[#301](https://github.com/Lee-xeo/Claude-Cage/issues/301) `build-windows.ps1` 在构建 QEMU 之前，会用 PATH 上的 Node 在本次构建目录中执行收集许可证时的 `fs.cpSync` 复制；若该 Node 在此路径下崩溃（例如中文路径下的 Node 24.14.0，而 24.23.0 正常），构建会立即停止并给出版本与处理方法。[#1525](https://github.com/Lee-xeo/Claude-Cage/issues/1525) |
 | [Go](https://go.dev/dl/) | 核对根目录 [go.mod](../go.mod) 和 [tools/tailnet/go.mod](../tools/tailnet/go.mod)。当前最低版本分别为 1.26.10 和 1.27.3。安装 Go 1.27.3 可同时满足两者。使用 `GOTOOLCHAIN=auto` 时可联网下载所需工具链。 |
 | [.NET SDK](https://dotnet.microsoft.com/download/dotnet/10.0) | 在仓库根目录运行 `dotnet --version`，应输出 [global.json](../global.json) 锁定的 10.0.404。构建还会核对 [dependencies.json](../packaging/windows/dependencies.json) 中的 .NET 运行时 10.0.15。 |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/)、[7-Zip](https://www.7-zip.org/) | 工作台构建需要 `uv` 运行 noVNC 补丁脚本。Windows 构建需要完整的 7-Zip（`7z` 或 `7zz`）解包依赖，其中须包含 PE/NSIS 格式支持；构建开始时会用 `7z i` 检查，精简版即使同名也会被拒绝。可用 `uv --version` 和 `Get-Command 7z, 7zz -ErrorAction SilentlyContinue` 检查。 |
