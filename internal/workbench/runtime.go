@@ -341,42 +341,39 @@ func (s *Server) monitorHealthTick(token string, healthFailures *int) {
 }
 
 func (s *Server) monitor(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	skipped := 0
 	healthFailures := 0
-	for ctx.Err() == nil {
-		timing := s.startMonitorTiming()
-		if s.op.TryLock() {
-			skipped = 0
-			if !s.busy() {
-				s.mu.Lock()
-				ready := s.ready
-				token := s.credentials.Token
-				s.mu.Unlock()
-				if !ready {
-					healthFailures = 0
-					_ = s.attach()
-				} else {
-					s.monitorHealthTick(token, &healthFailures)
-				}
-				timing.stage("environment_health")
+	// Shares the network monitor's scheduler: the interval starts after each
+	// round completes, so a slow attach (which holds s.op) is always followed
+	// by a window in which other operations can acquire the lifecycle lock.
+	runMonitorRounds(ctx, func(skipped *int) { s.runEnvironmentMonitorTick(skipped, &healthFailures) })
+}
+
+func (s *Server) runEnvironmentMonitorTick(skipped, healthFailures *int) {
+	timing := s.startMonitorTiming()
+	if s.op.TryLock() {
+		*skipped = 0
+		if !s.busy() {
+			s.mu.Lock()
+			ready := s.ready
+			token := s.credentials.Token
+			s.mu.Unlock()
+			if !ready {
+				*healthFailures = 0
+				_ = s.attach()
 			} else {
-				timing.result = "job_running"
+				s.monitorHealthTick(token, healthFailures)
 			}
-			s.op.Unlock()
+			timing.stage("environment_health")
 		} else {
-			skipped++
-			timing.result = "operation_lock_busy"
+			timing.result = "job_running"
 		}
-		timing.stages = append(timing.stages, fmt.Sprintf("consecutive_lock_skips=%d", skipped))
-		s.recordMonitorTiming("environment", timing)
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
+		s.op.Unlock()
+	} else {
+		*skipped += 1
+		timing.result = "operation_lock_busy"
 	}
+	timing.stages = append(timing.stages, fmt.Sprintf("consecutive_lock_skips=%d", *skipped))
+	s.recordMonitorTiming("environment", timing)
 }
 
 func (s *Server) runCage(args ...string) error {
@@ -1001,16 +998,21 @@ func (s *Server) monitorNetworkTick(observed proxyInterfaceObservation, timing *
 }
 
 func (s *Server) monitorNetwork(ctx context.Context) {
-	runNetworkMonitor(ctx, func(skipped *int) { s.runNetworkMonitorTick(ctx, skipped) })
+	runMonitorRounds(ctx, func(skipped *int) { s.runNetworkMonitorTick(ctx, skipped) })
 }
 
-func runNetworkMonitor(ctx context.Context, tick func(*int)) {
+const monitorRoundInterval = 5 * time.Second
+
+// runMonitorRounds runs the first round immediately, then waits a full
+// monitorRoundInterval after each round completes before starting the next.
+// Used by both the environment and network monitors.
+func runMonitorRounds(ctx context.Context, tick func(*int)) {
 	skipped := 0
 	for ctx.Err() == nil {
 		tick(&skipped)
-		// Start the interval after the round finishes so a slow probe never
-		// causes another round to start immediately.
-		timer := time.NewTimer(5 * time.Second)
+		// Start the interval after the round finishes so a slow probe or
+		// attach never causes another round to start immediately.
+		timer := time.NewTimer(monitorRoundInterval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
