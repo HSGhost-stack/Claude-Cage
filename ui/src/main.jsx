@@ -67,6 +67,7 @@ import { AccountProvider, AccountGate, useAccount } from "./account";
 import { BrowserHeader, BrowserTabRail, TerminalHeader, ExpandSidebar, ExpandPane } from "./pane-headers";
 import { useDownloadNotifications, useDesktopFiles } from "./browser-downloads";
 import { BrowserUploads } from "./browser-uploads";
+import { nativeChooserDesktops } from "./desktop-file-routing.mjs";
 import { BrowserSettingsPage } from "./browser-settings";
 import { AudioControls, MicrophoneIndicator, useAudioInput, useAudioOutput } from "./audio";
 import { EnvironmentClock } from "./environment-clock";
@@ -159,6 +160,8 @@ function App() {
   const [appDesktopPending, setAppDesktopPending] = useState("");
   const [appDesktopStart, setAppDesktopStart] = useState(0);
   const [appDesktopSignal, setAppDesktopSignal] = useState(0);
+  // The running instance the open plugin desktop application reported: { key, id }.
+  const [pluginDesktopInstance, setPluginDesktopInstance] = useState(null);
   const [terminalChoice, setTerminalChoice] = useState(null);
   const [openingSession, setOpeningSession] = useState("");
   const [sessionAccount, setSessionAccount] = useState(null);
@@ -662,7 +665,12 @@ function App() {
   useEffect(() => {
     clipboardRef.current?.setVisible(windowVisible);
   }, [windowVisible]);
-  const desktopFiles = useDesktopFiles(Boolean(status?.ready), notify, desktopOpen && !settingsOpen && !managementPage && !storageRecovery && windowVisible, windowVisible);
+  const nativeDesktops = nativeChooserDesktops({
+    settingsOpen, storageRecovery, windowVisible, managementPage, desktopOpen,
+    accountPaneIDs: accountDesktops.panes.map((pane) => pane.id),
+    pluginDesktopOpen, pluginKey: pluginDesktopOpen ? openPage.key : "", pluginInstance: pluginDesktopInstance,
+  });
+  const desktopFiles = useDesktopFiles(Boolean(status?.ready), notify, nativeDesktops, windowVisible);
   const downloads = [...(browser.downloads || []), ...desktopFiles.downloads];
   useDownloadNotifications(downloads, notify, Boolean(browser.uploads?.length || desktopFiles.uploads.length));
   const refreshSettings = async () => {
@@ -2325,6 +2333,7 @@ function App() {
                   autoStart={!pluginDesktopStopped[openPage.key]}
                   refreshSignal={pluginDesktopSignal}
                   onRunningChange={(isRunning) => handlePluginDesktopRunning(openPage.key, isRunning)}
+                  onInstanceChange={(id) => setPluginDesktopInstance((prev) => id ? { key: openPage.key, id } : prev?.key === openPage.key ? null : prev)}
                   plugin={openPage.plugin} app={openPage.app} status={status} uploads={desktopFiles.uploads} visible={!settingsOpen && windowVisible}
                   keyboard={status.keyboard} systemClipboard={browser.capabilities?.systemClipboard !== false}
                   onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })} onConfirm={confirm} onDetails={() => setDetails(true)}

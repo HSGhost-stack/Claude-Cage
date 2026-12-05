@@ -18,7 +18,7 @@ export const desktopAppPath = (plugin, app) =>
 // PluginDesktopApp is a vendor's application that a plugin runs in the
 // environment: installed from the vendor's source at its latest release,
 // updated from here, and shown in a display of its own.
-export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refreshSignal = 0, onRunningChange, status, uploads = [], visible = true, keyboard, systemClipboard = true,
+export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refreshSignal = 0, onRunningChange, onInstanceChange, status, uploads = [], visible = true, keyboard, systemClipboard = true,
   onStatus, onFallback, onConfirm, onDetails, onProjectOpened }) {
   const tr = useTranslation();
   const path = desktopAppPath(plugin, app.id);
@@ -151,6 +151,15 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
       void refresh();
     }
   }, [status?.job, jobID]);
+  // The instance ID comes from this application's own status, which the
+  // workbench answers only for the plugin and app in this view's path.
+  const runningInstance = state?.running && status?.vm_running && state.id ? state.id : "";
+  const instanceReport = useRef(onInstanceChange);
+  instanceReport.current = onInstanceChange;
+  useEffect(() => {
+    instanceReport.current?.(runningInstance);
+    return () => instanceReport.current?.("");
+  }, [runningInstance]);
   const appUploads = uploads.filter((item) => state?.id && item.desktop === state.id);
   const directoryRequest = appUploads.find((item) => item.directory && item.id !== closedChooser);
   const update = async () => {
