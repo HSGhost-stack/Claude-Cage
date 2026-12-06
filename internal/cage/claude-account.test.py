@@ -149,11 +149,53 @@ printf '%s\\n' "$@"
             with self.subTest(observations=observations), patch.dict(os.environ, self.env), patch.object(helper, "identity", side_effect=observations):
                 self.assertFalse(helper.recover_login("claude", target, SECOND, self.subject)["logged_in"])
                 self.assertFalse(destination.exists())
-        destination.write_bytes(b"concurrent original login")
-        with patch.dict(os.environ, self.env), patch.object(helper, "identity", side_effect=[{"logged_in": False}, reading]):
+
+        # The original login finishes while the duplicate is being verified.
+        observations = iter([{"logged_in": False}])
+
+        def concurrent_login(*args, **kwargs):
+            first = next(observations, None)
+            if first is not None:
+                return first
+            destination.write_bytes(b"concurrent original login")
+            return reading
+
+        with patch.dict(os.environ, self.env), patch.object(helper, "identity", side_effect=concurrent_login):
             with self.assertRaises(FileExistsError):
                 helper.recover_login("claude", target, SECOND, self.subject)
         self.assertEqual(destination.read_bytes(), b"concurrent original login")
+
+    def test_duplicate_login_replaces_credentials_the_cli_reported_signed_out(self):
+        # #1475: an expired .credentials.json left in the account blocked every re-authorization.
+        target, source, credential, reading = self.recovery_profiles()
+        destination = target / "config/.credentials.json"
+        destination.write_bytes(b"expired credentials")
+        destination.chmod(0o600)
+        with patch.dict(os.environ, self.env), patch.object(helper, "identity", side_effect=[{"logged_in": False}, reading, reading]):
+            self.assertEqual(helper.recover_login("claude", target, SECOND, self.subject), reading)
+        self.assertEqual(destination.read_bytes(), credential.read_bytes())
+        self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
+        self.assertEqual([p.name for p in destination.parent.iterdir()], [".credentials.json"])
+
+    def test_duplicate_login_keeps_a_login_that_replaced_the_expired_credentials(self):
+        target, source, credential, reading = self.recovery_profiles()
+        destination = target / "config/.credentials.json"
+        destination.write_bytes(b"expired credentials")
+
+        observations = iter([{"logged_in": False}])
+
+        def concurrent_login(*args, **kwargs):
+            first = next(observations, None)
+            if first is not None:
+                return first
+            destination.write_bytes(b"concurrent original login")
+            return reading
+
+        with patch.dict(os.environ, self.env), patch.object(helper, "identity", side_effect=concurrent_login):
+            with self.assertRaises(FileExistsError):
+                helper.recover_login("claude", target, SECOND, self.subject)
+        self.assertEqual(destination.read_bytes(), b"concurrent original login")
+        self.assertEqual([p.name for p in destination.parent.iterdir()], [".credentials.json"])
 
     def test_duplicate_login_recovery_preserves_credentials_on_failed_verification(self):
         target, source, credential, reading = self.recovery_profiles()
