@@ -3969,5 +3969,6 @@
   "紫色": "Violet",
   "代码": "Code",
   "文档": "Documents",
-  "实验": "Expérience"
+  "实验": "Expérience",
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Le dossier de stockage de l'environnement n'existe plus. Choisissez un dossier local qui existe encore, puis relancez."
 }

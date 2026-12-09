@@ -3969,5 +3969,6 @@
   "紫色": "Morado",
   "代码": "Código",
   "文档": "Documentos",
-  "实验": "Experimento"
+  "实验": "Experimento",
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "La carpeta de almacenamiento del entorno ya no existe. Elige una carpeta local que todavía exista y vuelve a iniciar."
 }

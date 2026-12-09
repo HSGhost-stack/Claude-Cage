@@ -134,7 +134,7 @@ func runThroughWorkbench(t *testing.T, h *fakeSSHHost, want string) {
 	t.Helper()
 	marker := plantSSH(t)
 	s := testServer(t)
-	out, err := s.link().Run(t.Context(), "true")
+	out, err := s.guest(t.Context(), "true")
 	if err != nil || string(out) != "ok" {
 		t.Fatalf("Run = %q, %v", out, err)
 	}
@@ -292,7 +292,7 @@ func TestSSHExecutableMissingFailsWithoutRunning(t *testing.T) {
 		t.Fatalf("sshExecutable() = %q, want none", got)
 	}
 	s := testServer(t)
-	if _, err := s.link().Run(t.Context(), "true"); !errors.Is(err, errSSHUnavailable) {
+	if _, err := s.guest(t.Context(), "true"); !errors.Is(err, errSSHUnavailable) {
 		t.Fatalf("Run error = %v, want %v", err, errSSHUnavailable)
 	}
 	t.Cleanup(func() { s.browserClient().close() })

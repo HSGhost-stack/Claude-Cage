@@ -3969,5 +3969,6 @@
   "紫色": "Buluug-guduud",
   "代码": "Koodh",
   "文档": "Dukumentiyo",
-  "实验": "Tijaabo"
+  "实验": "Tijaabo",
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Gal-buugga kaydinta deegaanka ma jiro. Dooro gal ku yaal oo weli jira, ka dibna dib u bilow."
 }

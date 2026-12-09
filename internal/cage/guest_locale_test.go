@@ -17,7 +17,7 @@ func TestGuestEnvGeneratesConfiguredLocaleOrFails(t *testing.T) {
 		t.Skip("bash unavailable")
 	}
 	start := strings.Index(guestEnv, "cage_locale_generated() {")
-	end := strings.Index(guestEnv, "sudo install -d -m 0755 /etc/workbench")
+	end := strings.Index(guestEnv, "printf 'TZ=%s")
 	if start < 0 || end < start {
 		t.Fatal("locale generation block not found in guest-env.sh")
 	}
