@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Check, Globe2, Layers, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Check, Globe2, Layers, Pencil, SlidersHorizontal, Terminal, Trash2 } from "lucide-react";
 import { InlineSelect } from "./inline-select";
 import { useTranslation } from "./interface-language.mjs";
 import "./claude-accounts.css";
@@ -80,13 +80,15 @@ export function useNodeName(proxySources, nodeId, legacy = false) {
 }
 
 // AccountConfigChips are the settings shown while they are folded.
-export function AccountConfigChips({ nodeName, group, onOpen }) {
+export function AccountConfigChips({ nodeName, group, launchArgs, onOpen }) {
   const tr = useTranslation();
-  if (!nodeName && !group) return null;
+  const hasLaunchArgs = Array.isArray(launchArgs) && launchArgs.length > 0;
+  if (!nodeName && !group && !hasLaunchArgs) return null;
   return (
     <div className="claude-config-chips">
       {nodeName && <button type="button" className="claude-config-chip" onClick={onOpen} title={tr("账号出口")}><Globe2 size={12} /><span>{nodeName}</span></button>}
       {group && <button type="button" className="claude-config-chip" onClick={onOpen} title={tr("接续分组")}><Layers size={12} /><span>{group}</span></button>}
+      {hasLaunchArgs && <button type="button" className="claude-config-chip" onClick={onOpen} title={tr("启动参数")}><Terminal size={12} /><span dir="ltr">{launchArgs.join(" ")}</span></button>}
     </div>
   );
 }

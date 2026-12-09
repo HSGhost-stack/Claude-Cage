@@ -13,6 +13,7 @@ import { formatMarketAuthor, localizedPluginText } from "./plugin-i18n.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { DisplaySizeWarning } from "./display-size-warning";
 import { desktopAppPath } from "./plugin-desktop-app";
+import { PluginDesktopAppLaunchSettings } from "./desktop-launch-args";
 import { declaresTools, grantOutcome, lineDiff, marketPermissionChange, permissionChange, settingsOutcome } from "./plugin-review.mjs";
 
 const permissions = {
@@ -1064,7 +1065,11 @@ function Detail({ model, name, onConfirm, onPage }) {
       <nav className="plugin-tabs" role="tablist" aria-label={tr("{0} 的内容", (info.title))}>
         <button type="button" role="tab" aria-selected={tab === "tools"} onClick={() => setTab("tools")}>{tr("工具")}<em>{tools.length}</em></button>
         <button type="button" role="tab" aria-selected={tab === "permissions"} onClick={() => setTab("permissions")}>{plugin ? tr("授权与权限") : tr("权限")}<em>{declared.length}</em></button>
-        {plugin?.settings?.length > 0 && <button type="button" role="tab" aria-selected={tab === "settings"} onClick={() => setTab("settings")}>{tr("设置")}<em>{plugin.settings.length}</em></button>}
+        {((plugin?.settings?.length || 0) > 0 || (plugin?.contributes?.desktop_apps?.length || 0) > 0) && (
+          <button type="button" role="tab" aria-selected={tab === "settings"} onClick={() => setTab("settings")}>
+            {tr("设置")}<em>{(plugin?.settings?.length || 0) + (plugin?.contributes?.desktop_apps?.length || 0)}</em>
+          </button>
+        )}
         {added.length > 0 && <button type="button" role="tab" aria-selected={tab === "contributions"} onClick={() => setTab("contributions")}>{tr("功能")}<em>{added.length}</em></button>}
       </nav>
       <div className="plugin-page-body">
@@ -1072,7 +1077,10 @@ function Detail({ model, name, onConfirm, onPage }) {
           {plugin?.settings?.length > 0 && (
             <PluginSettings key={plugin.name} model={model} plugin={plugin} onConfirm={onConfirm} hidden={tab !== "settings"} />
           )}
-          {tab === "settings" && plugin?.settings?.length ? null
+          {plugin?.contributes?.desktop_apps?.length > 0 && (
+            <PluginDesktopAppLaunchSettings key={`launch:${plugin.name}`} plugin={plugin} hidden={tab !== "settings"} />
+          )}
+          {tab === "settings" && ((plugin?.settings?.length || 0) > 0 || (plugin?.contributes?.desktop_apps?.length || 0) > 0) ? null
           : tab === "contributions" && added.length ? <>
             <p className="plugin-page-lead">{tr("除了提供给 Claude 的工具，插件还会在应用中添加这些内容。")}</p>
             <ul className="plugin-permission-list">

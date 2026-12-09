@@ -85,7 +85,7 @@ func TestSearchToolsWordingAndScrubbing(t *testing.T) {
 	if err != nil || result.IsError {
 		t.Fatalf("call: %v %+v", err, result)
 	}
-	if handler.path != home+"/proj" {
+	if handler.path != filepath.ToSlash(home)+"/proj" {
 		t.Fatalf("placeholder not turned back into a path: %q", handler.path)
 	}
 	data, _ := json.Marshal(result.StructuredContent)

@@ -10,6 +10,7 @@ import { ProjectDialog } from "./project-dialog";
 import { DisplaySizeWarning } from "./display-size-warning";
 import { PluginPageIcon } from "./host-plugins";
 import { desktopAppPath } from "./plugin-desktop-app";
+import { DesktopLaunchArgsForm } from "./desktop-launch-args";
 import { resetDisplaySizeWarning } from "./display-size-warnings.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { localizeBackendMessage } from "./backend-message.mjs";
@@ -314,8 +315,9 @@ function AccountCard({ app, account, index, total, busy, perform, change, proxyS
   const fromDefault = account.source === "default";
   // The default window follows the environment's egress: it is the user's own.
   const egress = Boolean(app.egress) && !fromDefault;
+  const accountLaunch = Boolean(app.desktop) && !fromDefault;
   const nodeName = useNodeName(proxySources, account.proxy_node_id);
-  const marked = Boolean((egress && nodeName) || account.handoff_group);
+  const marked = Boolean((egress && nodeName) || account.handoff_group || (accountLaunch && account.launch_args?.length));
   const update = (fields) => perform(() => change({ app: app.app, action: "update", id: account.id, ...fields }));
   // saving reports whether the change went through, so a form closes only then.
   const saving = (fields) => perform(async () => { await change({ app: app.app, action: "update", id: account.id, ...fields }); return true; }).then((ok) => ok === true);
@@ -344,7 +346,7 @@ function AccountCard({ app, account, index, total, busy, perform, change, proxyS
       />
       <AccountCommand command={app.command && account.name ? commandLine(app, account.name) : ""} />
       <Readings account={account} />
-      {!configOpen && <AccountConfigChips nodeName={egress ? nodeName : ""} group={account.handoff_group} onOpen={() => setConfigOpen(true)} />}
+      {!configOpen && <AccountConfigChips nodeName={egress ? nodeName : ""} group={account.handoff_group} launchArgs={accountLaunch ? account.launch_args : null} onOpen={() => setConfigOpen(true)} />}
       {configOpen && (
         <div className="claude-profile-config">
           <AccountDetails number={account.number} id={account.id} email={account.email} emailLabel={tr("{0} 邮箱", app.title)} />
@@ -352,6 +354,15 @@ function AccountCard({ app, account, index, total, busy, perform, change, proxyS
           {egress && <AccountEgressSelect proxySources={proxySources} nodeId={account.proxy_node_id} displayName={title} busy={busy}
             onChange={(node) => update({ proxy_node_id: node })} />}
           <AccountGroupForm group={account.handoff_group} displayName={title} busy={busy} maxLength={40} onSave={(group) => update({ handoff_group: group })} />
+          {accountLaunch && (
+            <DesktopLaunchArgsForm
+              args={account.launch_args || []}
+              ariaLabel={tr("{0} 的启动参数", title)}
+              hint={tr("仅附加到此账号窗口，修改后需重启该窗口生效。")}
+              busy={busy}
+              onSave={(launch_args) => update({ launch_args })}
+            />
+          )}
         </div>
       )}
       {account.status === "duplicate" && <p className="field-help">{tr("同一订阅只参与一次分配。请在此位置登录另一个账号。")}</p>}
@@ -604,6 +615,22 @@ export function AppAccountsPanel({ appId, store, running, proxySources = [], onC
           <label className="app-account-toggle"><input type="checkbox" checked={Boolean(scheduling.close_exhausted)} disabled={busy}
             onChange={(e) => setScheduling({ close_exhausted: e.target.checked })} />{tr("接续后关闭额度用完的账号窗口")}</label>
           <p className="claude-order-hint">{tr("只在额度读数确认用完时接续；旧读数、服务繁忙和其他错误都不会切换。")}</p>
+          {app.desktop_plugin && app.desktop_app_id && (
+            <div className="app-accounts-launch-args">
+              <DesktopLaunchArgsForm
+                args={app.desktop_launch_args || []}
+                label={tr("自定义启动参数")}
+                ariaLabel={tr("{0} 启动参数", app.title)}
+                hint={tr("启动桌面应用时附加的参数，多个参数用空格分隔，修改后需重启应用窗口生效。")}
+                busy={busy}
+                onSave={(args) => perform(async () => {
+                  await api(`${desktopAppPath(app.desktop_plugin, app.desktop_app_id)}/launch-args`, { args });
+                  await store.load();
+                  setNotice(tr("启动参数已保存，重启应用窗口后生效。"));
+                })}
+              />
+            </div>
+          )}
         </div>
       )}
       {problem && <p className="account-error" role="alert">{problem}</p>}

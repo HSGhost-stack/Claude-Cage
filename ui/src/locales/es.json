@@ -3974,5 +3974,21 @@
   "设备已改名": "Dispositivo renombrado",
   "这台设备在 Tailscale 中的名称已从 {0} 改为 {1}。如果你在 Tailscale 管理后台手动改过名称，以管理后台为准。": "El nombre de este dispositivo en Tailscale cambió de {0} a {1}. Si lo cambiaste manualmente en la consola de administración de Tailscale, prevalece el nombre de la consola.",
   "新名称": "nuevo nombre",
-  "知道了": "Entendido"
+  "知道了": "Entendido",
+  "启动参数": "Argumentos de inicio",
+  "自定义启动参数": "Argumentos de inicio personalizados",
+  "{0} 启动参数": "Argumentos de inicio de {0}",
+  "{0} 的启动参数": "Argumentos de inicio de {0}",
+  "启动参数引号未闭合": "Hay comillas sin cerrar en los argumentos de inicio",
+  "启动桌面应用时附加的参数，多个参数用空格分隔，修改后需重启应用窗口生效。": "Argumentos adicionales al iniciar la aplicación de escritorio, separados por espacios. Reinicia la ventana de la aplicación para aplicar los cambios.",
+  "启动参数已保存，重启应用窗口后生效。": "Argumentos de inicio guardados. Reinicia la ventana de la aplicación para aplicarlos.",
+  "仅附加到此账号窗口，修改后需重启该窗口生效。": "Solo se añade a la ventana de esta cuenta. Reinicia esta ventana para aplicar los cambios.",
+  "默认窗口的启动参数请在应用设置中修改": "Cambia los argumentos de inicio de la ventana predeterminada en los ajustes de la aplicación",
+  "启动参数最多 16 项": "Como máximo 16 argumentos de inicio",
+  "启动参数不能为空": "Un argumento de inicio no puede estar vacío",
+  "单条启动参数过长": "Un argumento de inicio es demasiado largo",
+  "启动参数不能包含控制字符或换行": "Los argumentos de inicio no pueden contener caracteres de control ni saltos de línea",
+  "出于安全限制，调试地址仅允许本机回环（127.0.0.1 / localhost）": "Por seguridad, la dirección de depuración solo permite el bucle local (127.0.0.1 / localhost)",
+  "桌面应用启动参数文件来自更新版本的 Cage，已保留原样，未作修改。请升级 Cage 后再更改": "El archivo de argumentos de inicio de aplicaciones de escritorio proviene de una versión más reciente de Cage y se ha mantenido sin cambios. Actualiza Cage antes de modificarlo",
+  "桌面应用启动参数文件无法识别，已保留原样，未作修改": "No se pudo reconocer el archivo de argumentos de inicio de aplicaciones de escritorio; se ha mantenido sin cambios"
 }

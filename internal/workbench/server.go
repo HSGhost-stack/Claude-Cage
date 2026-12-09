@@ -107,6 +107,7 @@ type Server struct {
 	preferences                                      Preferences
 	jobs                                             jobManager
 	desktopAppOps                                    desktopAppOpManager
+	desktopAppLaunchMu                               sync.Mutex
 	desktopAppOpRunner                               func(context.Context, desktopAppTarget, string) error
 	desktopOnboardingUntil                           time.Time
 	desktopOnboardingReleased                        bool
