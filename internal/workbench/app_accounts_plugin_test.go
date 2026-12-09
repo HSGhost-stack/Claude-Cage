@@ -981,3 +981,77 @@ func TestAppQuotaReportedReplacesWindows(t *testing.T) {
 		t.Fatalf("reported: %+v", a.Windows)
 	}
 }
+
+// While an account's window is open, its quota is read in the background,
+// at most once a minute, whether or not the accounts panel is on screen. A
+// closed window is never read; the default window is read only while open.
+func TestRunningAppAccountsAreReadInTheBackground(t *testing.T) {
+	f := newAppAccountsFixture(t, false)
+	s := f.s
+	running := f.post(t, `{"app":"example","action":"add"}`, 200)["id"].(string)
+	<-f.ran
+	closed := f.post(t, `{"app":"example","action":"add"}`, 200)["id"].(string)
+	<-f.ran
+	now := time.Now().Unix()
+	reading := func(email string, left float64) map[string]any {
+		return map[string]any{"identity": map[string]any{"logged_in": true, "email": email},
+			"quota": map[string]any{"status": "reported", "scope": "m", "windows": []any{
+				map[string]any{"key": "m", "kind": "model", "remaining_percent": left, "resets_at": now + 3600, "observed_at": now}}}}
+	}
+	f.answer(t, map[string]any{running: reading("run@example.com", 40), closed: reading("closed@example.com", 90),
+		appDefaultID: reading("me@example.com", 70)})
+	instance := appAccountInstance("example-app", "example", running)
+	defaultUnit := "desktop-" + desktopAppInstance("example-app", "example") + ".service"
+	units := map[string]bool{"desktop-" + instance + ".service": true}
+	s.appAccounts.units = func(context.Context) (map[string]bool, error) { return units, nil }
+
+	s.refreshRunningApps(context.Background(), s.pluginApps(), time.Now())
+	accountsRead := func() map[string]int {
+		read := map[string]int{}
+		for _, call := range f.calls(t) {
+			if call["tool"] == "account_quota" {
+				read[call["account"].(map[string]any)["id"].(string)]++
+			}
+		}
+		return read
+	}
+	if read := accountsRead(); read[running] != 1 || read[closed] != 0 || read[""] != 0 || read[appDefaultID] != 0 {
+		t.Fatalf("first pass read: %v", read)
+	}
+	entry := f.list(t)["example"]
+	for _, a := range entry.Accounts {
+		switch a.ID {
+		case running:
+			if a.Email != "run@example.com" || len(a.Windows) != 1 || a.Windows[0].Remaining != 40 {
+				t.Fatalf("running account not recorded: %+v", a)
+			}
+		case closed:
+			if a.Status == "ready" || len(a.Windows) != 0 {
+				t.Fatalf("closed account was read: %+v", a)
+			}
+		}
+	}
+	// Within the minute nothing is read again.
+	s.refreshRunningApps(context.Background(), s.pluginApps(), time.Now())
+	if read := accountsRead(); read[running] != 1 {
+		t.Fatalf("read again within a minute: %v", read)
+	}
+	// The default window, once open, is read too, as the panel shows it.
+	units[defaultUnit] = true
+	s.appAccounts.refreshed = nil
+	s.refreshRunningApps(context.Background(), s.pluginApps(), time.Now())
+	if d := f.list(t)["example"].Default; d == nil || d.Email != "me@example.com" || len(d.Windows) != 1 || d.Windows[0].Remaining != 70 {
+		t.Fatalf("default window not read: %+v", d)
+	}
+	if read := accountsRead(); read[closed] != 0 {
+		t.Fatalf("closed account read: %v", read)
+	}
+	// A failed look at the environment reads nothing.
+	s.appAccounts.units = func(context.Context) (map[string]bool, error) { return nil, os.ErrDeadlineExceeded }
+	s.appAccounts.refreshed = nil
+	before := len(f.calls(t))
+	s.refreshRunningApps(context.Background(), s.pluginApps(), time.Now())
+	if after := len(f.calls(t)); after != before {
+		t.Fatalf("read without knowing what runs: %d calls", after-before)
+	}
+}

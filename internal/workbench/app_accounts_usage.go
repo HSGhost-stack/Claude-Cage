@@ -237,8 +237,9 @@ func (s *Server) noteAppReading(app, id string, identity appIdentity, reading ap
 	})
 }
 
-// startAppAccountMonitor watches the running accounts of plugin apps and
-// moves their work on when, and only when, an account is confirmed used up.
+// startAppAccountMonitor watches the running accounts of plugin apps: it
+// keeps their readings current and moves their work on when, and only when,
+// an account is confirmed used up.
 func (s *Server) startAppAccountMonitor() {
 	s.appAccounts.monitor.Do(func() {
 		// Counted with the other monitors, so closing the workbench waits
@@ -264,14 +265,68 @@ func (s *Server) startAppAccountMonitor() {
 				if !s.vmRunning() {
 					continue
 				}
-				for _, p := range s.pluginApps() {
+				apps := s.pluginApps()
+				for _, p := range apps {
 					if p.problem == "" && p.desktop != nil {
 						s.checkAppContinuation(ctx, p, time.Now())
 					}
 				}
+				// After the continuation check, which takes its own fresh
+				// readings: the accounts it did not read are read here.
+				s.refreshRunningApps(ctx, apps, time.Now())
 			}
 		}()
 	})
+}
+
+// refreshRunningApps reads the quota of every account whose window is open,
+// the default window's included, at most once a minute each. Without it an
+// account is read only while the accounts panel is on screen, so the user
+// working in the app's own window sees readings from whenever the panel was
+// last open. A window that is still starting reads as unavailable, which
+// keeps the last reading; the next minute reads it again.
+func (s *Server) refreshRunningApps(ctx context.Context, apps []pluginApp, now time.Time) {
+	var wanted []pluginApp
+	for _, p := range apps {
+		if p.problem == "" && p.desktop != nil && p.app.Quota != nil {
+			wanted = append(wanted, p)
+		}
+	}
+	if len(wanted) == 0 {
+		return
+	}
+	// One look at the environment for every app.
+	units, err := s.activeDesktopUnits(ctx)
+	if err != nil {
+		return
+	}
+	for _, p := range wanted {
+		s.refreshRunningAppAccounts(ctx, p, units, now)
+	}
+}
+
+func (s *Server) refreshRunningAppAccounts(ctx context.Context, p pluginApp, units map[string]bool, now time.Time) {
+	s.appAccounts.mu.Lock()
+	list, err := s.loadAppAccounts(p.app.App)
+	s.appAccounts.mu.Unlock()
+	if err != nil || list.newer {
+		return
+	}
+	// The default window, and with it the account it joined as.
+	if units["desktop-"+p.desktop.id+".service"] && s.takeRefresh(p.app.App, appDefaultID, now) {
+		_ = s.refreshAppDefault(ctx, p, now)
+	}
+	for _, a := range list.Accounts {
+		if a.isDefault() || !units["desktop-"+appAccountInstanceOf(p, a)+".service"] || !s.takeRefresh(p.app.App, a.ID, now) {
+			continue
+		}
+		identity, reading, err := s.readAppAccount(ctx, p, a.ID, now)
+		if err != nil {
+			diagnostics.Log("warn", "app-accounts", p.app.App+": "+err.Error())
+			continue
+		}
+		_ = s.noteAppReading(p.app.App, a.ID, identity, reading, now)
+	}
 }
 
 // activeDesktopUnits are the desktop units running in the environment.
