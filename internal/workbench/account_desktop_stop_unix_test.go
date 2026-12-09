@@ -268,7 +268,7 @@ func runStopDefaultDesktop(t *testing.T, state string) error {
 	for name, body := range map[string]string{
 		"sudo": "#!/bin/sh\nexec \"$@\"\n",
 		"systemctl": "#!/bin/sh\ncase \"$1:$SERVICE_STATE\" in\n" +
-			"stop:missing) echo 'Unit cage-claude-desktop.service not loaded.' >&2; exit 5 ;;\n" +
+			"stop:missing) echo 'Unit desktop-session.service not loaded.' >&2; exit 5 ;;\n" +
 			"stop:stuck) exit 1 ;;\nstop:*) exit 0 ;;\n" +
 			"cat:missing) exit 1 ;;\ncat:*) exit 0 ;;\nesac\n",
 	} {

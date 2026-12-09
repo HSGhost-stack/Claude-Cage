@@ -58,14 +58,25 @@ class AppAccountTests(unittest.TestCase):
         return helper.prepare({"app": "example", "id": account, "shared": [{"path": p, "kind": k} for p, k in shared], "passthrough": list(passthrough)})
 
     def account_home(self, account=ACCOUNT):
-        return self.home / ".local/share/cage/apps/example/accounts" / account / "home"
+        return self.home / ".local/share/workbench/apps/example/accounts" / account / "home"
+
+    def test_data_stays_under_the_former_name_until_the_update_moves_it(self):
+        former = self.home / ".local/share/cage"
+        (former / "apps/example").mkdir(parents=True)
+        self.assertEqual(helper.apps_root("example"), former / "apps/example")
+        # Once the update has relocated it, the current name is used even
+        # though the former one remains as a link to it.
+        current = self.home / ".local/share/workbench"
+        former.rename(current)
+        former.symlink_to("workbench")
+        self.assertEqual(helper.apps_root("example"), current / "apps/example")
 
     def test_new_home_links_what_exists_and_leaves_the_real_home_alone(self):
         (self.home / ".gitconfig").write_text("[user]\n")
         (self.home / ".example").mkdir()
         (self.home / ".example/RULES.md").write_text("rules\n")
         (self.home / ".example/sign-in.json").write_text("default account\n")
-        before = tree(self.home, ".local/share/cage")
+        before = tree(self.home, ".local/share/workbench")
         result = self.prepare(shared=[("~/.example/RULES.md", "file"), ("~/.example/extensions", "dir")])
         home = self.account_home()
         self.assertEqual(result["home"], str(home))
@@ -77,7 +88,7 @@ class AppAccountTests(unittest.TestCase):
         self.assertTrue((home / ".local/share/keyrings").is_dir())
         # The default instance's sign-in is not the account's.
         self.assertFalse(os.path.lexists(home / ".example/sign-in.json"))
-        after = tree(self.home, ".local/share/cage")
+        after = tree(self.home, ".local/share/workbench")
         # Only the shared folder nobody had yet was made, in the real home.
         new = {k: v for k, v in after.items() if k not in before and k not in (".local", ".local/share")}
         self.assertEqual(new, {".example/extensions": "dir"})
@@ -119,7 +130,7 @@ class AppAccountTests(unittest.TestCase):
         self.assertEqual(self.prepare(shared=[("~/.example/RULES.md", "file")])["notices"], [])
         self.assertEqual((self.home / ".example/RULES.md").read_text(), "edited in the account\n")
         self.assertTrue(local.is_symlink())
-        backups = list((self.home / ".local/share/cage/apps/example/shared/backups/shared").iterdir())
+        backups = list((self.home / ".local/share/workbench/apps/example/shared/backups/shared").iterdir())
         self.assertEqual([b.read_text() for b in backups], ["first\n"])
         # If the shared copy changed too, neither edit is lost.
         local.unlink()
@@ -157,7 +168,7 @@ class AppAccountTests(unittest.TestCase):
         self.assertEqual((self.home / ".ssh/config").read_text(), "Host *\n")
 
     def test_backups_are_bounded(self):
-        prefix = self.home / ".local/share/cage/apps/example/shared/backups" / ACCOUNT / ".example%RULES.md"
+        prefix = self.home / ".local/share/workbench/apps/example/shared/backups" / ACCOUNT / ".example%RULES.md"
         prefix.parent.mkdir(parents=True)
         now = time.time()
         old = int((now - helper.BACKUP_MAX_AGE - 60) * 1e9)
@@ -183,7 +194,7 @@ class AppAccountTests(unittest.TestCase):
         for case in bad:
             with self.subTest(case=case), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
                 helper.prepare(case)
-        self.assertFalse((self.home / ".local/share/cage/apps/example/accounts").exists())
+        self.assertFalse((self.home / ".local/share/workbench/apps/example/accounts").exists())
 
     def test_remove_keeps_the_home_aside_for_a_while(self):
         self.prepare()

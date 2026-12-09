@@ -303,7 +303,7 @@ func appAccountInstanceOf(p pluginApp, a appAccountRecord) string {
 // appAccountHome is an account's home folder in the environment, in the
 // form linuxTemplate renders.
 func appAccountHome(app, account string) string {
-	return "/home/cage/.local/share/cage/apps/" + app + "/accounts/" + account + "/home"
+	return "/home/cage/.local/share/workbench/apps/" + app + "/accounts/" + account + "/home"
 }
 
 // resolveAppAccount finds an account by ID, number, command name, then

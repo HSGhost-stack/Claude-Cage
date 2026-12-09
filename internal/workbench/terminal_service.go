@@ -758,14 +758,14 @@ func managedClaudeTerminalScript(workspace, command, accountID, subject string, 
 		// data under the former one until the update moves it.
 		env += `account_data="$HOME/.local/share/workbench"; if [ ! -e "$account_data" ] && [ ! -L "$account_data" ] && [ -d "$HOME/.local/share/cage" ]; then account_data="$HOME/.local/share/cage"; fi; export CLAUDE_CONFIG_DIR="$account_data/claude-accounts/$ACCOUNT_PROFILE_ID/config"; unset account_data; `
 	}
-	env += `export PATH="/usr/local/lib/cage-claude-bin:$PATH"; `
-	body := env + `eval "$CAGE_TERMINAL_COMMAND"; unset CAGE_TERMINAL_COMMAND; exec bash -i`
-	return terminalEnvironment(workspace, terminalID) + "CAGE_TERMINAL_COMMAND=" +
+	env += `export PATH="/usr/local/libexec/claude-wrapper:$PATH"; `
+	body := env + `eval "$TERMINAL_COMMAND"; unset TERMINAL_COMMAND; exec bash -i`
+	return terminalEnvironment(workspace, terminalID) + "TERMINAL_COMMAND=" +
 		shellescape.Quote(command) + " bash -lic " + shellescape.Quote(body)
 }
 
 func terminalEnvironment(workspace, terminalID string) string {
-	prefix := "cd " + shellescape.Quote(workspace) + " && exec env TERM=xterm-256color COLORTERM=truecolor CAGE_WORKBENCH=1 "
+	prefix := "cd " + shellescape.Quote(workspace) + " && exec env TERM=xterm-256color COLORTERM=truecolor WORKBENCH_TERMINAL=1 "
 	if terminalID != "" {
 		// This shell starts a new PTY with its own host-registered identifier.
 		prefix += "TERM_SESSION_ID=" + shellescape.Quote(terminalID) + " "

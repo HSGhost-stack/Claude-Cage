@@ -37,7 +37,7 @@ class DeclaredClientTests(unittest.TestCase):
         self.home = Path(temporary.name).resolve()
 
     def account(self, app, account):
-        home = self.home / ".local/share/cage/apps" / app / "accounts" / account / "home"
+        home = self.home / ".local/share/workbench/apps" / app / "accounts" / account / "home"
         home.mkdir(parents=True)
         return home
 

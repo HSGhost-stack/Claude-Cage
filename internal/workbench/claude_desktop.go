@@ -22,7 +22,7 @@ import (
 
 // The unit is written the first time Desktop opens. An environment that has
 // never opened it has nothing to stop, which must not fail an update (#1476).
-const stopDefaultDesktop = "if systemctl cat cage-claude-desktop.service >/dev/null 2>&1; then sudo systemctl stop cage-claude-desktop.service; fi"
+const stopDefaultDesktop = "if systemctl cat desktop-session.service >/dev/null 2>&1; then sudo systemctl stop desktop-session.service; fi"
 
 type claudeDesktopTestHooks struct {
 	inspect      func(context.Context) (map[string]desktopObservation, error)

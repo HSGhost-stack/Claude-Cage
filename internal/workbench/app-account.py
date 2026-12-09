@@ -2,7 +2,7 @@
 """Home folders of the accounts of plugin applications, in the environment.
 
 Each account of an application a plugin describes runs with a home folder of
-its own, ~/.local/share/cage/apps/<app>/accounts/<id>/home, so its sign-in,
+its own, ~/.local/share/workbench/apps/<app>/accounts/<id>/home, so its sign-in,
 keyring and data stay apart. A few paths are linked to the real home: the
 user's own files (passthrough) and the application's shared copy (shared),
 which is the one the application's default instance uses. The default
@@ -32,7 +32,7 @@ from pathlib import Path
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 ACCOUNT = re.compile(r"^[0-9a-f]{24}$")
 PROTECTED = (
-    ".local/share/cage", ".local/share/desktop-profiles", ".local/share/desktop-apps",
+    ".local/share/workbench", ".local/share/cage", ".local/share/desktop-profiles", ".local/share/desktop-apps",
     ".local/share/keyrings", ".local/share/mcp-relay", ".local/share/plugins",
     ".local/share/plugin-drafts", ".config/mcp-relay", ".config/Claude", ".claude", ".claude.json",
 )
@@ -64,8 +64,16 @@ def relative(value):
     return rel
 
 
+def data_root():
+    # Environments whose components predate the current names keep the data
+    # under the former one until their next update moves it.
+    current = Path.home() / ".local/share/workbench"
+    former = Path.home() / ".local/share/cage"
+    return former if not os.path.lexists(current) and former.is_dir() else current
+
+
 def apps_root(app):
-    return Path.home() / ".local/share/cage/apps" / app
+    return data_root() / "apps" / app
 
 
 def linked(path):

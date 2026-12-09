@@ -364,7 +364,7 @@ func TestPluginAppAccountHomeLeavesTheRealHomeAlone(t *testing.T) {
 	if err := f.s.prepareAppAccountHome(context.Background(), p, id); err != nil {
 		t.Fatal(err)
 	}
-	home := filepath.Join(f.home, ".local/share/cage/apps/example/accounts", id, "home")
+	home := filepath.Join(f.home, ".local/share/workbench/apps/example/accounts", id, "home")
 	if target, _ := os.Readlink(filepath.Join(home, ".example/RULES.md")); target != filepath.Join(real, "RULES.md") {
 		t.Fatalf("shared link: %q", target)
 	}
@@ -455,8 +455,8 @@ func TestPluginAppTerminalCommand(t *testing.T) {
 	f := newAppAccountsFixture(t, false)
 	s := f.s
 	p, _ := s.pluginApp("excli")
-	script := appAccountTerminalScript(p, "/home/u/.local/share/cage/apps/excli/accounts/"+strings.Repeat("a", 24)+"/home", "/e/Project/demo", nil)
-	for _, want := range []string{"HOME=/home/u/.local/share/cage/apps/excli/accounts/", "-u XDG_CONFIG_HOME", "excli --color", "cd -- /e/Project/demo"} {
+	script := appAccountTerminalScript(p, "/home/u/.local/share/workbench/apps/excli/accounts/"+strings.Repeat("a", 24)+"/home", "/e/Project/demo", nil)
+	for _, want := range []string{"HOME=/home/u/.local/share/workbench/apps/excli/accounts/", "-u XDG_CONFIG_HOME", "excli --color", "cd -- /e/Project/demo"} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("script lacks %q: %s", want, script)
 		}
@@ -544,7 +544,7 @@ func TestAppDesktopScriptChecksTheAccountHome(t *testing.T) {
 	}
 	home := t.TempDir()
 	id, installed := strings.Repeat("a", 24), strings.Repeat("b", 24)
-	good := filepath.Join(home, ".local/share/cage/apps/example/accounts", strings.Repeat("c", 24), "home")
+	good := filepath.Join(home, ".local/share/workbench/apps/example/accounts", strings.Repeat("c", 24), "home")
 	if err := os.MkdirAll(good, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -556,7 +556,7 @@ func TestAppDesktopScriptChecksTheAccountHome(t *testing.T) {
 	}
 	for _, bad := range [][]string{
 		{installed, filepath.Join(home, "elsewhere"), ""},
-		{installed, filepath.Join(home, ".local/share/cage/apps/example/accounts/x/home"), ""},
+		{installed, filepath.Join(home, ".local/share/workbench/apps/example/accounts/x/home"), ""},
 		{installed, good + "/../../" + strings.Repeat("c", 24) + "/home", ""},
 		{"not-an-id", good, ""},
 		{installed, good, "not base64!"},
@@ -589,7 +589,7 @@ func TestDeclaredSearchClientsReachEveryHome(t *testing.T) {
 		t.Skip("the configuration program runs in the Linux environment")
 	}
 	home := t.TempDir()
-	account := filepath.Join(home, ".local/share/cage/apps/example/accounts", strings.Repeat("a", 24), "home")
+	account := filepath.Join(home, ".local/share/workbench/apps/example/accounts", strings.Repeat("a", 24), "home")
 	if err := os.MkdirAll(account, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -833,7 +833,7 @@ func TestAppDesktopScriptNeedsTheAccountNetwork(t *testing.T) {
 	}
 	home := t.TempDir()
 	id, installed, account := strings.Repeat("a", 24), strings.Repeat("b", 24), strings.Repeat("c", 24)
-	good := filepath.Join(home, ".local/share/cage/apps/example/accounts", account, "home")
+	good := filepath.Join(home, ".local/share/workbench/apps/example/accounts", account, "home")
 	if err := os.MkdirAll(good, 0o700); err != nil {
 		t.Fatal(err)
 	}

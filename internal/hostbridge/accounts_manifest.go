@@ -187,7 +187,7 @@ var DefaultPassthrough = []string{"~/.gitconfig", "~/.config/git", "~/.ssh"}
 // protectedHomePaths are Cage's own and Claude's, and the keyring: an
 // account's home never shares them, nor a folder holding them.
 var protectedHomePaths = []string{
-	".local/share/cage", ".local/share/desktop-profiles", ".local/share/desktop-apps",
+	".local/share/workbench", ".local/share/cage", ".local/share/desktop-profiles", ".local/share/desktop-apps",
 	".local/share/keyrings", ".local/share/mcp-relay", ".local/share/plugins",
 	".local/share/plugin-drafts", ".config/mcp-relay", ".config/Claude",
 	".claude", ".claude.json",

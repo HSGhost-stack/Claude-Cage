@@ -17,7 +17,7 @@ account_home=${4:-}
 launch=${5:-}
 [[ $id =~ ^[0-9a-f]{24}$ && $installed =~ ^[0-9a-f]{24}$ ]]
 if [[ -n $account_home ]]; then
-  [[ $account_home =~ ^"$HOME"/\.local/share/cage/apps/[a-z0-9-]+/accounts/[0-9a-f]{24}/home$ && $launch =~ ^[A-Za-z0-9+/=]*$ ]]
+  [[ $account_home =~ ^"$HOME"/\.local/share/workbench/apps/[a-z0-9-]+/accounts/[0-9a-f]{24}/home$ && $launch =~ ^[A-Za-z0-9+/=]*$ ]]
   test -d "$account_home" && ! test -L "$account_home" || { echo '账号目录缺失' >&2; exit 1; }
 fi
 # An account with an egress node (CAGE_APP_NETWORK names the account) runs in
@@ -114,7 +114,7 @@ mkdir -p "$XDG_RUNTIME_DIR/bin"
   if [[ $route =~ ^[0-9a-f]{24}$ ]]; then
     printf '  https://*) exec %q "$1" ;;\n' "/usr/local/lib/account-routes/$route/open"
   fi
-  printf '  http://*|https://*|about:blank) exec /usr/local/bin/cage-open "$1" ;;\n'
+  printf '  http://*|https://*|about:blank) exec /usr/local/bin/xdg-open "$1" ;;\n'
   for scheme in "${schemes[@]}"; do
     [[ $scheme =~ ^[a-z][a-z0-9+.-]*$ ]] || continue
     printf '  %s:*) exec %q "$1" ;;\n' "$scheme" "${command[0]}"

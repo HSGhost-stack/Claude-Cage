@@ -42,7 +42,7 @@ RESERVED_COMMANDS = {
 }
 DEFAULT_PASSTHROUGH = ("~/.gitconfig", "~/.config/git", "~/.ssh")
 PROTECTED_HOME_PATHS = (
-    ".local/share/cage", ".local/share/desktop-profiles", ".local/share/desktop-apps",
+    ".local/share/workbench", ".local/share/cage", ".local/share/desktop-profiles", ".local/share/desktop-apps",
     ".local/share/keyrings", ".local/share/mcp-relay", ".local/share/plugins",
     ".local/share/plugin-drafts", ".config/mcp-relay", ".config/Claude", ".claude", ".claude.json",
 )

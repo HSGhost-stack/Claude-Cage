@@ -23,7 +23,7 @@ func TestAttachRetriesTransientSSHWithCurrentManifest(t *testing.T) {
 	var attempts atomic.Int32
 	home := t.TempDir()
 	mobileTestSSHRewrite(t, s, home, []string{"HOME=" + home, "PATH=/usr/bin:/bin"}, func(command string) string {
-		if !strings.Contains(command, "/etc/claude-cage/components.updating") {
+		if !strings.Contains(command, "/etc/workbench/components.updating") {
 			return ":"
 		}
 		if attempts.Add(1) == 1 {

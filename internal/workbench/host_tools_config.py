@@ -43,7 +43,7 @@
 # instructions file, and optionally one setting that turns its own search
 # tool off. DeclaredClient registers the server and keeps a managed block
 # in the instructions, in the real home and every account's home
-# (~/.local/share/cage/apps/<app>/accounts/<id>/home). Such a client has no
+# (~/.local/share/workbench/apps/<app>/accounts/<id>/home). Such a client has no
 # hook, so routing rests on the instructions and that setting.
 import json
 import os
@@ -397,7 +397,7 @@ class ClaudeCode(Adapter):
 
     def profile_files(self, home):
         files = [home / ".claude.json"]
-        accounts = home / ".local/share/cage/claude-accounts"
+        accounts = data_root(home) / "claude-accounts"
         files += [d / ".claude.json" for d in sorted(accounts.glob("*/config")) if d.is_dir()]
         desktops = home / ".local/share/desktop-profiles"
         files += [d / ".claude.json" for d in sorted(desktops.glob("*/code")) if d.is_dir()]
@@ -472,7 +472,7 @@ CLIENT_BACKUPS = 5
 BLOCK_BEGIN = "<!-- project-search: kept by the workbench, edits here are replaced -->"
 BLOCK_END = "<!-- /project-search -->"
 PROTECTED = (
-    ".local/share/cage", ".local/share/desktop-profiles", ".local/share/desktop-apps",
+    ".local/share/workbench", ".local/share/cage", ".local/share/desktop-profiles", ".local/share/desktop-apps",
     ".local/share/keyrings", ".local/share/mcp-relay", ".local/share/plugins",
     ".local/share/plugin-drafts", ".config/mcp-relay", ".config/Claude", ".claude", ".claude.json",
 )
@@ -547,7 +547,7 @@ def desktop_installed(value):
 def client_homes(home, app):
     """The real home and the home of every account of the app."""
     homes = [home]
-    accounts = home / ".local/share/cage/apps" / app / "accounts"
+    accounts = data_root(home) / "apps" / app / "accounts"
     if accounts.is_dir():
         homes += [d for d in sorted(accounts.glob("*/home")) if d.is_dir() and not d.is_symlink()]
     return homes

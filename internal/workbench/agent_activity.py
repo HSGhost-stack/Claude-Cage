@@ -98,7 +98,10 @@ def claude_task(registry, path, now):
 
 
 def observe_claude(home, snapshot, now):
-    accounts = home / ".local/share/cage/claude-accounts"
+    root = home / ".local/share/workbench"
+    if not os.path.lexists(root) and (home / ".local/share/cage").is_dir():
+        root = home / ".local/share/cage"
+    accounts = root / "claude-accounts"
     registries = {(home / ".claude/sessions").resolve()}
     registries.update(path.resolve() for path in accounts.glob("*/config/sessions"))
     registered = set()
