@@ -14,6 +14,8 @@ import { localizeBackendMessage } from "./backend-message.mjs";
 import { DisplaySizeWarning } from "./display-size-warning";
 import { desktopAppPath } from "./plugin-desktop-app";
 import { PluginDesktopAppLaunchSettings } from "./desktop-launch-args";
+import { claudeComponentTexts } from "./claude-components-state.mjs";
+import { ClaudeComponentPage, RemovedClaudeComponents, claudeComponentEntries } from "./claude-components";
 import { declaresTools, grantOutcome, lineDiff, marketPermissionChange, permissionChange, settingsOutcome } from "./plugin-review.mjs";
 
 const permissions = {
@@ -26,6 +28,7 @@ const permissions = {
 const builtIn = {
   commands: { title: "命令", description: "在已打开的项目文件夹中运行命令，较长的命令可在后台运行并稍后读取结果。" },
   search: { title: "项目搜索", description: "在已共享的项目里按内容或文件名搜索，直接在这台电脑上运行，比在环境里递归搜索快得多。" },
+  ...claudeComponentTexts,
 };
 const toolNotes = {
   run_command: "在项目文件夹中运行一条命令",
@@ -311,7 +314,7 @@ export function pluginEntries(model) {
   const available = [...offers.values()].filter(item => !names.has(item.name) && !item.installed && !item.installed_version)
     .map(item => ({ name: item.name, offer: item, source: item.source,
       icon: item.icon && item.source === "market" ? runtimeURL(`/host-tools/icon?name=${encodeURIComponent(item.name)}&market=1`) : "" }));
-  return { installed, available };
+  return claudeComponentEntries({ installed, available }, model);
 }
 
 function entryInfo(entry, view) {
@@ -320,7 +323,8 @@ function entryInfo(entry, view) {
   const plugin = entry.plugin;
   let state = { tone: "", label: "可安装" };
   if (plugin) {
-    state = plugin.problem && !plugin.needs_settings ? { tone: "problem", label: "无法使用" }
+    state = plugin.component ? { tone: "online", label: "已安装" }
+      : plugin.problem && !plugin.needs_settings ? { tone: "problem", label: "无法使用" }
       : plugin.enabled === false ? { tone: "off", label: "已停用" }
       : !plugin.supported ? { tone: "problem", label: unsupportedLabel(plugin) }
       : plugin.needs_settings ? { tone: "waiting", label: "需要配置" }
@@ -394,6 +398,7 @@ function StateChip({ state }) {
 
 // installPlugin asks before third-party code from the market is installed.
 async function installPlugin(model, entry, onConfirm) {
+  if (entry.component) return model.components.install(entry.name);
   const offer = entry.offer;
   const replace = Boolean(entry.plugin);
   const changed = replace ? marketPermissionChange(entry.plugin.permissions, offer.permissions) : { added: [], removed: [] };
@@ -652,6 +657,9 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
             onSelect={() => onPage({ kind: "plugin", name: entry.name })} onInstall={() => installPlugin(model, entry, onConfirm)} />)}
           {!shown.length && <p className="plugin-sidebar-hint">{query ? tr("没有匹配的插件") : tr("还没有安装插件")}</p>}
         </SidebarSection>}
+        {view && <RemovedClaudeComponents entries={available} Section={SidebarSection} render={entry => <PluginRow key={entry.name} entry={entry} view={view}
+          busy={busy || model.components?.busy} selected={page?.kind === "plugin" && page.name === entry.name}
+          onSelect={() => onPage({ kind: "plugin", name: entry.name })} onInstall={() => installPlugin(model, entry, onConfirm)} />} />}
       </div>
       {error && view && <p className="plugin-sidebar-error" role="alert">{localizeBackendMessage(error, tr)}</p>}
     </aside>
@@ -966,6 +974,7 @@ function Detail({ model, name, onConfirm, onPage }) {
       <button type="button" onClick={() => onPage({ kind: "settings" })}>{tr("前往插件设置")}</button>
     </div>
   );
+  if (entry.component) return <ClaudeComponentPage entry={entry} model={model} onConfirm={onConfirm} />;
   const info = entryInfo(entry, view);
   const plugin = entry.plugin, offer = entry.offer;
   const tools = plugin?.tools || [];

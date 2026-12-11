@@ -41,7 +41,7 @@ func canSwitchClaudeRecord(record *mobileRecord) bool {
 func switchCandidates(list claudeAccountList, record *mobileRecord) []claudeSwitchOption {
 	options := []claudeSwitchOption{}
 	source := list.find(record.Account.ID)
-	if source == nil || source.HandoffGroup == "" || !validClaudeGuestID(record.Account.GuestID) || claudeIdentityHash(source.Email, source.Organization) != record.Account.Subject {
+	if list.parked || source == nil || source.HandoffGroup == "" || !validClaudeGuestID(record.Account.GuestID) || claudeIdentityHash(source.Email, source.Organization) != record.Account.Subject {
 		return options
 	}
 	for _, a := range list.Accounts {

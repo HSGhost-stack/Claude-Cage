@@ -65,6 +65,7 @@ import {
 } from "./account-desktop-state.mjs";
 import { ClaudeDesktop } from "./claude-desktop";
 import { ClaudeAccountsPanel, useClaudeAccounts } from "./claude-accounts";
+import { claudeComponentShown, useClaudeComponents, withClaudeComponents } from "./claude-components";
 import { AccountProvider, AccountGate, useAccount } from "./account";
 import { BrowserHeader, BrowserTabRail, TerminalHeader, ExpandSidebar, ExpandPane } from "./pane-headers";
 import { useDownloadNotifications, useDesktopFiles } from "./browser-downloads";
@@ -391,7 +392,8 @@ function App() {
   const remotePluginsSupported = isRemoteClient() && Boolean(currentClient.connection?.manifest?.capabilities?.remote_plugins);
   const pluginsAvailable = Boolean(status?.local_vm_storage) || remotePluginsSupported;
   // The plugin list stays current, slowly, so plugin pages can sit in the main sidebar.
-  const hostPlugins = useHostPlugins(pluginsAvailable && (pluginSidebar || managementPage === "plugins" ? true : "light"));
+  const claudeComponents = useClaudeComponents(`${Boolean(status)}:${Boolean(status?.vm_running)}:${pluginSidebar}`, () => { void claudeProfiles.load(); });
+  const hostPlugins = withClaudeComponents(useHostPlugins(pluginsAvailable && (pluginSidebar || managementPage === "plugins" ? true : "light")), claudeComponents);
   const pages = pluginPages(hostPlugins);
   const openPage = pages.find(page => page.key === pluginView);
   const pluginDesktopOpen = managementPage === "plugin-view" && openPage?.kind === "desktop-app";
@@ -2185,6 +2187,8 @@ function App() {
           <WorkspaceSidebar
             onClaudeAccounts={() => setManagementPage("claude-accounts")}
             claudeAccountsOpen={managementPage === "claude-accounts"}
+            claudeDesktopHidden={!claudeComponentShown(claudeComponents, "claude-desktop")}
+            claudeAccountsHidden={!claudeComponentShown(claudeComponents, "claude-accounts")}
             appAccounts={{ apps: appAccounts.plugins, pages, selected: managementPage === "app-accounts" ? appAccountsApp : "",
               onOpen: (app) => { setAppAccountsApp(app); setManagementPage("app-accounts"); },
               desktop: {
@@ -2411,7 +2415,6 @@ function App() {
               refreshSignal={defaultDesktopSignal}
               autoStart={!defaultDesktopStopped}
               onRunningChange={handleDefaultDesktopRunning}
-              onConfirm={confirm}
             />}
             {status.environment_update_required && !busy && (
               <div className="environment-update-banner" role="status">

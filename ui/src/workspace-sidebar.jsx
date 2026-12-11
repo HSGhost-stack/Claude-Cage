@@ -269,6 +269,8 @@ export function WorkspaceSidebar({
   plugins,
   onClaudeAccounts,
   claudeAccountsOpen,
+  claudeDesktopHidden = false,
+  claudeAccountsHidden = false,
   appAccounts,
   onClaudeWeb,
   onClaudeDesktop,
@@ -404,7 +406,7 @@ export function WorkspaceSidebar({
             <img src={claudeLogo} width="18" height="18" alt="" />
           </button>
         </div>
-        {accountDesktops ? (
+        {claudeDesktopHidden ? null : accountDesktops ? (
           <DesktopList
             model={accountDesktops}
             disabled={!running || busy}
@@ -442,10 +444,10 @@ export function WorkspaceSidebar({
             )}
           </div>
         )}
-        <button className={`sidebar-link ${claudeAccountsOpen ? "selected" : ""}`} onClick={onClaudeAccounts}
+        {!claudeAccountsHidden && <button className={`sidebar-link ${claudeAccountsOpen ? "selected" : ""}`} onClick={onClaudeAccounts}
           aria-current={claudeAccountsOpen ? "page" : undefined}>
           <UsersRound size={17} />{tr("Claude 账号管理")}
-        </button>
+        </button>}
         {appAccounts?.apps?.length > 0 && <AppAccountsNav apps={appAccounts.apps} pages={appAccounts.pages} selected={appAccounts.selected}
           onOpen={appAccounts.onOpen} desktop={appAccounts.desktop} />}
         {(plugins || onTailscale) && (

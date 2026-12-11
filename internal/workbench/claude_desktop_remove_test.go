@@ -191,29 +191,6 @@ func TestClaudeDesktopRemoveScriptStopsWhenItCannotFinish(t *testing.T) {
 	}
 }
 
-func TestClaudeDesktopRemoveControlBoundary(t *testing.T) {
-	s := testServer(t)
-	const path = "/api/claude-desktop/remove"
-	if w := request(s, "POST", path, s.origin, "{}", false); w.Code != 401 {
-		t.Fatalf("without session: %d", w.Code)
-	}
-	if w := request(s, "POST", path, "https://claude.ai", "{}", true); w.Code != 403 {
-		t.Fatalf("cross-origin: %d", w.Code)
-	}
-	if w := request(s, "POST", path, s.origin, `{"command":"touch /tmp/untrusted"}`, true); w.Code != 400 {
-		t.Fatalf("accepted arbitrary command: %d", w.Code)
-	}
-	if w := request(s, "POST", path, s.origin, "{}", true); w.Code != 409 {
-		t.Fatalf("must require running VM: %d", w.Code)
-	}
-	if w := request(s, "GET", path, s.origin, "", true); w.Code == 200 {
-		t.Fatalf("removal answered a read: %d", w.Code)
-	}
-	if w := request(s, "POST", "/api/claude-desktop/purge", s.origin, "{}", true); w.Code != 404 {
-		t.Fatalf("unknown action: %d", w.Code)
-	}
-}
-
 func TestClaudeDesktopRemoveRunsTheScriptAndRefreshesTheCatalog(t *testing.T) {
 	s := testServer(t)
 	var ran []string

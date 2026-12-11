@@ -60,6 +60,10 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "此环境尚未支持独立 Desktop", http.StatusNotImplemented)
 		return
 	}
+	if action == "start" && s.claudeComponentRemoved(claudeDesktopComponent) {
+		http.Error(w, claudeDesktopRemovedMessage, 409)
+		return
+	}
 	if !s.vmRunning() {
 		http.Error(w, "请先启动环境", 409)
 		return

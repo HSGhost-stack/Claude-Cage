@@ -43,6 +43,10 @@ type claudeAccountInput struct {
 }
 
 func (s *Server) listClaudeAccounts(w http.ResponseWriter, r *http.Request) {
+	if s.claudeComponentRemoved(claudeAccountsComponent) {
+		jsonReply(w, removedClaudePanel())
+		return
+	}
 	if r.URL.Query().Get("panel") == "visible" {
 		m := &s.claudeAccounts
 		m.mu.Lock()
@@ -63,6 +67,10 @@ func (s *Server) listClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 	var input claudeAccountInput
 	if !readJSON(w, r, &input) {
+		return
+	}
+	if s.claudeComponentRemoved(claudeAccountsComponent) {
+		http.Error(w, claudeAccountsRemovedMessage, 409)
 		return
 	}
 	var err error

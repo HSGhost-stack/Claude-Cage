@@ -91,6 +91,7 @@ type Server struct {
 	closing                                          bool
 	shutdown                                         func()
 	claudeAccounts                                   claudeAccountManager
+	claudeComponents                                 claudeComponentState
 	appAccounts                                      appAccountsState
 	tokenUsage                                       tokenUsageManager
 	agentTokenUsage                                  agentTokenUsageManager
@@ -513,6 +514,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/diagnostics/export", s.diagnosticExport)
 	mux.HandleFunc("GET /api/claude-accounts", s.listClaudeAccounts)
 	mux.HandleFunc("POST /api/claude-accounts", s.mutateClaudeAccounts)
+	mux.HandleFunc("GET /api/claude-components", s.listClaudeComponents)
+	mux.HandleFunc("POST /api/claude-components/{name}/{action}", s.changeClaudeComponent)
 	mux.HandleFunc("GET /api/agents", s.listAgents)
 	mux.HandleFunc("GET /api/agents/{agent}/token-usage", s.getAgentTokenUsage)
 	mux.HandleFunc("POST /api/agents/{agent}/token-usage", s.mutateAgentTokenUsage)

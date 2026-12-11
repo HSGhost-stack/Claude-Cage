@@ -268,6 +268,10 @@ func (s *Server) newAccountDesktop(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "此环境尚未支持独立 Desktop", 501)
 		return
 	}
+	if s.claudeComponentRemoved(claudeDesktopComponent) {
+		http.Error(w, claudeDesktopRemovedMessage, 409)
+		return
+	}
 	s.op.Lock()
 	defer s.op.Unlock()
 	m := &s.claudeAccounts

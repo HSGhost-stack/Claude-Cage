@@ -90,6 +90,8 @@ type claudeAccountList struct {
 	Scheduling            claudeScheduling        `json:"scheduling"`
 	// Members this version cannot read, kept and written back unchanged.
 	extras claudeRegistryExtras
+	// parked: account management is taken out (claude_components.go).
+	parked bool
 }
 
 type claudeScheduling struct {
@@ -221,6 +223,7 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 	if err := list.validateDesktopBindings(); err != nil {
 		return list, err
 	}
+	list.parked = s.claudeComponentRemoved(claudeAccountsComponent)
 	// Assign legacy records in their saved order before a caller can reorder them.
 	err = list.prepareCLIAccounts()
 	return list, err
@@ -471,6 +474,9 @@ func (list claudeAccountList) explicitCodeAccount(id string) (claudeSelection, e
 
 func (s *Server) selectClaudeAccount(requestedID string, login bool, workspace string) (claudeSelection, error) {
 	var empty claudeSelection
+	if selection, done, err := s.selectWithoutClaudeAccounts(requestedID, login); done {
+		return selection, err
+	}
 	m := &s.claudeAccounts
 	m.mu.Lock()
 	list, err := s.loadClaudeAccounts()

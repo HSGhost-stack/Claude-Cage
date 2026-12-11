@@ -88,12 +88,16 @@ func (s *Server) claudeDesktopStatus(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
-	if action != "install" && action != "update" && action != "start" && action != "stop" && action != "remove" {
+	if action != "install" && action != "update" && action != "start" && action != "stop" {
 		http.NotFound(w, r)
 		return
 	}
 	var input struct{}
 	if !readJSON(w, r, &input) {
+		return
+	}
+	if action != "stop" && s.claudeComponentRemoved(claudeDesktopComponent) {
+		http.Error(w, claudeDesktopRemovedMessage, 409)
 		return
 	}
 	if !s.vmRunning() {
@@ -123,8 +127,6 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 			return s.updateClaudeDesktop()
 		case "start":
 			return s.startClaudeDesktop()
-		case "remove":
-			return s.removeClaudeDesktop()
 		default:
 			s.setMessage("正在关闭 Claude Desktop…")
 			return s.runDesktopScript(stopDefaultDesktop, 30*time.Second)
