@@ -19,6 +19,7 @@
     "desktopFileAction",
     "exportDiagnostics",
     "exportTheme",
+    "flashTaskbar",
     "importTheme",
     "notificationStatus",
     "openNotificationSettings",
@@ -35,5 +36,10 @@
     "uploadHostFiles",
     "workbenchReady"
   ],
-  "unsupported": {}
+  "unsupported": {
+    "flashTaskbar": {
+      "macos": "the workbench falls back to a notification",
+      "linux": "the workbench falls back to a notification"
+    }
+  }
 }
