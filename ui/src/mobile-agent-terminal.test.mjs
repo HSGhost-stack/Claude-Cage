@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeOutput, inputPieces, nextPosition, projectTerminals, retryDelay, startAccount, terminalID, terminalKeys, terminalPath } from "./mobile-cli/agent-terminal.mjs";
+import { agentGroups, decodeOutput, hasAgents, inputPieces, nextPosition, projectTerminals, retryDelay, startAccount, terminalAccount, terminalID, terminalKeys, terminalPath } from "./mobile-cli/agent-terminal.mjs";
 
 test("a project's agent terminals are those in its folders", () => {
   const terminals = [{ id: "a", workspace: "/p" }, { id: "b", workspace: "/p/sub" }, { id: "c", workspace: "/q" }];
@@ -48,4 +48,44 @@ test("terminal paths and keys", () => {
   assert.ok(!terminalID.test("A1B2C3D4E5F60708") && !terminalID.test("a1b2") && !terminalID.test("12345678-1234-4321-aaaa-123456789abc"));
   assert.equal(new Set(terminalKeys.map(([label]) => label)).size, terminalKeys.length);
   assert.ok(terminalKeys.every(([, data]) => typeof data === "string" && data.length > 0));
+});
+
+test("a project lists each agent under its own name", () => {
+  const codex = { id: "codex", title: "Codex", resume: true, accounts: [{ id: "a1", number: 1, title: "work", ready: true }] };
+  const catalog = {
+    agents: [codex, { id: "aider", title: "", accounts: [] }],
+    terminals: [
+      { id: "1", workspace: "/p", agent: "codex", agent_account_id: "a1" },
+      { id: "2", workspace: "/q", agent: "codex" },
+      { id: "3", workspace: "/p", agent: "gone", title: "Gone" },
+      { id: "4", workspace: "/p", agent: "gone", title: "Gone 2" },
+      { id: "5", workspace: "/p", agent: "codex" },
+    ],
+    unavailable_agents: [{ id: "antigravity", title: "Antigravity", reason: "只有桌面窗口" }, { id: "codex", title: "Codex" }, { title: "no id" }],
+  };
+  const groups = agentGroups(catalog, { path: "/p" });
+  assert.deepEqual(groups.map((g) => [g.id, g.title, Boolean(g.agent), g.terminals.map((t) => t.id), g.reason]), [
+    ["codex", "Codex", true, ["1", "5"], undefined],
+    ["aider", "aider", true, [], undefined],
+    ["gone", "gone", false, ["3", "4"], undefined],
+    ["antigravity", "Antigravity", false, [], "只有桌面窗口"],
+  ]);
+  assert.equal(groups[0].agent, codex);
+  assert.deepEqual(agentGroups(undefined, { path: "/p" }), []);
+  assert.deepEqual(agentGroups({ agents: [], terminals: [] }, { path: "/p" }), []);
+  // A host that knows no agents answers nothing; the lists stay Claude's.
+  assert.equal(hasAgents(undefined), false);
+  assert.equal(hasAgents({ agents: [], terminals: [] }), false);
+  assert.equal(hasAgents({ agents: [codex] }), true);
+  assert.equal(hasAgents({ agents: [], terminals: [{ id: "1" }] }), true);
+  assert.equal(hasAgents({ unavailable_agents: [{ id: "antigravity" }] }), true);
+});
+
+test("a terminal names the account it runs as", () => {
+  const agent = { accounts: [{ id: "a1", number: 1, title: "work" }, { id: "a2", number: 2, title: "" }] };
+  assert.equal(terminalAccount(agent, { agent_account_id: "a1" }), "#1 work");
+  assert.equal(terminalAccount(agent, { agent_account_id: "a2" }), "#2");
+  assert.equal(terminalAccount(agent, { agent_account_id: "default" }), "");
+  assert.equal(terminalAccount(agent, {}), "");
+  assert.equal(terminalAccount(null, { agent_account_id: "a1" }), "");
 });

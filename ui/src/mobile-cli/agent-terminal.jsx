@@ -1,11 +1,11 @@
-import { mobileText } from "./language.mjs";
+import { mobileBackendText, mobileText } from "./language.mjs";
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Plus, SquareTerminal, X } from "lucide-react";
+import { ArrowLeft, Plus, RotateCcw, Sparkles, SquareTerminal, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { accessDenied, request } from "./transport.mjs";
-import { decodeOutput, inputPieces, nextPosition, projectTerminals, retryDelay, terminalKeys, terminalPath } from "./agent-terminal.mjs";
+import { agentGroups, decodeOutput, hasAgents, inputPieces, nextPosition, retryDelay, terminalAccount, terminalKeys, terminalPath } from "./agent-terminal.mjs";
 import "./agent-terminal.css";
 
 // The terminals of the agents besides Claude, on the phone. Claude's
@@ -14,26 +14,67 @@ import "./agent-terminal.css";
 // device link carries no stream: output is read piece by piece, each
 // request waiting at the position the last one ended.
 
-// AgentTerminalRows lists a project's open agent terminals and, for each
-// agent that can run, a row that starts a new one.
+// AgentTerminalRows lists a project's other agents, each under its own
+// name as Claude's conversations are under Claude's: the agent's open
+// terminals (the computer's included), a row that starts a new one and,
+// for an agent that can, a row that continues its last conversation.
 export function AgentTerminalRows({ catalog, project, current, disabled, starting, onOpen, onNew }) {
-  const terminals = projectTerminals(catalog?.terminals, project);
-  const agents = catalog?.agents || [];
-  if (!terminals.length && !agents.length) return null;
-  return <>
-    {terminals.map(terminal => <li key={terminal.id}>
-      <button type="button" className="session-select agent-terminal-row" aria-current={terminal.id === current ? "page" : undefined}
-        disabled={disabled} onClick={() => onOpen(terminal)}>
-        <SquareTerminal size={15} /><span className="row-detail"><strong>{terminal.title}</strong></span>
+  const groups = agentGroups(catalog, project);
+  if (!groups.length) return null;
+  const blocked = disabled || !catalog.ready || starting;
+  return <>{groups.map(group => <React.Fragment key={"agent:" + group.id}>
+    <li className="agent-group-title"><span role="heading" aria-level="3">{group.title}</span></li>
+    {group.terminals.map(terminal => {
+      const account = terminalAccount(group.agent, terminal);
+      return <li key={terminal.id}>
+        <button type="button" className="session-select agent-terminal-row" aria-current={terminal.id === current ? "page" : undefined}
+          disabled={disabled} onClick={() => onOpen(terminal)}>
+          <SquareTerminal size={15} /><span className="row-detail"><strong>{terminal.title || group.title}</strong>
+            {(account || terminal.closed) && <small>{[account, terminal.closed && mobileText("已结束")].filter(Boolean).join(" · ")}</small>}</span>
+        </button>
+      </li>;
+    })}
+    {group.agent && <li>
+      <button type="button" className="session-select agent-terminal-new" disabled={blocked} onClick={() => onNew(project, group.agent, false)}>
+        <Plus size={15} /><span className="row-detail">{mobileText("新建 {0} 对话", group.title)}</span>
       </button>
-    </li>)}
-    {agents.map(agent => <li key={"new:" + agent.id}>
-      <button type="button" className="session-select agent-terminal-new" disabled={disabled || !catalog.ready || starting}
-        onClick={() => onNew(project, agent)}>
-        <Plus size={15} /><span className="row-detail">{mobileText("{0} 终端", agent.title)}</span>
+    </li>}
+    {group.agent?.resume && <li>
+      <button type="button" className="session-select agent-terminal-new" disabled={blocked} onClick={() => onNew(project, group.agent, true)}>
+        <RotateCcw size={15} /><span className="row-detail">{mobileText("继续上次的 {0} 对话", group.title)}</span>
       </button>
-    </li>)}
-  </>;
+    </li>}
+    {!group.agent && !group.terminals.length && <li className="tree-empty agent-group-note">{mobileBackendText(group.reason) || mobileText("这个 Agent 没有终端程序，目前只能在电脑上使用。")}</li>}
+  </React.Fragment>)}</>;
+}
+
+// ClaudeGroupTitle names Claude's own conversations in a project's list
+// once the list holds other agents' too.
+export function ClaudeGroupTitle({ catalog }) {
+  return hasAgents(catalog) ? <li className="agent-group-title"><span role="heading" aria-level="3">Claude Code</span></li> : null;
+}
+
+// agentTreeTitle heads the projects' tree: Claude's name while only Claude
+// is there, as before.
+export const agentTreeTitle = catalog => hasAgents(catalog) ? mobileText("Agent 会话") : "Claude Code";
+
+// NewConversationDialog asks which agent a project's new conversation is
+// with, when there is more than Claude to choose from.
+export function NewConversationDialog({ project, agents, onCancel, onPick }) {
+  const panel = useRef(null);
+  useEffect(() => { panel.current.showModal(); }, []);
+  return <dialog className="session-dialog agent-choice" ref={panel} aria-label={mobileText("新建会话")}
+    onCancel={event => { event.preventDefault(); onCancel(); }}>
+    <h2>{mobileText("新建会话")}</h2>
+    <p>{mobileText("在 {0} 里和哪个 Agent 开始？", project.name || project.path)}</p>
+    <ul className="agent-choice-list">
+      <li><button type="button" autoFocus onClick={() => onPick(null)}><Sparkles size={17} /><span>Claude Code</span></button></li>
+      {agents.map(agent => <li key={agent.id}>
+        <button type="button" onClick={() => onPick(agent)}><SquareTerminal size={17} /><span>{agent.title || agent.id}</span></button>
+      </li>)}
+    </ul>
+    <footer><button type="button" onClick={onCancel}>{mobileText("取消")}</button></footer>
+  </dialog>;
 }
 
 // AgentTerminal shows one terminal and types into it.

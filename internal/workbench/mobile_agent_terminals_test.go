@@ -140,9 +140,22 @@ func TestMobileAgentTerminalRoutes(t *testing.T) {
 			ID, Title, Agent string
 			Closed           bool
 		} `json:"terminals"`
+		Unavailable []mobileUnavailableAgent `json:"unavailable_agents"`
 	}
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &listing) != nil {
 		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+	// The desktop-only application is named, without a problem of its
+	// own; an agent that can start a terminal is not.
+	unavailable := map[string]string{}
+	for _, entry := range listing.Unavailable {
+		unavailable[entry.ID] = entry.Reason
+	}
+	if reason, named := unavailable["example"]; !named || reason != "" {
+		t.Fatalf("unavailable agents: %+v", listing.Unavailable)
+	}
+	if _, named := unavailable["excli"]; named {
+		t.Fatalf("an agent with a terminal is listed as unavailable: %+v", listing.Unavailable)
 	}
 	// Only the agent's terminal in an authorized project: not the shell,
 	// not the one in a folder that is no project.

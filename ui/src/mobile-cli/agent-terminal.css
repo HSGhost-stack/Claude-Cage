@@ -13,3 +13,11 @@
 .agent-terminal-list { margin-top: 8px; }
 .agent-terminal-list .session-select { display: flex; width: 100%; align-items: center; gap: 7px; min-height: 44px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; text-align: left; }
 .agent-terminal-list .session-select[aria-current="page"] { background: var(--selected); }
+/* Each agent's part of a project's list, under the agent's name. */
+.agent-group-title { margin: 8px 0 2px; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--muted); list-style: none; }
+.agent-group-title:first-child { margin-top: 2px; }
+.agent-group-note { font-size: 13px; line-height: 1.5; white-space: normal; }
+.agent-terminal-row small { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-choice-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.session-dialog .agent-choice-list button { display: flex; width: 100%; align-items: center; gap: 10px; min-height: 48px; padding: 10px 14px; font-size: 15px; text-align: left; color: var(--ink); }
+.agent-choice-list button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

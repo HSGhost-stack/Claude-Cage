@@ -18,7 +18,7 @@ import { useTranslation } from "../interface-language.mjs";
 import "./mobile.css";
 import { IconHints } from "../icon-hints.jsx";
 import { MessageBody, ToolActivity, TranscriptContext } from "./transcript";
-import { AgentTerminal } from "./agent-terminal.jsx";
+import { AgentTerminal, NewConversationDialog } from "./agent-terminal.jsx";
 import { startAccount, terminalID } from "./agent-terminal.mjs";
 
 const labels = {
@@ -267,12 +267,12 @@ function App() {
     else setDrawer(phoneWorkspace);
     refreshAll();
   };
-  const startTerminal = async (target, agent) => {
+  const startTerminal = async (target, agent, resume = false) => {
     if (!target || createBusy.current || !catalog.ready) return;
     createBusy.current = true; setCreating(true); setError("");
     const generation = pageGeneration.current;
     try {
-      const terminal = await request("/terminals", { body: { workspace: target.path, agent: agent.id, agent_account_id: startAccount(agent) } });
+      const terminal = await request("/terminals", { body: { workspace: target.path, agent: agent.id, agent_account_id: startAccount(agent), ...(resume ? {agent_resume: true} : {}) } });
       if (generation !== pageGeneration.current) return;
       setCatalog(old => old && ({...old, terminals: [...(old.terminals || []).filter(entry => entry.id !== terminal.id), terminal]}));
       setExpanded(previous => new Map(previous).set(target.path, true));
@@ -282,6 +282,10 @@ function App() {
       if (accessDenied(error)) restricted(error); else setError(error.message);
     } finally { createBusy.current = false; setCreating(false); }
   };
+  // With other agents to choose from, a project's new conversation first
+  // asks which agent it is with.
+  const [newConversation, setNewConversation] = useState(null);
+  const startNew = target => { if (target && catalog?.agents?.length) setNewConversation(target); else void start(target); };
   const terminalRows = {current: current.tool === "code" ? current.terminal : "", starting: creating, onOpen: openTerminal, onNew: startTerminal};
   const selectTool = (tool, push = true, url = "") => {
     if (tool !== current.tool || !push) {
@@ -307,7 +311,7 @@ function App() {
     return deviceCommand("home");
   };
   const codeNavigation = <CodeNavigation catalog={catalog} project={project} sessions={sessions} current={session}
-    creating={creating || actionBusy} onAction={chooseSessionAction} onProject={path => open(path)} onNew={() => start(project)} formatTime={displayTime} terminals={terminalRows}
+    creating={creating || actionBusy} onAction={chooseSessionAction} onProject={path => open(path)} onNew={() => startNew(project)} formatTime={displayTime} terminals={terminalRows}
     onSession={id => {open(sessions.find(session => session.id === id)?.workspace || project.path, id, true); setDrawer(false);}} />;
   const activeTool = workspaceTools.find(entry => entry.id === current.tool);
   const settingsPage = tool => {
@@ -340,7 +344,7 @@ function App() {
   const sidebarChildren = <>
     {error && <Notice onRetry={refreshAll}>{error}</Notice>}
     {gate ? <Notice onRetry={refreshAll}>{gate}</Notice> : <ProjectTree catalog={catalog} projectPath={current.project}
-      sessionID={current.tool === "code" ? session : ""} creating={creating || actionBusy} onNew={start} onAction={chooseSessionAction} formatTime={displayTime} terminals={terminalRows}
+      sessionID={current.tool === "code" ? session : ""} creating={creating || actionBusy} onNew={startNew} onAction={chooseSessionAction} formatTime={displayTime} terminals={terminalRows}
       onSession={(path,id) => {open(path,id,true); setDrawer(false);}} expanded={expanded}
       toggle={(path,next) => setExpanded(previous => new Map(previous).set(path,next))} />}
   </>;
@@ -391,6 +395,8 @@ function App() {
       </div>
     </div>
     {phoneWorkspace && !wideWorkspace && <WorkspaceDrawer open={drawer} onClose={() => setDrawer(false)} {...sidebarProps}>{sidebarChildren}</WorkspaceDrawer>}
+    {newConversation && <NewConversationDialog project={newConversation} agents={catalog?.agents || []} onCancel={() => setNewConversation(null)}
+      onPick={agent => { const target = newConversation; setNewConversation(null); if (agent) void startTerminal(target, agent); else void start(target); }}/>}
     {sessionAction && <SessionActionDialog key={sessionAction.kind + sessionAction.session.id} action={sessionAction} busy={actionBusy}
       error={sessionActionError} onCancel={() => setSessionAction(null)} onSubmit={body => mutateSession(sessionAction.kind, sessionAction.session, body)}/>}
   </main>;

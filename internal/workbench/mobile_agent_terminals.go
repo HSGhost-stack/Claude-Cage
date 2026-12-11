@@ -105,6 +105,29 @@ func (s *Server) mobileAgentChoices() []mobileAgentChoice {
 	return choices
 }
 
+// mobileUnavailableAgent is an agent the phone cannot start a terminal of,
+// so the phone's list names every agent the computer has instead of
+// leaving some out without a word. Reason is the agent's problem as the
+// computer shows it; it is empty for an agent that is a window on the
+// computer only (the phone shows agents as terminals), which the phone
+// says in its own words.
+type mobileUnavailableAgent struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Reason string `json:"reason"`
+}
+
+// mobileUnavailableAgents lists the agents mobileAgentChoices leaves out.
+func (s *Server) mobileUnavailableAgents() []mobileUnavailableAgent {
+	out := []mobileUnavailableAgent{}
+	for _, p := range s.agentApps() {
+		if p.app.CLI == nil || p.problem != "" {
+			out = append(out, mobileUnavailableAgent{ID: p.app.App, Title: p.app.Title, Reason: p.problem})
+		}
+	}
+	return out
+}
+
 // mobileAgentTerminal finds a declared agent's terminal the phone may
 // use: one that is listed and whose folder is still an authorized project.
 func (s *Server) mobileAgentTerminal(id string) *terminalSession {
@@ -142,7 +165,7 @@ func (s *Server) mobileAgentTerminals(w http.ResponseWriter, r *http.Request) {
 		terminals = append(terminals, map[string]any{"id": id, "title": item["title"], "workspace": item["workspace"],
 			"agent": item["agent"], "agent_account_id": item["agent_account_id"], "closed": item["closed"]})
 	}
-	jsonReply(w, map[string]any{"agents": s.mobileAgentChoices(), "terminals": terminals})
+	jsonReply(w, map[string]any{"agents": s.mobileAgentChoices(), "terminals": terminals, "unavailable_agents": s.mobileUnavailableAgents()})
 }
 
 // POST /api/mobile/cli/terminals starts an agent's terminal in a project.

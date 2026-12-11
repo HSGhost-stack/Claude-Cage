@@ -3,7 +3,7 @@ import React, { useEffect, useRef } from "react";
 import { Folder, FolderOpen, Globe2, LoaderCircle, LogOut, Monitor, Plus, Settings, Sparkles } from "lucide-react";
 import { InlineSelect } from "./inline-select";
 import { SessionRow, sortSessions } from "./session-row";
-import { AgentTerminalRows } from "./agent-terminal.jsx";
+import { AgentTerminalRows, ClaudeGroupTitle, agentTreeTitle } from "./agent-terminal.jsx";
 
 export const workspaceTools = [
   {id:"browser", name:mobileText("浏览器"), icon:Globe2},
@@ -33,7 +33,7 @@ export function CodeNavigation({catalog, project, sessions, current, creating, o
 export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, creating, onNew, onSession, onAction, formatTime, terminals}) {
   const projects = catalog?.projects || [];
   return <section className="project-tree" aria-label={mobileText("Claude Code 项目和会话")}>
-    <h2>Claude Code</h2>
+    <h2>{agentTreeTitle(catalog)}</h2>
     {catalog?.shared_sessions === false && <p className="nav-note">{mobileText("当前启动配置使用独立移动会话。共享电脑终端需要使用 claude 启动命令。")}</p>}
     {!catalog ? <p className="nav-note" role="status">{mobileText("正在读取项目…")}</p> :
       !projects.length ? <p className="nav-note">{mobileText("请在电脑 Cage 打开项目。")}</p> : projects.map((project, index) => {
@@ -55,6 +55,7 @@ export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, 
             </button>
           </div>
           {open && <ul className="tree-sessions" aria-label={mobileText("{0}的会话", name)}>
+            {terminals && <ClaudeGroupTitle catalog={catalog} />}
             {sessions.length ? sessions.map(s => <SessionRow key={s.id} session={s} current={s.id === sessionID} disabled={creating} detail={s.paused && formatTime(s.updated_at)}
               onSelect={() => onSession(s.workspace, s.id)} onAction={onAction}/>) : <li className="tree-empty">{mobileText("暂无会话")}</li>}
             {terminals && <AgentTerminalRows catalog={catalog} project={project} disabled={creating} {...terminals} />}

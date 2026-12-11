@@ -23,6 +23,48 @@ export function projectTerminals(terminals, project) {
   return (terminals || []).filter((terminal) => folders.includes(terminal.workspace));
 }
 
+// agentGroups arranges a project's side of the catalog by agent, so each
+// agent is listed the way Claude is: under its own name, with what is open
+// and a way to start more. First the agents a terminal can be started of,
+// each with its open terminals; then terminals whose agent cannot start
+// one now (its plugin was turned off while they run), which can still be
+// opened; last the agents the host names as out of the phone's reach, with
+// the host's reason.
+export function agentGroups(catalog, project) {
+  const open = projectTerminals(catalog?.terminals, project);
+  const groups = (catalog?.agents || []).map((agent) => ({
+    id: agent.id, title: agent.title || agent.id, agent, terminals: open.filter((terminal) => terminal.agent === agent.id),
+  }));
+  const known = new Set(groups.map((group) => group.id));
+  for (const terminal of open) {
+    if (known.has(terminal.agent)) continue;
+    const id = terminal.agent || "";
+    let group = groups.find((entry) => entry.id === id && !entry.agent);
+    if (!group) groups.push(group = { id, title: id || terminal.title || "", agent: null, terminals: [] });
+    group.terminals.push(terminal);
+  }
+  for (const entry of catalog?.unavailable_agents || []) {
+    if (!entry?.id || groups.some((group) => group.id === entry.id)) continue;
+    groups.push({ id: entry.id, title: entry.title || entry.id, agent: null, terminals: [], reason: entry.reason || "" });
+  }
+  return groups;
+}
+
+// hasAgents says whether the catalog names any agent besides Claude, which
+// is when the lists say whose conversations each part holds.
+export function hasAgents(catalog) {
+  return Boolean(catalog?.agents?.length || catalog?.terminals?.length || catalog?.unavailable_agents?.length);
+}
+
+// terminalAccount is the name of the account a terminal runs as, to tell
+// two terminals of one agent apart: "#2 work", or "" when the agent has a
+// single sign-in or the account is no longer listed.
+export function terminalAccount(agent, terminal) {
+  const account = (agent?.accounts || []).find((entry) => entry.id === terminal?.agent_account_id);
+  if (!account) return "";
+  return ("#" + account.number + " " + (account.title || "")).trim();
+}
+
 // startAccount is the account a terminal started from the phone runs as:
 // the scheduling's pick, or the application's own sign-in when the agent
 // has accounts and none of them can be used yet.
