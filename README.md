@@ -18,6 +18,31 @@
 
 </div>
 
+> **关于本仓库**：这是官方仓库 [Lee-xeo/Claude-Cage](https://github.com/Lee-xeo/Claude-Cage) 的一个分支（fork），不是官方发行版。两者的关系见下一节；除下一节外，本文都是官方 README 的原文。
+
+## 与官方仓库的关系
+
+本仓库（[HSGhost-stack/Claude-Cage](https://github.com/HSGhost-stack/Claude-Cage)）在官方仓库的基础上继续开发，原则是**跟着官方走，只在上面加东西**：
+
+- **持续同步官方**：官方 `main` 的修复和功能按提交逐个挑进来（`git cherry-pick -x`），不整体合并。挑进来的提交在说明里留有 `cherry picked from commit …`，用 `git log --grep "cherry picked from commit"` 可以看到同步到了哪里。和本分支功能重复的官方实现（例如官方自己的主机审批弹窗）不引入。
+- **保持可合并**：Go 模块路径（`github.com/Lee-xeo/Claude-Cage`）、目录结构、环境里的文件位置都和官方一致。本分支的新功能尽量写在独立的新文件里，官方已有的文件只加很小的接入点，这样官方之后的修改可以继续挑进来。
+- **定位和许可不变**：设计理念、隔离方式和 MIT 许可都与官方相同。
+
+本分支在官方之上增加的内容：
+
+| 方向 | 内容 |
+| --- | --- |
+| 多 Agent 支持 | 不只围绕 Claude。Codex、Antigravity 以及以后的其他 Agent 工具都用一份声明接入，得到工作台的终端入口、`cage <命令>`、项目搜索和 `computer` 工具；装上账号插件后再得到多账号、额度、自动分配和接续。见[接入新的 Agent 工具](docs/plugins.md#接入新的-agent-工具) |
+| 插件平台 | 角色插件（账号适配器、搜索提供者）、客户端声明、工具声明、转接本机 MCP、密钥库与节点出口。见[插件开发规范](docs/plugins.md) |
+| 主机能力审批 | 主机命令按能力清单和拒绝规则审批，联网出口按白名单放行 |
+| 项目搜索 | 直接在保存项目文件的主机上搜索（比隔着共享目录递归查找快得多），并引导各个 Agent 优先使用它 |
+
+和官方版本在使用上的区别：
+
+- **发布与更新**：本分支的安装包在[本仓库的 Releases](https://github.com/HSGhost-stack/Claude-Cage/releases) 发布，应用内更新也从这里获取。版本号独立于官方，不能直接和官方的版本号比较新旧。
+- **插件市场**：本分支使用自己的市场仓库 [HSGhost-stack/cage-plugins](https://github.com/HSGhost-stack/cage-plugins)，它同步官方市场的插件，并多出依赖本分支功能的插件（如 Codex、Antigravity 的账号插件）。清单里用到本分支新增字段的插件不能安装到官方版本上。
+- **问题反馈**：本分支特有的功能出了问题，请提到[本仓库的 Issues](https://github.com/HSGhost-stack/Claude-Cage/issues)，不要提给官方。下文里的官网、下载链接、交流群和贡献流程都属于官方项目。
+
 ## 设计理念
 
 1. **Claude 本身是安全的，但它的运行外壳（harness）及相关程序不是**——包括 Claude Code、Claude Desktop，以及浏览器里接触到的邮件、网页与环境信号。

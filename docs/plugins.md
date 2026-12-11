@@ -603,12 +603,78 @@ Cage 把「工具」「统一的状态」「每个客户端的适配器」分成
 
 适配器的第三件事是 **按项目注册**（`sync_projects`）：把转接本机 MCP 的插件（见上文）注册到这个客户端里只对某个项目生效的位置，并收回不再需要的条目。Claude Code 的适配器写 local scope；没有按项目配置的客户端（例如 Claude Desktop 的聊天）什么都不做。新客户端如果支持按项目配置 MCP 服务器，就实现这个方法；不支持时，转接插件在这个客户端里不可用。
 
+### 接入新的 Agent 工具
+
+Cage 把每个 Agent 工具（Claude、Codex、Antigravity，以及以后的其他工具）都当成一条**数据**：它叫什么、终端程序是什么、桌面应用是哪个、有没有多账号、MCP 配置和全局指令文件在哪。界面和命令行都从这份数据生成，所以接入一个新工具只需要写声明，不需要改 Cage。
+
+一个 Agent 的数据按应用标识（`app`）从三处合并：
+
+| 来源 | 提供什么 | 写在哪 |
+| --- | --- | --- |
+| Cage 内置的 Claude | 全部功能，Cage 自己的代码 | 不需要声明 |
+| 客户端声明 | 名字、终端程序、桌面应用、MCP 配置与指令文件。应用用真实 HOME 里它自己的登录，没有多账号 | Cage 内置的 `clients/builtin.json`（目前是 Codex、Antigravity），或任何插件的 `contributes.clients`，见下文「客户端声明」 |
+| 账号插件 | 在上一行之外再加多账号：每个账号独立 HOME、编号、额度、自动分配、接续 | `contributes.accounts`，见下文「账号适配器」 |
+
+同一个 `app` 既有账号插件又有客户端声明时，以账号插件为准；插件的客户端声明整份替换 Cage 内置的同名声明。
+
+**能力**：`GET /api/agents` 列出所有 Agent 和各自的能力，界面只按能力决定在哪里显示它，不按名字判断。
+
+| 能力 | 含义 | 怎样获得 |
+| --- | --- | --- |
+| `terminal` | 工作台「新建终端」菜单里有它的入口，终端里可以 `cage <command>` | 声明了 `cli` |
+| `resume` | 新建终端时可以选「继续上次对话」 | `cli.resume` |
+| `desktop` | 在环境里有桌面应用窗口 | `desktopApp` |
+| `project_search` | 用上 Cage 的 `computer` 工具和项目搜索 | 客户端声明或 `searchClient`（必有） |
+| `accounts`、`scheduling` | 多账号、自动分配 | 账号插件 |
+| `quota` | 显示额度 | 账号插件声明了 `quota.kinds` |
+| `auto_switch` | 额度用完时接续到同组的另一个账号 | 账号插件有额度读数并且有 `desktopApp` |
+| `egress` | 每个账号可以选自己的节点出口 | 账号插件，并且当前环境支持按账号出口 |
+| `mobile` | 配对的手机能用它。Claude 是结构化的会话；其它 Agent 是它的终端：手机侧栏的项目下列出已打开的终端，可以新建、输入、关闭 | 声明了 `cli` |
+| `handoff` | 把对话交接到另一个账号：终端标题栏出现「用其他账号继续」；有桌面应用的，额度用完自动接续时也会先把对话带过去 | 账号插件声明 `extensions: ["handoff"]` 并实现两个交接工具，见下文「可选功能的工具」 |
+| `token_stats` | 「账户」页的 Token 统计里可以选它，按账号配置分来源 | 账号插件声明 `extensions: ["token_stats"]` 并实现 `account_token_stats` |
+| `search_hook`、`project_servers`、`sessions` | 调用前强制拦截自带搜索、按项目注册 MCP、会话列表（归档、重命名、置顶） | 目前只有 Claude |
+
+**终端**：声明了 `cli` 的 Agent，终端标签和 Claude 终端一样：有 Agent 图标和账号编号，程序退出后留下同一个 HOME 的 shell，支持「Agent 工作时保持唤醒」的状态上报。有多个账号时可以选账号、让调度自动挑（会避开已经开着终端的账号），或者用应用自己的登录。请求写法是 `POST /api/terminals`，`{"kind": "agent", "agent": "<app>", "agent_account_id": "<账号 ID、auto 或 default>", "agent_resume": true, "workspace": "<项目目录>"}`。
+
+**命令行**：`cage <command> [账号名] [参数…]`。
+
+- 第一个词是这个应用的账号名或编号时，用那个账号，其余的词交给程序。
+- 第一个词不是账号时，所有词都交给程序，账号由调度挑，和 `cage claude` 一样。所以 `cage codex exec "…"`、`cage codex --version` 可以直接用。
+- 账号名和程序的子命令撞名时，写 `cage <command> -- <参数…>` 表示后面全是程序的参数。
+- 没有账号插件、或者一个账号都没添加时，用应用自己的登录。
+- 只有桌面应用、没有终端程序的应用，仍然要写账号名，命令打开的是那个账号的窗口。
+
+**只写声明接入一个终端工具的例子**（不需要账号插件，也不需要代码）：
+
+```json
+"engines": { "cage": ">=0.2.12" },
+"contributes": {
+  "clients": [{
+    "app": "example-agent",
+    "title": "Example Agent",
+    "cli": { "command": ["example-agent"], "resume": ["--continue"] },
+    "mcpConfig": { "format": "json", "file": "~/.example-agent/mcp.json", "key": ["mcpServers"] },
+    "route": { "instructions": "~/.example-agent/AGENTS.md" }
+  }]
+}
+```
+
+| 字段 | 必需 | 说明 |
+| --- | --- | --- |
+| `title` | 否 | 界面上显示的名字，不超过 80 个字符，省略时用 `app` |
+| `cli` | 否 | 终端程序，写法和账号插件的 `cli` 相同，可以带 `resume` |
+| `command` | 否 | 命令词，省略时用 `app`；只有写了 `cli` 才能写。规则和账号插件的 `command` 相同，不能和其他应用重复 |
+
+这三个字段需要 `engines.cage` 至少为 `0.2.12`：更早的应用不认识它们，会拒绝整份清单。只写 `app`、`desktopApp`、`mcpConfig`、`route` 的声明仍然只需要 `0.2.9`。
+
+程序写绝对路径并且引用了 `desktopApp` 时（例如 Codex 的终端程序随桌面应用安装），提供这个桌面应用的插件没有安装或没有启用，这个 Agent 就不出现在终端菜单里，`GET /api/agents` 里会带上原因。插件装了、应用本体还没下载时入口仍然显示，终端里会提示找不到程序，先在应用页面点「下载并安装」。
+
 ### 账号适配器（多账号应用插件）
 
 Claude 的多账号功能（多个账号并排登录、编号、命令名、额度、自动分配、额度用完时接续）也可以给别的应用用，比如 Codex、Antigravity。Claude 是内置的第一个；其他应用由**账号适配器**插件接入。
 
 **谁做什么**：
-- **Cage**：给每个账号建一个独立的 HOME（`~/.local/share/cage/apps/<app>/accounts/<id>/home`，登录、密钥环和数据都在里面），打开或停止每个账号的窗口和终端，按清单把共用路径链接到真实 HOME，挑账号、记编号和命令名，并且只在额度读数确认用完时接续到下一个账号。
+- **Cage**：给每个账号建一个独立的 HOME（`~/.local/share/workbench/apps/<app>/accounts/<id>/home`，登录、密钥环和数据都在里面），打开或停止每个账号的窗口和终端，按清单把共用路径链接到真实 HOME，挑账号、记编号和命令名，并且只在额度读数确认用完时接续到下一个账号。
 - **应用自己的默认实例**：照旧用真实 HOME，Cage 不改它。
 - **插件**：只负责"看"，即读出谁登录了、额度还剩多少。它不启动应用、不登录、不改应用的数据。
 
@@ -640,15 +706,16 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
 | --- | --- | --- |
 | `app` | 是 | 这个应用的账号标识：小写字母、数字和连字符，所有已安装插件中唯一 |
 | `title` | 是 | 界面上显示的应用名，不超过 80 个字符 |
-| `command` | 否 | 终端里选账号用的命令词，写法 `cage <command> <账号名>`，省略时用 `app`。Cage 自己的命令词（`account`、`login`、`claude` 等）会被拒绝。有同名的 Claude 账号时 Claude 账号优先，这时用 `cage --app <command> <账号名>` |
+| `command` | 否 | 终端里启动这个应用用的命令词，写法 `cage <command> [账号名] [参数…]`，省略时用 `app`，规则见上文「接入新的 Agent 工具」。Cage 自己的命令词（`account`、`login`、`claude` 等）会被拒绝。有同名的 Claude 账号时 Claude 账号优先，这时用 `cage --app <command> [账号名]` |
 | `desktopApp` | 否 | 每个账号打开的桌面应用：本插件 `desktopApps` 里的 `id`，或者写成 `<插件名>/<id>`，引用另一个插件带来的应用。被引用的插件卸载后，账号显示"应用未安装"，数据保留 |
 | `cli` | 否 | 应用的终端程序：`{"command": ["codex"]}`。程序写名字（按 `PATH` 查找），或写 `/usr`、`/opt` 下的绝对路径。`desktopApp` 和 `cli` 至少有一个 |
+| `cli.resume` | 否 | 让终端程序接着当前文件夹最近一次对话的参数，最多 8 个，例如 `["resume", "--last"]`。写了它，新建终端时才有「继续上次对话」。需要 `engines.cage` 至少为 `0.2.12` |
 | `login` | 是 | 新账号怎么登录：`{"kind": "desktop"}`，在这个账号自己的窗口里登录，需要 `desktopApp`；或 `{"kind": "cli", "command": ["codex", "login"]}`，在用这个账号 HOME 的终端里运行登录命令 |
 | `home.shared` | 否 | 所有账号和默认实例共用一份的路径（全局指令、扩展等），`kind` 为 `file` 或 `dir`。共用的那一份就是默认实例在真实 HOME 里的那份 |
 | `home.passthrough` | 否 | 用户自己的文件，原样链接进每个账号的 HOME。`~/.gitconfig`、`~/.config/git`、`~/.ssh` 总是链接 |
 | `launch` | 否 | 账号启动时附加的 `args` 和 `env`，唯一可用的变量是 `${ACCOUNT_HOME}`。`HOME`、`XDG_*`、`CAGE_*`、`LD_*` 由 Cage 设置，不能写 |
 | `quota.kinds` | 否 | 额度读数的种类：`window`（如 5 小时窗口）、`model`（按模型的额度）。应用没有额度就省略 |
-| `extensions` | 否 | 可选功能：`handoff`（把对话交接到另一个账号）、`token_stats`（每日 Token 统计） |
+| `extensions` | 否 | 可选功能：`handoff`（把对话交接到另一个账号）、`token_stats`（每日 Token 统计）。声明后要实现对应的角色工具，见下文「可选功能的工具」 |
 | `searchClient` | 是 | 让这个应用使用项目搜索工具，见下 |
 
 路径一律写成 `~/...`，不能含 `..`，彼此不能重叠。密钥环（`~/.local/share/keyrings`）、Cage 和 Claude 自己的目录（`~/.local/share/cage`、`~/.claude`、`~/.config/Claude` 等），以及包含它们的上级目录（如 `~/.config`），都不能共用或链接。
@@ -660,10 +727,28 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
 | `account_identity` | 是 | `{logged_in, email, organization, plan, display}`。`email` 必须是普通的邮箱地址 |
 | `account_quota` | 是 | `{status, scope, windows: [{key, label, kind, remaining_percent, resets_at, observed_at}]}`。`status` 是 `reported`、`partial`、`unavailable`、`not_applicable`、`error` 之一，不认识的值按 `error` 处理。`remaining_percent` 为 0–100 的剩余百分比；时间都是 Unix 秒，`resets_at` 未知时写 0，`observed_at` 不能晚于当前时间。`scope` 是正在用的模型，可以为空 |
 | `account_events` | 否 | `{events: [{kind, model, at}]}`：应用最近报告的失败。`kind` 是 `quota`、`overloaded`、`auth`、`unknown` 之一，只有 `quota` 可能触发接续 |
-| `account_handoff_prepare`、`account_handoff_apply` | 声明了 `handoff` 时 | 交接对话 |
-| `account_token_stats` | 声明了 `token_stats` 时 | `{days: [...]}`，格式和 Claude 的 Token 统计相同 |
+| `account_handoff_prepare`、`account_handoff_apply` | 声明了 `handoff` 时 | 交接对话，见下 |
+| `account_token_stats` | 声明了 `token_stats` 时 | 每日 Token 计数，见下 |
 
 清单声明了 `tools` 时必须包含必需的工具和所声明功能的工具，否则清单校验不通过。没声明时，`cage-plugin` 校验草稿时会启动一次服务确认；插件运行后缺少必需工具的，账号面板里这个应用显示原因，不会去调用。
+
+**可选功能的工具**（工作台 0.2.12 起才会调用它们；更早的版本只校验清单，不调用）：
+
+`account_token_stats`：读一个账号的每日 Token 计数。
+
+- 参数：`account`，以及 `since`（Unix 秒，用户上次清除统计的时刻，没清除过是 0；插件可以据此略过更早的请求，不处理也行）。
+- 返回：`{"days": [{"date": "2026-01-01", "model": "model-a", "input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "requests": 0}]}`。`date` 是环境本地日期。同一天同一模型可以出现多行，Cage 会加起来。
+- 每次返回这个账号**仍能读到的全部日期**，不是增量：Cage 从返回的最早一天起，用这次的结果替换这个账号的记录，更早的已保存日期保留（应用自己清掉旧日志后，已统计的数不会丢）。返回空列表不改动任何记录。
+- Cage 会检查：日期不是真实日期、晚于明天，或计数为负、大得不可能的行会被丢弃并计入「无法解析的记录」；模型名不是普通标识的记为 `unknown`。
+- 调用时机：用户打开「账户」页的统计或点刷新时，对默认登录和每个账号各调一次，同一应用最多每分钟一轮。个别账号读不到时保留它已保存的数；全部读不到才算刷新失败。
+
+`account_handoff_prepare` 和 `account_handoff_apply`：把一段对话从一个账号搬到另一个账号。
+
+- `account_handoff_prepare`：`account` 是对话**所在**的账号；另有 `workspace`，是项目在环境里的路径（没有项目时为空）。返回 `{"conversation": "<对话标识>", "title": "<标题，可省略>"}`，即要搬的那段对话：给了 `workspace` 时是这个文件夹最近的一段。没有可搬的对话时返回空的 `conversation`，Cage 会提示用户。这一步只读。
+- `account_handoff_apply`：`account` 是对话**要去**的账号；另有 `source`（来源账号，结构和 `account` 相同）、`conversation`（上一步的标识）和 `workspace`。把对话复制进 `account.home`，返回 `{"resume": ["resume", "<id>"]}`：让终端程序在目标账号里接着这段对话的参数，最多 8 个、每个不超过 200 个字符。返回空的 `resume` 时，Cage 用清单里的 `cli.resume`（「继续上次对话」）。这一步只能写目标账号的 HOME，来源账号的历史保持不动。
+- 调用时机：用户在 Agent 终端的标题栏选「用其他账号继续」并勾选同意后；以及有桌面应用的账号在额度用完、会话策略为「自动接续」时，打开目标账号窗口之前。自动接续时交接失败只记日志，窗口照常切换。
+- 交接完成后，有终端程序的应用会在目标账号下打开一个新终端并带上 `resume` 参数；只有桌面应用的打开目标账号的窗口。原终端不会被关闭。
+- 只有终端程序、没有桌面应用的应用目前只支持手动交接，不会在额度用完时自动开新终端。
 
 **自动接续**：和 Claude 一样，只有确认额度用完才切换。
 - 适配器实现了 `account_events` 的，必须收到 `quota` 事件；没实现的，必须是一次新拉取的读数，并且当前模型（或时间窗口）的剩余为 0。
@@ -674,7 +759,7 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
 **客户端声明**：Cage 怎样知道一个 AI 应用的 MCP 配置和全局指令文件在哪。它有三个来源，格式相同（下表的 `mcpConfig` 和 `route`）：
 
 - Cage 内置：目前是 Codex（`~/.codex/config.toml` 的 `mcp_servers`，指令 `~/.codex/AGENTS.md`）和 Antigravity（`~/.gemini/config/mcp_config.json`，旧版位置 `~/.gemini/antigravity/mcp_config.json`，指令 `~/.gemini/GEMINI.md`）。不需要装账号插件。
-- 任何插件的 `contributes.clients`（需要 `engines.cage` 至少为 `0.2.9`，最多 4 项）：`[{"app": "<应用标识>", "desktopApp": "<本插件的 desktopApps id，或 插件名/id>", "mcpConfig": {...}, "route": {...}}]`。以后接入新的 AI 工具，加一份这样的声明即可，不用改 Cage。
+- 任何插件的 `contributes.clients`（需要 `engines.cage` 至少为 `0.2.9`，最多 4 项）：`[{"app": "<应用标识>", "desktopApp": "<本插件的 desktopApps id，或 插件名/id>", "mcpConfig": {...}, "route": {...}}]`。以后接入新的 AI 工具，加一份这样的声明即可，不用改 Cage。声明里还可以写 `title`、`command` 和 `cli`（需要 `engines.cage` 至少为 `0.2.12`），让这个应用不带账号插件也有自己的终端入口，见上文「接入新的 Agent 工具」。
 - 账号插件的 `searchClient`（见下）。
 
 写入条件：账号插件声明的应用，每个 HOME 都写。其他声明在一个 HOME 里满足任一条件才写：`desktopApp` 对应的桌面应用已经由 Cage 装好（在应用第一次启动前就写好），或者这个 HOME 里已经有应用的配置文件夹（`file` 或 `fallbackFiles` 所在的文件夹，适用于用其他方式装的应用）。没装的应用不会多出文件。

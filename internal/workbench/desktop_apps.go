@@ -582,6 +582,12 @@ func (s *Server) runDesktopAppSession(ctx context.Context, t desktopAppTarget, a
 		if err := s.runDesktopAppSupport(ctx, t); err != nil {
 			return err
 		}
+		if t.account == nil {
+			// As Claude Desktop's start: an application installed since
+			// the last refresh gets the computer server before its first
+			// window, not up to a minute after.
+			s.syncHostToolsConfigNow(ctx)
+		}
 		if t.account != nil {
 			if err := s.prepareAppAccountHome(ctx, t.account.spec, t.account.id); err != nil {
 				return err

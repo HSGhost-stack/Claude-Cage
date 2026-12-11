@@ -468,9 +468,17 @@ func (m Manifest) requiredEngineFloor() [3]int {
 		if len(m.Contributes.Clients) > 0 {
 			bump(clientsSince)
 		}
+		for _, client := range m.Contributes.Clients {
+			if client.usesAgentTraits() {
+				bump(agentTraitsSince)
+			}
+		}
 		for _, app := range m.Contributes.Accounts {
 			if app.SearchClient != nil && len(app.SearchClient.MCPConfig.FallbackFiles) > 0 {
 				bump(fallbackFilesSince)
+			}
+			if app.CLI != nil && len(app.CLI.Resume) > 0 {
+				bump(agentTraitsSince)
 			}
 		}
 	}

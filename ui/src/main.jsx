@@ -48,6 +48,8 @@ import { accountTitle, appAccountDesktopPath, appDesktopGroups } from "./app-acc
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
 import { SessionAccount } from "./session-account";
 import { TerminalMenu } from "./terminal-menu";
+import { AgentHandoff, useAgents } from "./agents.jsx";
+import { agentTabAccount, agentTerminalRequest, agentTitle, isAgentTab, withAgentLabels } from "./agents.mjs";
 import { TERMINAL_LIMIT, liveTerminalCount } from "./session-order.mjs";
 import { InitializationGate } from "./initialization";
 import { EnvironmentStorage } from "./environment-storage";
@@ -250,6 +252,7 @@ function App() {
     ? { ...clientStatus, job: { running: true, kind: "start", message: "正在启动 Cage 环境…" } }
     : clientStatus;
   const appAccounts = useAppAccounts(Boolean(status?.vm_running));
+  const agents = useAgents(Boolean(status?.vm_running));
   const layoutScope = terminalLayoutScope(status, clientStorageKey("cage-terminal-splits"));
   const layoutScopeRef = useRef(layoutScope);
   layoutScopeRef.current = layoutScope;
@@ -877,9 +880,9 @@ function App() {
     setTerminalChoice(previous => previous?.anchor === anchor ? null
       : { path: tab.workspace, anchor, split: { target: tab.id, side } });
   };
-  const createTerminal = async (path, kind, accountId, autoHandoff, split) => {
+  const createTerminal = async (path, kind, accountId, autoHandoff, split, agentOptions) => {
     setTerminalChoice(null);
-    const result = await api("/terminals", {
+    const result = await api("/terminals", agentOptions ? agentTerminalRequest(path, agentOptions) : {
       workspace: path, kind,
       ...(accountId && { claude_account_id: accountId }),
       ...(autoHandoff !== undefined && { auto_handoff: autoHandoff }),
@@ -993,8 +996,9 @@ function App() {
     <TerminalMenu choice={terminalChoice} busy={busy} profiles={claudeProfiles}
       atLimit={liveTerminalCount(tabs) + (enrollmentID ? 1 : 0) >= TERMINAL_LIMIT}
       usesOfficialCLI={(settings?.claude_terminal_command?.trim() || "claude") === "claude"}
+      agents={agents.terminal} appAccounts={appAccounts.apps}
       onClose={() => setTerminalChoice(null)}
-      onSelect={(kind, accountId, autoHandoff) => createTerminal(terminalChoice.path, kind, accountId, autoHandoff, terminalChoice.split).catch((e) => notify(e.message))} />
+      onSelect={(kind, accountId, autoHandoff, agentOptions) => createTerminal(terminalChoice.path, kind, accountId, autoHandoff, terminalChoice.split, agentOptions).catch((e) => notify(e.message))} />
   );
   const openEditor = async (path = workspace) => {
     if (!path) { setProjectDialog({}); return; }
@@ -1826,9 +1830,9 @@ function App() {
   const claudeNumbers = new Map(claudeProfiles.accounts?.map(account => [account.id, account.number]));
   const terminalAccountName = (tab) => claudeLabels.get(tab.claude_account_id) ||
     (tab.terminalKind === "claude-login" ? tr("新账号登录") : tab.claude_account_id ? tr("Claude 账号") : "");
-  const displayTabs = orderedTabs(tabs, metadata).map((tab) =>
+  const displayTabs = withAgentLabels(orderedTabs(tabs, metadata).map((tab) =>
     tab.claude_account_id || tab.terminalKind === "claude-login" ? { ...tab,
-      claudeLabel: terminalAccountName(tab), claudeAccountNumber: claudeNumbers.get(tab.claude_account_id) } : tab);
+      claudeLabel: terminalAccountName(tab), claudeAccountNumber: claudeNumbers.get(tab.claude_account_id) } : tab), appAccounts.apps);
   const browserTabs = displayTabs.filter((tab) => tab.kind !== "terminal");
   // Keep the ordinary browser view mounted across short terminal/settings
   // visits. Never retain private/login displays or an unhealthy environment.
@@ -1953,7 +1957,8 @@ function App() {
     const path = tab?.workspace || workspace;
     const account = tab?.claude_account_id && terminalAccountName(tab);
     const detail = tab?.terminalKind === "claude-login" ? tr("登录 · {0}", account || tr("新账号"))
-      : account ? tab.claude_account_source === "default" ? tr("Claude · {0}（启动时账号）", account) : `Claude · ${account}` : "";
+      : account ? tab.claude_account_source === "default" ? tr("Claude · {0}（启动时账号）", account) : `Claude · ${account}`
+      : isAgentTab(tab) ? [agentTitle(tab, agents.agents), agentTabAccount(tab, appAccounts.apps).label].filter(Boolean).join(" · ") : "";
     const location = tab ? `heading-${tab.id}` : "heading";
     const accountControl = tab?.cli_session_id ? (
       <SessionAccount
@@ -1967,6 +1972,9 @@ function App() {
           }
         }}
       />
+    ) : isAgentTab(tab) ? (
+      <AgentHandoff tab={tab} agent={(agents.agents || []).find((entry) => entry.id === tab.agent)} apps={appAccounts.apps}
+        onMoved={(result) => { if (result?.id) showTerminal(result); void appAccounts.load?.(); }} />
     ) : null;
     return <TerminalHeader tab={tab} project={tr(projectName(path, groups, tr("新项目")))} metadata={metadata}
       contentWorkspace={path} terminalDetail={detail} terminalDetailHint={tab?.claude_account_source === "default"

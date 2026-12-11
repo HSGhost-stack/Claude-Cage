@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cagecmd"
 )
 
 // ClientDeclaration says where an assistant application in the environment
@@ -15,10 +17,22 @@ import (
 // one with contributes.clients, and an accounts plugin's searchClient is
 // one too. Of declarations for the same app, a plugin's replaces Cage's
 // whole, and of two plugins' the first by plugin name is used.
+//
+// A declaration that names the application's terminal program (CLI) also
+// makes it an agent of the workbench without an accounts plugin: it is
+// offered where a new terminal is chosen and answers `cage <command>`, with
+// the sign-in of the real home. An accounts plugin for the same application
+// replaces that with its accounts.
 type ClientDeclaration struct {
 	// App names the application, as an accounts plugin names it: its
 	// accounts' homes are given the server too.
 	App string `json:"app"`
+	// Title is the application's name as people know it; App when empty.
+	Title string `json:"title,omitempty"`
+	// Command is the word after `cage` that starts CLI; App when empty.
+	Command string `json:"command,omitempty"`
+	// CLI is the application's terminal program, if it has one.
+	CLI *AccountCLI `json:"cli,omitempty"`
 	// DesktopApp is the desktop application it is: one of the plugin's
 	// desktopApps, or <plugin>/<id>. Once that is installed the files are
 	// written even before the application first starts. Without it, or
@@ -32,6 +46,34 @@ type ClientDeclaration struct {
 // clientsSince is the first application version that reads
 // contributes.clients; older ones reject the field.
 var clientsSince = [3]int{0, 2, 9}
+
+// agentTraitsSince is the first application version that reads what makes
+// a declared application an agent of the workbench: a client's title,
+// command and cli, and a terminal program's resume arguments. Older ones
+// reject the fields.
+var agentTraitsSince = [3]int{0, 2, 12}
+
+// usesAgentTraits reports whether the declaration has a field older
+// application versions reject.
+func (c ClientDeclaration) usesAgentTraits() bool {
+	return c.Title != "" || c.Command != "" || c.CLI != nil
+}
+
+// DisplayTitle is the application's name for people.
+func (c ClientDeclaration) DisplayTitle() string {
+	if c.Title != "" {
+		return c.Title
+	}
+	return c.App
+}
+
+// CommandName is the word after `cage` that starts the terminal program.
+func (c ClientDeclaration) CommandName() string {
+	if c.Command != "" {
+		return c.Command
+	}
+	return c.App
+}
 
 // DesktopAppRef is the plugin and id of the declaration's desktop
 // application, plugin being the declaring plugin's name.
@@ -59,7 +101,32 @@ func (c ClientDeclaration) Check(where string, desktopApps []string) error {
 			return fmt.Errorf("%s: desktopApp %q is not one of this plugin's desktopApps", where, c.DesktopApp)
 		}
 	}
+	if err := c.checkAgent(where); err != nil {
+		return err
+	}
 	return checkSearchClient(SearchClient{MCPConfig: c.MCPConfig, Route: c.Route}, where)
+}
+
+// checkAgent validates what makes the application an agent of the
+// workbench: its name, and the terminal program with the word that starts
+// it, which must not be a command the application has.
+func (c ClientDeclaration) checkAgent(where string) error {
+	if strings.TrimSpace(c.Title) != c.Title || len(c.Title) > 80 {
+		return fmt.Errorf("%s: title is too long, or has spaces around it", where)
+	}
+	if c.CLI == nil {
+		if c.Command != "" {
+			return fmt.Errorf("%s: command needs a cli, the terminal program it starts", where)
+		}
+		return nil
+	}
+	switch {
+	case c.Command != "" && (!pluginName.MatchString(c.Command) || len(c.Command) > 40 || !cagecmd.ValidAccountName(c.Command)):
+		return fmt.Errorf("%s: command %q must be lowercase letters, digits and hyphens, and not a command the application has", where, c.Command)
+	case c.Command == "" && !cagecmd.ValidAccountName(c.App):
+		return fmt.Errorf("%s: app %q is a command the application has; give another command", where, c.App)
+	}
+	return c.CLI.check(where + ": cli")
 }
 
 // checkSearchClient validates the files a client declaration names.
@@ -101,7 +168,7 @@ func (m Manifest) checkClients() error {
 	if floor, ok := engineFloor(engines); !ok || slices.Compare(floor[:], clientsSince[:]) < 0 {
 		return fmt.Errorf("contributes.clients needs engines.cage of at least %d.%d.%d", clientsSince[0], clientsSince[1], clientsSince[2])
 	}
-	var desktopApps, apps []string
+	var desktopApps, apps, commands []string
 	for _, app := range m.Contributes.DesktopApps {
 		desktopApps = append(desktopApps, app.ID)
 	}
@@ -113,6 +180,18 @@ func (m Manifest) checkClients() error {
 			return fmt.Errorf("clients %s: app is repeated", client.App)
 		}
 		apps = append(apps, client.App)
+		if !client.usesAgentTraits() {
+			continue
+		}
+		if floor, ok := engineFloor(engines); !ok || slices.Compare(floor[:], agentTraitsSince[:]) < 0 {
+			return fmt.Errorf("clients %s: title, command and cli need engines.cage of at least %d.%d.%d", client.App, agentTraitsSince[0], agentTraitsSince[1], agentTraitsSince[2])
+		}
+		if client.CLI != nil {
+			if slices.Contains(commands, client.CommandName()) {
+				return fmt.Errorf("clients %s: command is repeated", client.App)
+			}
+			commands = append(commands, client.CommandName())
+		}
 	}
 	return nil
 }

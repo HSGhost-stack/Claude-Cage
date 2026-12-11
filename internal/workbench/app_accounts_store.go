@@ -202,6 +202,9 @@ type appAccountsState struct {
 	// units, in tests, lists the running desktop units instead of the
 	// environment.
 	units func(ctx context.Context) (map[string]bool, error)
+	// roleCall, in tests, answers the extensions' role calls instead of
+	// the plugin.
+	roleCall func(ctx context.Context, p pluginApp, tool, account string, extra map[string]any, out any) error
 }
 
 func (s *Server) appAccountsPath(app string) string {
@@ -338,8 +341,12 @@ func resolveAppAccount(list appAccountList, selector string) (string, error) {
 			return "", fmt.Errorf("有多个账号符合 %s，请改用编号", selector)
 		}
 	}
-	return "", fmt.Errorf("没有找到账号 %s", selector)
+	return "", fmt.Errorf("%w %s", errAppAccountUnknown, selector)
 }
+
+// errAppAccountUnknown is a selector that names no account at all, unlike
+// one that names several.
+var errAppAccountUnknown = errors.New("没有找到账号")
 
 // noteIdentity records what the adapter read. A different sign-in than the
 // recorded one marks the account changed; one another account already has

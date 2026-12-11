@@ -33,7 +33,7 @@ func (a claudeAppAdapter) snapshot(context.Context) (appAccountsEntry, error) {
 		entry.Accounts[i] = appAccountView{ID: c.ID, Number: c.Number, Name: c.Name, Label: c.Label, Enabled: c.Enabled,
 			Status: status, Email: c.Email, Organization: c.Organization, Plan: c.Plan, HandoffGroup: c.HandoffGroup,
 			Windows: claudeWindows(c.Quota), UsageStatus: c.UsageStatus, UsageCheckedAt: c.UsageCheckedAt,
-			DesktopInstanceID: c.DesktopInstanceID}
+			DesktopInstanceID: c.DesktopInstanceID, ProxyNodeID: c.ProxyNodeID}
 	}
 	return entry, nil
 }

@@ -507,6 +507,9 @@ func (s *Server) continueAppAccount(ctx context.Context, p pluginApp, list appAc
 	if err != nil {
 		return
 	}
+	// The conversation goes along when the plugin can move it, before the
+	// window it continues in opens.
+	s.handoffOnSwitch(ctx, p, *from, *to)
 	if !active[d.target] {
 		if _, _, err := s.desktopAppOps.start(s, target, "start", func(ctx context.Context) error {
 			return s.runDesktopAppSession(ctx, target, "start")

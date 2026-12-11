@@ -59,6 +59,27 @@ type AccountsApp struct {
 // absolute path under /usr or /opt, and its arguments.
 type AccountCLI struct {
 	Command []string `json:"command"`
+	// Resume are the arguments that make the program continue the most
+	// recent conversation of the folder it starts in, such as
+	// ["resume", "--last"]. With them a new terminal can be asked to
+	// continue instead of starting afresh. Optional.
+	Resume []string `json:"resume,omitempty"`
+}
+
+// check validates the program and its resume arguments.
+func (c AccountCLI) check(where string) error {
+	if err := checkProgram(c.Command, where+".command"); err != nil {
+		return err
+	}
+	if len(c.Resume) > 8 {
+		return fmt.Errorf("%s.resume: at most eight arguments", where)
+	}
+	for _, argument := range c.Resume {
+		if argument == "" || !validArgument(argument) || strings.Contains(argument, "${") {
+			return fmt.Errorf("%s.resume: argument is not valid", where)
+		}
+	}
+	return nil
 }
 
 // Ways an account signs in.
@@ -331,7 +352,7 @@ func (a AccountsApp) check(desktopApps []string) error {
 		}
 	}
 	if a.CLI != nil {
-		if err := checkProgram(a.CLI.Command, where+": cli.command"); err != nil {
+		if err := a.CLI.check(where + ": cli"); err != nil {
 			return err
 		}
 	}
@@ -463,6 +484,13 @@ func (m *Manifest) checkAccounts() error {
 		if app.SearchClient != nil && len(app.SearchClient.MCPConfig.FallbackFiles) > 0 {
 			if floor, ok := engineFloor(m.Engines.Cage); !ok || slices.Compare(floor[:], fallbackFilesSince[:]) < 0 {
 				return fmt.Errorf("searchClient.mcpConfig.fallbackFiles needs engines.cage of at least %d.%d.%d", fallbackFilesSince[0], fallbackFilesSince[1], fallbackFilesSince[2])
+			}
+		}
+	}
+	for _, app := range apps {
+		if app.CLI != nil && len(app.CLI.Resume) > 0 {
+			if floor, ok := engineFloor(m.Engines.Cage); !ok || slices.Compare(floor[:], agentTraitsSince[:]) < 0 {
+				return fmt.Errorf("cli.resume needs engines.cage of at least %d.%d.%d", agentTraitsSince[0], agentTraitsSince[1], agentTraitsSince[2])
 			}
 		}
 	}

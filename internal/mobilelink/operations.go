@@ -26,6 +26,12 @@ var sessionPath = regexp.MustCompile(`^/api/mobile/cli/sessions/[A-Fa-f0-9]{8}-[
 
 var surfacePath = regexp.MustCompile(`^/api/mobile/(?:browser|desktop)/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/(frame|action|close|upload)$`)
 
+// terminalPath are the terminals of declared agents (Codex and the like),
+// which a phone uses as terminals: there is no structured record of them.
+var terminalPath = regexp.MustCompile(`^/api/mobile/cli/terminals(?:/[0-9a-f]{16}(/input|/resize|/close)?)?$`)
+
+var terminalQuery = regexp.MustCompile(`^after=(?:0|[1-9][0-9]{0,18})$`)
+
 var epochID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 var frameQuery = regexp.MustCompile(`^after=([0-9a-f]{32})$`)
@@ -65,6 +71,15 @@ func allowed(method string, u *url.URL) bool {
 		}
 		_, ok := FrameAfter(u.RawQuery)
 		return ok && match[1] == "frame" && method == http.MethodGet
+	}
+	if match := terminalPath.FindStringSubmatch(u.Path); match != nil {
+		switch {
+		case u.Path == "/api/mobile/cli/terminals":
+			return u.RawQuery == "" && (method == http.MethodGet || method == http.MethodPost)
+		case match[1] != "":
+			return method == http.MethodPost && u.RawQuery == ""
+		}
+		return method == http.MethodGet && (u.RawQuery == "" || terminalQuery.MatchString(u.RawQuery))
 	}
 	match := sessionPath.FindStringSubmatch(u.Path)
 	if match == nil {

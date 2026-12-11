@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TerminalSquare } from "lucide-react";
 import { AgentIcon } from "./agent-icon";
+import { AgentLaunchForm, AgentMenuItems } from "./agents.jsx";
 import { InlineSelect } from "./inline-select";
 import { useTranslation } from "./interface-language.mjs";
 import { TERMINAL_LIMIT } from "./session-order.mjs";
@@ -11,11 +12,14 @@ import {
   reconcileTerminalAccount,
 } from "./terminal-menu-state.mjs";
 
-export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOfficialCLI, onClose, onSelect }) {
+export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOfficialCLI, agents, appAccounts, onClose, onSelect }) {
   const tr = useTranslation();
   const accounts = useMemo(() => profiles.accounts?.filter(profile => !profile.browser_profile || profile.email) ?? null, [profiles.accounts]);
   const menu = useRef(null);
   const [configuring, setConfiguring] = useState(false);
+  // The declared agent whose launch form shows instead of the menu.
+  const [launching, setLaunching] = useState(null);
+  const form = configuring || Boolean(launching);
   const [account, setAccount] = useState("auto");
   const [handoff, setHandoff] = useState(false);
   const manualAccount = useRef(false);
@@ -41,11 +45,11 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
     };
     const keydown = (event) => {
       if (event.defaultPrevented) return;
-      if (event.key === "Escape" || !configuring && event.key === "Tab") {
+      if (event.key === "Escape" || !form && event.key === "Tab") {
         if (event.key === "Escape") event.preventDefault();
         event.stopPropagation();
         dismiss(true);
-      } else if (!configuring && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+      } else if (!form && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
         event.preventDefault();
         const items = [...node.querySelectorAll("button:not(:disabled)")];
         const index = items.indexOf(document.activeElement);
@@ -65,7 +69,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
       document.removeEventListener("keydown", keydown);
       document.removeEventListener("cage-close-modal", closeCommand);
     };
-  }, [choice, configuring]);
+  }, [choice, form]);
 
   const applyAccount = (id, { userInitiated = false } = {}) => {
     if (userInitiated) {
@@ -95,6 +99,10 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
     setConfiguring(true);
     void profiles.load();
   };
+  const startAgent = (options) => onSelect("agent", "", undefined, options);
+  if (launching) {
+    return <AgentLaunchForm menuRef={menu} agent={launching} apps={appAccounts} busy={busy} onStart={startAgent} />;
+  }
   if (configuring) {
     const eligible = eligibleAutoAccounts(accounts);
     const autoDisabled = autoSelectionUnavailable(accounts);
@@ -133,6 +141,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
       <button role="menuitem" disabled={busy || atLimit} onClick={configureCode}>
         <AgentIcon />{tr("Claude 终端")}
       </button>
+      <AgentMenuItems agents={agents} apps={appAccounts} disabled={busy || atLimit} onStart={startAgent} onConfigure={setLaunching} />
     </div>
   );
 }

@@ -22,7 +22,7 @@ import { getClientContext, isRemoteClient } from "./client-context.mjs";
 import logo from "./logo.png";
 import "./account.css";
 import { Modal } from "./modal";
-import { TokenUsagePanel } from "./token-usage.jsx";
+import { AgentTokenUsage } from "./agents.jsx";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { LanguageSettings } from "./language-settings";
@@ -778,7 +778,7 @@ export function AccountSettings({ busy: environmentBusy, onDirty, onConfirm }) {
         </fieldset>
       </form>
       {(feedbackTarget === "profile" || !passwordOpen) && feedback}
-      <TokenUsagePanel onConfirm={onConfirm} />
+      <AgentTokenUsage onConfirm={onConfirm} />
       {passwordOpen && <Modal title={account.trusted_local ? tr("设置账户密码") : tr("修改密码")} onClose={closePassword}>
         <form className="account-password-dialog" onSubmit={(event) => save(event, true)}>
           <fieldset disabled={busy || environmentBusy}>

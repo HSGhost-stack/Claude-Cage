@@ -93,6 +93,7 @@ type Server struct {
 	claudeAccounts                                   claudeAccountManager
 	appAccounts                                      appAccountsState
 	tokenUsage                                       tokenUsageManager
+	agentTokenUsage                                  agentTokenUsageManager
 	accountNetworks                                  accountNetworks
 	favoriteStore                                    favoriteStore
 	diagnosticMu                                     sync.Mutex
@@ -432,6 +433,7 @@ func (s *Server) handler() http.Handler {
 	s.agentNativeRoutes(mux)
 	s.mobileCLIRoutes(mux)
 	s.mobileSurfaceRoutes(mux)
+	s.mobileAgentRoutes(mux)
 	mux.HandleFunc("GET /api/agent-awake", s.agentAwakeSettings)
 	mux.HandleFunc("POST /api/agent-awake", s.agentAwakeSettings)
 	mux.HandleFunc("GET /api/mobile-pair", s.phoneStatus)
@@ -511,6 +513,9 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/diagnostics/export", s.diagnosticExport)
 	mux.HandleFunc("GET /api/claude-accounts", s.listClaudeAccounts)
 	mux.HandleFunc("POST /api/claude-accounts", s.mutateClaudeAccounts)
+	mux.HandleFunc("GET /api/agents", s.listAgents)
+	mux.HandleFunc("GET /api/agents/{agent}/token-usage", s.getAgentTokenUsage)
+	mux.HandleFunc("POST /api/agents/{agent}/token-usage", s.mutateAgentTokenUsage)
 	mux.HandleFunc("GET /api/app-accounts", s.listAppAccounts)
 	mux.HandleFunc("POST /api/app-accounts", s.mutateAppAccounts)
 	mux.HandleFunc("GET /api/app-accounts/{app}/{account}/desktop/{action}", s.serveAppAccountDesktop)

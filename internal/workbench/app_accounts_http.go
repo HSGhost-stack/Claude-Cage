@@ -14,7 +14,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"al.essio.dev/pkg/shellescape"
 	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
 	"github.com/Lee-xeo/Claude-Cage/internal/cagecmd"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
@@ -35,6 +34,8 @@ type appAccountInput struct {
 	Order        []string              `json:"order,omitempty"`
 	Scheduling   *appAccountScheduling `json:"scheduling,omitempty"`
 	Workspace    string                `json:"workspace,omitempty"`
+	// Target is the account a handoff moves the conversation to.
+	Target string `json:"target,omitempty"`
 	// Identity is the address the user saw when joining the default window.
 	Identity string `json:"identity,omitempty"`
 	// ProxyNodeID changes the account's egress node; "" follows the
@@ -90,6 +91,8 @@ func (s *Server) mutateAppAccounts(w http.ResponseWriter, r *http.Request) {
 		}
 	case "terminal":
 		reply, err = s.startAppAccountTerminal(r.Context(), p, input.ID, input.Workspace, nil)
+	case "handoff":
+		reply, err = s.handoffAppAccount(r.Context(), p, input.ID, input.Target, input.Workspace)
 	default:
 		err = errors.New("未知的操作")
 	}
@@ -410,24 +413,10 @@ func (s *Server) prepareAppAccountHome(ctx context.Context, p pluginApp, id stri
 }
 
 // appAccountTerminalScript runs the app's terminal program, or command, in
-// the account's home, from the project folder.
+// the account's home, from the project folder, and ends with it. See
+// agentTerminalScript, which every terminal of an agent shares.
 func appAccountTerminalScript(p pluginApp, home, workspace string, command []string) string {
-	if command == nil && p.app.CLI != nil {
-		command = p.app.CLI.Command
-	}
-	args, env := appAccountLaunchValues(p.app.Launch, home)
-	words := []string{"/usr/bin/env", "-u", "XDG_CONFIG_HOME", "-u", "XDG_DATA_HOME", "-u", "XDG_CACHE_HOME", "-u", "XDG_STATE_HOME", "HOME=" + home}
-	for _, name := range sortedKeys(env) {
-		words = append(words, name+"="+env[name])
-	}
-	words = append(append(words, command...), args...)
-	run := "exec " + shellescape.QuoteCommand(words)
-	if workspace != "" {
-		run = "cd -- " + shellescape.Quote(workspace) + " && " + run
-	} else {
-		run = "cd \"$HOME\" && " + run
-	}
-	return "exec /bin/bash -lc " + shellescape.Quote(run)
+	return agentTerminalScript(p, home, workspace, command, nil, agentScriptOptions{})
 }
 
 // appAccountTerminalHome prepares an account's home and names it as the
@@ -444,52 +433,17 @@ func (s *Server) appAccountTerminalHome(ctx context.Context, p pluginApp, a appA
 }
 
 // startAppAccountTerminal opens a workbench terminal running the app's
-// terminal program, or command, for an account.
+// terminal program, or command, for an account: an agent's terminal, as
+// the terminal menu opens (agent_terminal.go).
 func (s *Server) startAppAccountTerminal(ctx context.Context, p pluginApp, id, workspace string, command []string) (map[string]any, error) {
-	if p.app.CLI == nil && command == nil {
-		return nil, errors.New(p.app.Title + " 没有终端程序")
-	}
-	if p.problem != "" {
-		return nil, errors.New(p.problem)
-	}
-	s.appAccounts.mu.Lock()
-	list, err := s.loadAppAccounts(p.app.App)
-	s.appAccounts.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	a := list.find(id)
-	if a == nil {
+	if id == "" {
 		return nil, errors.New("账号不存在，请刷新后重试")
 	}
-	if !s.op.TryLock() {
-		return nil, errTerminalBusy
+	launch := agentLaunch{account: id, workspace: workspace, command: command}
+	if command != nil {
+		launch.title = p.app.Title + " 登录"
 	}
-	defer s.op.Unlock()
-	if !s.vmRunning() || s.busy() {
-		return nil, errTerminalNotReady
-	}
-	if err := s.terminals.canStart(); err != nil {
-		return nil, err
-	}
-	folder, err := s.connectProject(workspace, false)
-	if err != nil {
-		return nil, err
-	}
-	home, err := s.appAccountTerminalHome(ctx, p, *a)
-	if err != nil {
-		return nil, err
-	}
-	cwd := ""
-	if folder != "" {
-		cwd = guestPath(folder)
-	}
-	script, err := s.routeAppAccountScript(ctx, *a, appAccountTerminalScript(p, home, cwd, command))
-	if err != nil {
-		return nil, err
-	}
-	cmd := s.sshCommand(s.lifetimeContext(), "-tt", s.sshTarget(), "--", script)
-	session, err := s.terminals.startReplacing(terminalRequest{}, cmd, folder, "shell", claudeSelection{}, nil, func() (terminalPTY, error) { return startTerminal(cmd, 100, 30) })
+	session, err := s.startAgentTerminal(ctx, p, launch)
 	if err != nil {
 		return nil, err
 	}

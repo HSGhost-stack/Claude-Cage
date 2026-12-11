@@ -17,11 +17,15 @@ import (
 // Claude account's name always comes first: only a name no Claude account
 // has reaches an app, and `--app`, which cannot be an account name, reaches
 // it whatever the accounts are called. No word becomes reserved.
+//
+// An app here is any agent but Claude (agents.go): one with accounts, or
+// one a client declaration gives a terminal program, which runs with the
+// real home's sign-in.
 
 // hostCLIApp is the app a terminal request names, if it names one.
 func (s *Server) hostCLIApp(in hostCLIRequest) (pluginApp, bool) {
 	if in.App != "" {
-		p, _ := s.pluginAppByCommand(in.App)
+		p, _ := s.agentAppByCommand(in.App)
 		return p, true // an unknown app is reported by hostCLIStartApp
 	}
 	if in.Action != "run-by-name" || in.Name == "" || in.Account != "" {
@@ -32,22 +36,34 @@ func (s *Server) hostCLIApp(in hostCLIRequest) (pluginApp, bool) {
 			return pluginApp{}, false
 		}
 	}
-	return s.pluginAppByCommand(in.Name)
+	return s.agentAppByCommand(in.Name)
 }
 
-// pickAppAccount chooses the account for `cage <app>` without a name, by
-// the app's scheduling, as Claude picks for new work.
-func pickAppAccount(list appAccountList, scope string, now time.Time) string {
+// pickAppAccount chooses the account for new work without a named one, by
+// the app's scheduling, as Claude picks: active counts the live terminals
+// of each account, which the balanced mode spreads work over.
+func pickAppAccount(list appAccountList, scope string, active map[string]int, now time.Time) string {
 	candidates := make([]accounts.Candidate, len(list.Accounts))
 	for i, a := range list.Accounts {
-		candidates[i] = accounts.Candidate{ID: a.ID, Enabled: a.Enabled, Ready: a.Status == "ready", Windows: a.Windows, Scope: scope}
+		candidates[i] = accounts.Candidate{ID: a.ID, Enabled: a.Enabled, Ready: a.Status == "ready", Active: active[a.ID], Windows: a.Windows, Scope: scope}
 	}
 	return accounts.Pick(candidates, list.Scheduling.Mode, list.LastPick, "", now)
 }
 
 // appCLIAccount resolves the account a terminal request names: its first
 // argument when that is one of the app's accounts, otherwise the pick.
+// A first word that is no account belongs to the terminal program, as in
+// `cage codex exec ...`: the program takes its own subcommands the way
+// `cage claude` passes Claude's. An app with only a window has no program
+// to give words to, so there the word must be an account.
 func (s *Server) appCLIAccount(p pluginApp, args []string) (appAccountRecord, []string, error) {
+	separator := len(args) > 0 && args[0] == "--"
+	if separator {
+		args = args[1:]
+	}
+	if p.accountless {
+		return defaultAppRecord(), args, nil
+	}
 	s.appAccounts.mu.Lock()
 	list, err := s.loadAppAccounts(p.app.App)
 	s.appAccounts.mu.Unlock()
@@ -55,19 +71,22 @@ func (s *Server) appCLIAccount(p pluginApp, args []string) (appAccountRecord, []
 		return appAccountRecord{}, nil, err
 	}
 	if len(list.Accounts) == 0 {
+		if p.app.CLI != nil {
+			// As Claude with no account added: the real home's sign-in.
+			return defaultAppRecord(), args, nil
+		}
 		return appAccountRecord{}, nil, fmt.Errorf("%s 还没有账号，请先在工作台添加", p.app.Title)
 	}
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+	if !separator && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		id, err := resolveAppAccount(list, args[0])
-		if err != nil {
+		switch {
+		case err == nil:
+			return *list.find(id), args[1:], nil
+		case p.app.CLI == nil || !errors.Is(err, errAppAccountUnknown):
 			return appAccountRecord{}, nil, fmt.Errorf("%s：%w", p.app.Title, err)
 		}
-		return *list.find(id), args[1:], nil
 	}
-	if len(args) > 0 && args[0] == "--" {
-		args = args[1:]
-	}
-	id := pickAppAccount(list, "", time.Now())
+	id := pickAppAccount(list, "", s.terminals.agentLoad(p.app.App), time.Now())
 	if id == "" {
 		return appAccountRecord{}, nil, fmt.Errorf("%s 没有可自动分配的账号，请指定账号", p.app.Title)
 	}
@@ -165,8 +184,11 @@ func (s *Server) hostCLIStartApp(ctx context.Context, c *hostCLIConn, in hostCLI
 	if err != nil {
 		return nil, false, err
 	}
-	command := append(append([]string{}, p.app.CLI.Command...), args...)
-	script, err := s.routeAppAccountScript(ctx, account, appAccountTerminalScript(p, home, cwd, command))
+	request := terminalRequest{hostInput: true, Agent: p.app.App, agentAccount: account.ID, title: p.app.Title}
+	if in.TTY && s.supportsAgentAwake() {
+		request.programStatusID = randomToken()[:32]
+	}
+	script, err := s.routeAppAccountScript(ctx, account, agentTerminalScript(p, home, cwd, nil, args, agentScriptOptions{statusID: request.programStatusID}))
 	if err != nil {
 		return nil, false, err
 	}
@@ -189,7 +211,7 @@ func (s *Server) hostCLIStartApp(ctx context.Context, c *hostCLIConn, in hostCLI
 		if !hostCLISize(cols, rows) {
 			cols, rows = 100, 30
 		}
-		proc.session, err = s.terminals.startReplacing(terminalRequest{hostInput: true}, proc.cmd, project, "shell", claudeSelection{},
+		proc.session, err = s.terminals.startReplacing(request, proc.cmd, project, agentTerminalKind, claudeSelection{},
 			func() { s.releaseCLIProcess(use) }, func() (terminalPTY, error) { return startTerminal(proc.cmd, cols, rows) })
 	} else {
 		proc.cmd.Stdout = &hostCLIPipeOutput{conn: c}

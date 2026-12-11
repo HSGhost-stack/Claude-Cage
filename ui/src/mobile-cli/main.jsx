@@ -18,6 +18,8 @@ import { useTranslation } from "../interface-language.mjs";
 import "./mobile.css";
 import { IconHints } from "../icon-hints.jsx";
 import { MessageBody, ToolActivity, TranscriptContext } from "./transcript";
+import { AgentTerminal } from "./agent-terminal.jsx";
+import { startAccount, terminalID } from "./agent-terminal.mjs";
 
 const labels = {
 	queued: mobileText("消息已送达"),
@@ -39,7 +41,8 @@ function route() {
   const id = value?.displayID || value?.browser;
   const displayID = typeof id === "string" && /^[a-f0-9-]{36}$/.test(id) ? id : "";
   const tool = ["settings", "archived"].includes(value?.tool) ? value.tool : displayID && ["browser", "claude", "desktop"].includes(value.tool) ? value.tool : displayID ? "browser" : "code";
-  return {tool, displayID, project: typeof value?.project === "string" ? value.project : "", session: typeof value?.session === "string" ? value.session : ""};
+  return {tool, displayID, project: typeof value?.project === "string" ? value.project : "", session: typeof value?.session === "string" ? value.session : "",
+    terminal: tool === "code" && typeof value?.terminal === "string" && terminalID.test(value.terminal) ? value.terminal : ""};
 }
 function saveRoute(next, push) {
   history[push ? "pushState" : "replaceState"]({ ...history.state, cageCLI: next }, "");
@@ -156,10 +159,14 @@ function App() {
     const load = async () => {
       const expectedCatalog = catalogGeneration.current;
       try {
-        const [info, list] = await Promise.all([request("/projects", options), request("/sessions", options)]);
+        // The agents' terminals come with the catalog. A host that does not
+        // know them yet answers an error, which only leaves them out.
+        const [info, list, agentTerminals] = await Promise.all([request("/projects", options), request("/sessions", options),
+          request("/terminals", options).catch(error => { if (controller.signal.aborted || accessDenied(error)) throw error; return null; })]);
         if (controller.signal.aborted || expectedAccess !== accessGeneration.current || expectedCatalog !== catalogGeneration.current) return;
         for (const session of list.sessions || []) archivedSessions.current.delete(session.id);
-        setCatalog({ ...info, sessions: (list.sessions || []).map(session => list.notice ? {...session, active:false} : session) }); setGate(""); setError(mobileBackendText(list.notice) || "");
+        setCatalog({ ...info, sessions: (list.sessions || []).map(session => list.notice ? {...session, active:false} : session),
+          agents: agentTerminals?.agents || [], terminals: agentTerminals?.terminals || [] }); setGate(""); setError(mobileBackendText(list.notice) || "");
       } catch (error) {
         if (controller.signal.aborted) return;
         if (accessDenied(error)) { restricted(error); return; }
@@ -247,6 +254,35 @@ function App() {
     } finally { createBusy.current = false; setCreating(false); }
   };
   const session = current.session;
+  const openTerminal = (terminal, push = true) => {
+    const next = {tool: "code", displayID: "", project: terminal.workspace, session: "", terminal: terminal.id};
+    pageGeneration.current++;
+    saveRoute(next, push); setCurrent(next); setError(""); setDrawer(false);
+  };
+  // A terminal that is gone (closed here or on the computer) gives way to
+  // the project's list.
+  const leaveTerminal = () => {
+    open(route().project);
+    if (matchesTabletWorkspace()) setSidebarOpen(true);
+    else setDrawer(phoneWorkspace);
+    refreshAll();
+  };
+  const startTerminal = async (target, agent) => {
+    if (!target || createBusy.current || !catalog.ready) return;
+    createBusy.current = true; setCreating(true); setError("");
+    const generation = pageGeneration.current;
+    try {
+      const terminal = await request("/terminals", { body: { workspace: target.path, agent: agent.id, agent_account_id: startAccount(agent) } });
+      if (generation !== pageGeneration.current) return;
+      setCatalog(old => old && ({...old, terminals: [...(old.terminals || []).filter(entry => entry.id !== terminal.id), terminal]}));
+      setExpanded(previous => new Map(previous).set(target.path, true));
+      openTerminal(terminal);
+    } catch (error) {
+      if (generation !== pageGeneration.current) return;
+      if (accessDenied(error)) restricted(error); else setError(error.message);
+    } finally { createBusy.current = false; setCreating(false); }
+  };
+  const terminalRows = {current: current.tool === "code" ? current.terminal : "", starting: creating, onOpen: openTerminal, onNew: startTerminal};
   const selectTool = (tool, push = true, url = "") => {
     if (tool !== current.tool || !push) {
       const id = crypto.randomUUID();
@@ -259,8 +295,9 @@ function App() {
   };
   const leaveDisplay = () => {
     browserControls.current?.close();
-    open(current.project, session);
-    if (!openBrowserRequest.current?.url) {
+    if (current.terminal) openTerminal({id: current.terminal, workspace: current.project}, false);
+    else open(current.project, session);
+    if (!openBrowserRequest.current?.url && !current.terminal) {
       if (wideWorkspace) setSidebarOpen(true);
       else setDrawer(true);
     }
@@ -270,7 +307,7 @@ function App() {
     return deviceCommand("home");
   };
   const codeNavigation = <CodeNavigation catalog={catalog} project={project} sessions={sessions} current={session}
-    creating={creating || actionBusy} onAction={chooseSessionAction} onProject={path => open(path)} onNew={() => start(project)} formatTime={displayTime}
+    creating={creating || actionBusy} onAction={chooseSessionAction} onProject={path => open(path)} onNew={() => start(project)} formatTime={displayTime} terminals={terminalRows}
     onSession={id => {open(sessions.find(session => session.id === id)?.workspace || project.path, id, true); setDrawer(false);}} />;
   const activeTool = workspaceTools.find(entry => entry.id === current.tool);
   const settingsPage = tool => {
@@ -303,7 +340,7 @@ function App() {
   const sidebarChildren = <>
     {error && <Notice onRetry={refreshAll}>{error}</Notice>}
     {gate ? <Notice onRetry={refreshAll}>{gate}</Notice> : <ProjectTree catalog={catalog} projectPath={current.project}
-      sessionID={current.tool === "code" ? session : ""} creating={creating || actionBusy} onNew={start} onAction={chooseSessionAction} formatTime={displayTime}
+      sessionID={current.tool === "code" ? session : ""} creating={creating || actionBusy} onNew={start} onAction={chooseSessionAction} formatTime={displayTime} terminals={terminalRows}
       onSession={(path,id) => {open(path,id,true); setDrawer(false);}} expanded={expanded}
       toggle={(path,next) => setExpanded(previous => new Map(previous).set(path,next))} />}
   </>;
@@ -319,7 +356,8 @@ function App() {
           ? <div className="workspace-address-slot" ref={setAddressSlot} />
           : current.tool === "code" && session
             ? <div className="topbar-chat-slot" ref={setHeaderSlot} />
-            : <div className="topbar-title-slot"><span>{current.tool === "archived" ? mobileText("已归档会话") : current.tool === "settings" ? mobileText("设置") : activeTool?.name || "Claude Code"}</span></div>
+            : <div className="topbar-title-slot"><span>{current.tool === "archived" ? mobileText("已归档会话") : current.tool === "settings" ? mobileText("设置")
+              : current.tool === "code" && current.terminal ? catalog?.terminals?.find(entry => entry.id === current.terminal)?.title || mobileText("终端") : activeTool?.name || "Claude Code"}</span></div>
       ) : (
         <div className="top-actions"><div className="connection-host"><Monitor size={16} /><span>{catalog?.host || mobileText("连接电脑")}</span></div></div>
       )}
@@ -340,6 +378,9 @@ function App() {
             ? <RemoteDisplay controls={browserControls} key={current.displayID} id={current.displayID} tool={current.tool} addressSlot={addressSlot}
               start={openBrowserRequest.current?.id === current.displayID} initialURL={openBrowserRequest.current?.url || ""} visible={visible}
               onBack={leaveDisplay} onReopen={() => selectTool(current.tool, false, openBrowserRequest.current?.url)} />
+          : current.tool === "code" && current.terminal
+            ? <AgentTerminal key={current.terminal} id={current.terminal} visible={visible} onDenied={restricted} onMissing={leaveTerminal} onClosed={leaveTerminal}
+              onBack={phoneWorkspace ? undefined : () => open(current.project)} />
           : session
             ? <Chat key={session} id={session} drafts={drafts.current} ready={catalog.ready} visible={visible} refresh={refresh}
               headerSlot={phoneWorkspace ? headerSlot : null}

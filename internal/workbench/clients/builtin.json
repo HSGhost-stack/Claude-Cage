@@ -1,6 +1,7 @@
 [
   {
     "app": "antigravity",
+    "title": "Antigravity",
     "desktopApp": "antigravity-app/antigravity",
     "mcpConfig": {
       "format": "json",
@@ -12,7 +13,9 @@
   },
   {
     "app": "codex",
+    "title": "Codex",
     "desktopApp": "codex-app/codex",
+    "cli": { "command": ["/usr/lib/chatgpt/resources/codex"], "resume": ["resume", "--last"] },
     "mcpConfig": { "format": "toml", "file": "~/.codex/config.toml", "table": "mcp_servers" },
     "route": { "instructions": "~/.codex/AGENTS.md" }
   }

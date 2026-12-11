@@ -3990,5 +3990,13 @@
   "启动参数不能包含控制字符或换行": "Los argumentos de inicio no pueden contener caracteres de control ni saltos de línea",
   "出于安全限制，调试地址仅允许本机回环（127.0.0.1 / localhost）": "Por seguridad, la dirección de depuración solo permite el bucle local (127.0.0.1 / localhost)",
   "桌面应用启动参数文件来自更新版本的 Cage，已保留原样，未作修改。请升级 Cage 后再更改": "El archivo de argumentos de inicio de aplicaciones de escritorio proviene de una versión más reciente de Cage y se ha mantenido sin cambios. Actualiza Cage antes de modificarlo",
-  "桌面应用启动参数文件无法识别，已保留原样，未作修改": "No se pudo reconocer el archivo de argumentos de inicio de aplicaciones de escritorio; se ha mantenido sin cambios"
+  "桌面应用启动参数文件无法识别，已保留原样，未作修改": "No se pudo reconocer el archivo de argumentos de inicio de aplicaciones de escritorio; se ha mantenido sin cambios",
+  "{0} 终端": "Terminal de {0}",
+  "继续上次对话": "Continuar la última conversación",
+  "{0} 本地用量": "Uso local de {0}",
+  "清除已保存的 Token 计数，并从现在起重新统计。{0} 自己的记录、登录和项目保留。": "Borra los recuentos de tokens guardados y vuelve a contar desde ahora. Los registros propios de {0}, los inicios de sesión y los proyectos se conservan.",
+  "尚无可统计的 Token 记录。使用 {0} 后刷新。": "Aún no hay registros de tokens. Actualice después de usar {0}.",
+  "计数由 {0} 的账号插件从各账号配置的本地记录中读取，只保存日期、模型和四类 Token 计数，不保存对话、代码或密钥。打开本页或点击刷新时读取，最多每分钟一次。日志来源表示账号配置，不代表实际扣费账号。": "El complemento de cuentas de {0} lee los recuentos de los registros locales de cada configuración de cuenta; solo se guardan la fecha, el modelo y los cuatro recuentos de tokens, nunca conversaciones, código ni claves. Se leen al abrir esta página o al pulsar actualizar, como máximo una vez por minuto. El origen del registro indica la configuración de la cuenta, no la cuenta a la que realmente se factura.",
+  "统计对象": "Estadísticas de",
+  "在所选账号下打开一个新终端并接着这段对话，原终端和原账号的历史保留不动。": "Abre una terminal nueva con la cuenta seleccionada y continúa allí esta conversación; la terminal original y el historial de la cuenta original no se modifican."
 }

@@ -78,3 +78,43 @@ func TestArchivedSessionQuery(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentTerminalOperations(t *testing.T) {
+	const id = "a1b2c3d4e5f60708"
+	for _, tc := range []struct {
+		method, path, query string
+		want                bool
+	}{
+		{"GET", "/api/mobile/cli/terminals", "", true},
+		{"POST", "/api/mobile/cli/terminals", "", true},
+		{"GET", "/api/mobile/cli/terminals", "after=1", false},
+		{"DELETE", "/api/mobile/cli/terminals", "", false},
+		{"GET", "/api/mobile/cli/terminals/" + id, "", true},
+		{"GET", "/api/mobile/cli/terminals/" + id, "after=0", true},
+		{"GET", "/api/mobile/cli/terminals/" + id, "after=1048576", true},
+		{"GET", "/api/mobile/cli/terminals/" + id, "after=01", false},
+		{"GET", "/api/mobile/cli/terminals/" + id, "after=-1", false},
+		{"GET", "/api/mobile/cli/terminals/" + id, "after=1&after=2", false},
+		{"GET", "/api/mobile/cli/terminals/" + id, "after=1&replay=1", false},
+		{"GET", "/api/mobile/cli/terminals/" + id, "after=12345678901234567890", false},
+		{"POST", "/api/mobile/cli/terminals/" + id, "", false},
+		{"POST", "/api/mobile/cli/terminals/" + id + "/input", "", true},
+		{"POST", "/api/mobile/cli/terminals/" + id + "/resize", "", true},
+		{"POST", "/api/mobile/cli/terminals/" + id + "/close", "", true},
+		{"GET", "/api/mobile/cli/terminals/" + id + "/input", "", false},
+		{"POST", "/api/mobile/cli/terminals/" + id + "/input", "after=1", false},
+		{"POST", "/api/mobile/cli/terminals/" + id + "/stream", "", false},
+		{"GET", "/api/mobile/cli/terminals/" + strings.ToUpper(id), "", false},
+		{"GET", "/api/mobile/cli/terminals/" + id + "00", "", false},
+		{"GET", "/api/mobile/cli/terminals/../sessions", "", false},
+		// The desktop's own terminal routes stay out of a phone's reach.
+		{"GET", "/api/terminals", "", false},
+		{"POST", "/api/terminals", "", false},
+		{"GET", "/api/terminals/" + id + "/stream", "", false},
+	} {
+		u := &url.URL{Path: tc.path, RawQuery: tc.query}
+		if got := allowed(tc.method, u); got != tc.want {
+			t.Errorf("%s %s allowed=%v, want %v", tc.method, u.RequestURI(), got, tc.want)
+		}
+	}
+}

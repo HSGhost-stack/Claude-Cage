@@ -237,7 +237,8 @@ Top level: `"target": "workspace"`, `"roles": ["accounts"]`, exactly one `mcpSer
 }
 ```
 - `app`: the id of the app's accounts. `command`: the word that opens an account from the terminal, as `<command> <account name>`; `app` when omitted. A word the terminal already uses is refused, and when the user already has an assistant account of that name, that account wins and the app is reached with `--app <command> <account name>`.
-- `desktopApp`: a desktop app another plugin brings, written `<plugin>/<id>`; each account gets its own window of it. `cli`: the app's terminal program, a name on the PATH or an absolute path under /usr or /opt. At least one of the two.
+- `desktopApp`: a desktop app another plugin brings, written `<plugin>/<id>`; each account gets its own window of it. `cli`: the app's terminal program, a name on the PATH or an absolute path under /usr or /opt. At least one of the two. With a `cli` the app is offered where the user opens a new terminal, beside the built-in assistant, and each account's terminal runs in that account's home.
+- `cli.resume` (optional, workbench 0.2.12 and later): the arguments that make the program continue the most recent conversation of the folder it starts in, such as `["resume", "--last"]`. With it a new terminal can be asked to continue instead of starting afresh.
 - `login`: `{"kind": "desktop"}` signs in inside the account's own window (needs `desktopApp`); `{"kind": "cli", "command": ["example", "login"]}` runs a sign-in command in a terminal with the account's home.
 - `home.shared`: paths every account and the default instance see as one copy (global instructions, extensions); `kind` is `file` or `dir`. `home.passthrough`: the user's own files the app reads; `~/.gitconfig`, `~/.config/git` and `~/.ssh` always are. Everything else in an account's home is its own. Paths are written `~/...`, must not overlap, and can never be the keyring or the workbench's or assistant's own folders.
 - `launch`: optional `args` and `env` added when an account starts. The only variable is `${ACCOUNT_HOME}`; `HOME` and `XDG_*` are set by the workbench.
@@ -248,6 +249,7 @@ Top level: `"target": "workspace"`, `"roles": ["accounts"]`, exactly one `mcpSer
 Without it the draft is refused: every assistant app must use the project search tools (see the `search` topic). The workbench itself writes, in every account's home and the real one, and only entries it owns:
 - `mcpConfig`: the app's MCP server file. JSON: `"key"` is the path to the servers object (`["mcpServers"]`); TOML: `"table"` is the servers table (`"mcp_servers"`). The `computer` server is added there.
 - Apps that need no accounts: any plugin may declare the same `mcpConfig` and `route` as `contributes.clients` (workbench 0.2.9 and later), `[{"app": "<id>", "desktopApp": "<plugin>/<id>", "mcpConfig": {...}, "route": {...}}]`, at most 4. The workbench writes them once that desktop app is installed, or in a home that already has the app's configuration folder. The workbench already knows Codex and Antigravity; a plugin declaration of the same app replaces its own.
+- An agent without accounts (workbench 0.2.12 and later): a `contributes.clients` entry may also give `"title"` (the app's name), `"cli": {"command": [...], "resume": [...]}` (its terminal program) and `"command"` (the word that starts it from the terminal; `app` when omitted). The app is then offered where the user opens a new terminal and answers that command, with the sign-in of the real home, and needs no adapter. An accounts adapter for the same app replaces the entry and adds the accounts.
 - `mcpConfig.fallbackFiles` (optional, workbench 0.2.9 and later): where older or newer versions of the app keep the same file, when the app has moved it, newest first after `file`. In each home the workbench writes the first of `file` and these whose folder exists, and `file` when none does. Antigravity, for example, moved `~/.gemini/antigravity/mcp_config.json` to `~/.gemini/config/mcp_config.json`.
 - `route.instructions`: the app's global instructions file. A managed block there tells the app to use `search_files`, `find_files` and `search_excludes` for shared projects, and when it may fall back to its own tools.
 - `route.disableTools` (optional): one setting that turns the app's own search tool off, as `{"format": "json"|"toml", "file": "~/...", "key": [...], "value": false}` (for TOML, the table then the key). Only apps whose configuration has such a setting.
@@ -258,7 +260,8 @@ Called by the workbench only, never shown to the assistant or a view. Every call
 - `account_identity` (required) returns `{"logged_in": true, "email": "a@example.com", "organization": "", "plan": "", "display": ""}`. `email` must be a plain address.
 - `account_quota` (required) returns `{"status": "reported", "scope": "<model in use, or empty>", "windows": [{"key": "model-a", "label": "Model A", "kind": "model", "remaining_percent": 42.5, "resets_at": 1767225600, "observed_at": 1767222000}]}`. `status` is `reported`, `partial`, `unavailable`, `not_applicable` or `error`; percentages are 0-100 left; times are Unix seconds (`resets_at` 0 when unknown) and never in the future for `observed_at`. `reported` lists every window the account has, and windows it no longer lists are dropped; `partial` only updates the windows it lists.
 - `account_events` (optional) returns `{"events": [{"kind": "quota", "model": "model-a", "at": 1767222000}]}`: failures the app reported recently. `kind` is `quota`, `overloaded`, `auth` or `unknown`; only `quota` can lead to switching accounts.
-- `account_handoff_prepare` and `account_handoff_apply` for `handoff`; `account_token_stats` for `token_stats`, returning `{"days": [{"day": "2026-01-01", "input": 0, "output": 0}]}`.
+- `account_token_stats` for `token_stats` (called by workbench 0.2.12 and later). Also receives `since` (Unix seconds, when the user last cleared the statistics; 0 when never). Returns `{"days": [{"date": "2026-01-01", "model": "model-a", "input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "requests": 0}]}`: every day the account's local records still hold, in the environment's local dates, not only the new ones. From the earliest day of an answer on, the answer replaces what the workbench saved for the account; earlier saved days stay, and an empty answer changes nothing. Rows with an impossible date or count are dropped.
+- `account_handoff_prepare` and `account_handoff_apply` for `handoff` (called by workbench 0.2.12 and later). `account_handoff_prepare` is called for the account a conversation is in, with `workspace` (the project's path in the environment, or empty): return `{"conversation": "<id>", "title": "<optional>"}`, the latest conversation of that folder, or an empty `conversation` when there is none; read only. `account_handoff_apply` is called for the account it goes to, with `source` (the account it comes from, shaped as `account`), `conversation` and `workspace`: copy the conversation into `account.home` and return `{"resume": ["resume", "<id>"]}`, the terminal program's arguments that continue it there (at most 8, each at most 200 characters; empty to use the manifest's `cli.resume`). Write under the target `home` only and leave the source account's history as it is.
 """,
     "settings": """# User Settings & Secrets (`contributes.settings`)
 
@@ -1266,6 +1269,18 @@ def validate_program(command: Any, where: str) -> list[str]:
     return errors
 
 
+def validate_cli(cli: Any, where: str) -> list[str]:
+    """A terminal program: its command, and optionally the arguments that
+    continue the most recent conversation of the folder it starts in."""
+    if not isinstance(cli, dict) or "command" not in cli or set(cli.keys()) - {"command", "resume"}:
+        return [f'{where} must be {{"command": [...]}}, with an optional "resume": [...]']
+    errors = validate_program(cli["command"], f"{where}.command")
+    resume = cli.get("resume", [])
+    if not isinstance(resume, list) or len(resume) > 8 or not all(valid_argument(a) and "${" not in a for a in resume):
+        errors.append(f"{where}.resume must be at most 8 arguments, such as [\"resume\", \"--last\"]")
+    return errors
+
+
 def valid_launch_value(value: Any) -> bool:
     return valid_argument(value) and "${" not in value.replace("${ACCOUNT_HOME}", "")
 
@@ -1284,19 +1299,30 @@ def validate_clients(clients: Any) -> list[str]:
         return []
     if not isinstance(clients, list) or not 1 <= len(clients) <= 4:
         return ["contributes.clients must be a list of one to four apps"]
-    errors, seen = [], set()
+    errors, seen, commands = [], set(), set()
     for i, client in enumerate(clients):
         where = f"contributes.clients[{i}]"
         if not isinstance(client, dict):
             errors.append(f"{where} must be an object")
             continue
-        unknown = sorted(set(client.keys()) - {"app", "desktopApp", "mcpConfig", "route"})
+        unknown = sorted(set(client.keys()) - {"app", "title", "command", "cli", "desktopApp", "mcpConfig", "route"})
         if unknown:
             errors.append(f"{where} has unknown fields: {', '.join(unknown)}")
         app = client.get("app")
         if not valid_id(app) or app in seen:
             errors.append(f"{where}.app must be a lowercase id, not repeated")
         seen.add(app)
+        title = client.get("title")
+        if title is not None and (not isinstance(title, str) or not title or title != title.strip() or len(title) > 80):
+            errors.append(f"{where}.title must be 1-80 characters, without spaces around it")
+        if "cli" in client:
+            errors.extend(validate_cli(client["cli"], f"{where}.cli"))
+            command = client.get("command", app)
+            if not valid_id(command) or command in RESERVED_COMMANDS or command in commands:
+                errors.append(f"{where}.command {command!r} must be lowercase letters, digits and hyphens, not repeated, and not a word the terminal already uses")
+            commands.add(command)
+        elif "command" in client:
+            errors.append(f"{where}.command needs a cli, the terminal program it starts")
         ref = client.get("desktopApp")
         if ref is not None and (not isinstance(ref, str) or ref.count("/") != 1 or not all(valid_id(part) for part in ref.split("/"))):
             errors.append(f"{where}.desktopApp must name another plugin's desktop app as <plugin>/<id>")
@@ -1412,11 +1438,7 @@ def validate_accounts(apps: Any, data: dict[str, Any], servers: list[Any]) -> li
             elif not match.group(1):
                 errors.append(f"{at}.desktopApp must name the plugin that brings it, as <plugin>/<id>")
         if "cli" in app:
-            cli = app["cli"]
-            if not isinstance(cli, dict) or set(cli.keys()) != {"command"}:
-                errors.append(f'{at}.cli must be {{"command": [...]}}')
-            else:
-                errors.extend(validate_program(cli["command"], f"{at}.cli.command"))
+            errors.extend(validate_cli(app["cli"], f"{at}.cli"))
         if desktop is None and "cli" not in app:
             errors.append(f"{at} must name a desktopApp, a cli, or both")
         login = app.get("login")

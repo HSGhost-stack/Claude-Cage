@@ -73,7 +73,9 @@ function UsageCurve({ series, mode, metric }) {
   </>;
 }
 
-export function TokenUsagePanel({ onConfirm }) {
+// endpoint and agentTitle show another agent's counts (see agents.jsx):
+// the same record, without the parts only Claude's logs have.
+export function TokenUsagePanel({ onConfirm, endpoint = "/token-usage", agentTitle = "", header = null }) {
   const tr = useTranslation();
   const locale = activeInterfaceLanguage();
   const [data,setData] = useState(null), [error,setError] = useState("");
@@ -91,7 +93,7 @@ export function TokenUsagePanel({ onConfirm }) {
     const request = ++generation.current;
     setBusy(true);
     try {
-      const value = await api("/token-usage",body);
+      const value = await api(endpoint,body);
       if (mounted.current && generation.current === request) {
         setData(value);
         if (body || !mutationError.current) { mutationError.current=false; setError(""); }
@@ -99,7 +101,7 @@ export function TokenUsagePanel({ onConfirm }) {
       return value;
     } catch (e) { if (mounted.current && generation.current===request) { mutationError.current=Boolean(body); setError(e.message); } }
     finally { pending.current=false; if (mounted.current && generation.current===request) setBusy(false); }
-  },[]);
+  },[endpoint]);
   useEffect(() => {
     mounted.current=true;
     load().then(value=>{ if (mounted.current && value?.enabled && value.available) load({action:"refresh"}); });
@@ -118,9 +120,9 @@ export function TokenUsagePanel({ onConfirm }) {
   const years=[...new Set([today.slice(0,4),...rows.map(row=>row.date.slice(0,4))])].sort().reverse();
   const models=[...new Set(rows.map(row=>row.model))].sort();
   const sources=[...new Set(rows.map(row=>row.source))].sort();
-  const clients=usageClients.filter(([key])=>rows.some(row=>usageClient(row)===key));
+  const clients=agentTitle ? [] : usageClients.filter(([key])=>rows.some(row=>usageClient(row)===key));
   const days=useMemo(()=>summarizeUsage(snapshot?.days,{model,source,client}),[snapshot,model,source,client]);
-  const breakdown=usageBreakdown(rows,{year:activeYear,model,source,client},metric);
+  const breakdown=agentTitle ? [] : usageBreakdown(rows,{year:activeYear,model,source,client},metric);
   const classifiedTotal=breakdown.reduce((sum,item)=>sum+item.value,0);
   const calendar=useMemo(()=>yearCalendar(activeYear),[activeYear]);
   const yearDays=calendar.map(item=>days.get(item.date)).filter(Boolean);
@@ -140,9 +142,12 @@ export function TokenUsagePanel({ onConfirm }) {
     if (next && next.date<=today) document.getElementById("token-day-"+next.date)?.focus();
   };
   const clear=async()=>{
-    if (await onConfirm({title:tr("清除本地用量统计？"),body:tr("清除已保存的 Token 计数，并从现在起重新统计。Claude Code 原始会话、登录和项目保留。"),confirm:tr("清除统计"),danger:true})) await load({action:"clear"});
+    const body = agentTitle ? tr("清除已保存的 Token 计数，并从现在起重新统计。{0} 自己的记录、登录和项目保留。", agentTitle)
+      : tr("清除已保存的 Token 计数，并从现在起重新统计。Claude Code 原始会话、登录和项目保留。");
+    if (await onConfirm({title:tr("清除本地用量统计？"),body,confirm:tr("清除统计"),danger:true})) await load({action:"clear"});
   };
-  return <section className="token-usage" aria-label={tr("Claude 本地用量")}>
+  return <section className="token-usage" aria-label={agentTitle ? tr("{0} 本地用量", agentTitle) : tr("Claude 本地用量")}>
+    {header}
     {!data && error && <p className="token-error" role="alert">{tr(error)}<button disabled={busy} onClick={()=>load(undefined)}>{tr("重试")}</button></p>}
     {!data && <p className="token-loading" role="status">{tr("正在读取本地统计…")}</p>}
     {data && <>
@@ -187,7 +192,8 @@ export function TokenUsagePanel({ onConfirm }) {
         {!data.enabled && <p className="token-notice" role="status">{tr("统计已暂停，已保存的计数继续保留。")}</p>}
         {snapshot?.pending && <p className="token-notice" role="status">{tr("部分记录尚未读完，将在后续采集中继续处理。")}</p>}
         {snapshot?.invalid_records>0 && <p className="token-notice" role="status">{tr("有 {0} 条记录无法解析，当前统计可能不完整。", snapshot.invalid_records.toLocaleString(locale))}</p>}
-        {rows.length===0 && <p className="token-empty">{tr("尚无可统计的 Token 记录。运行 Claude Code 或 Desktop Code 后刷新；已有历史会从仍保留的日志中读取。")}</p>}
+        {rows.length===0 && <p className="token-empty">{agentTitle ? tr("尚无可统计的 Token 记录。使用 {0} 后刷新。", agentTitle)
+          : tr("尚无可统计的 Token 记录。运行 Claude Code 或 Desktop Code 后刷新；已有历史会从仍保留的日志中读取。")}</p>}
       </div>
       {breakdown.length>0 && <section className="token-breakdown" aria-labelledby="token-breakdown-title">
         <div className="token-section-heading"><h3 id="token-breakdown-title">{tr("按运行入口分布")}</h3><span>{tr("{0} 年", activeYear)} · {tr(tokenMetrics.find(([key])=>key===metric)?.[1])}</span></div>
@@ -198,10 +204,12 @@ export function TokenUsagePanel({ onConfirm }) {
           </tr>;})}</tbody></table>
       </section>}
       <details className="token-settings"><summary>{tr("统计范围与隐私")}</summary>
+        {agentTitle ? <p>{tr("计数由 {0} 的账号插件从各账号配置的本地记录中读取，只保存日期、模型和四类 Token 计数，不保存对话、代码或密钥。打开本页或点击刷新时读取，最多每分钟一次。日志来源表示账号配置，不代表实际扣费账号。", agentTitle)}</p> : <>
         <p>{tr("仅提取时间、模型、入口分类及四类 Token 计数，不保存对话、代码或密钥。总量包含输入、输出、缓存读取和缓存写入；它不能直接换算成订阅剩余额度或实际费用。")}</p>
         <p>{snapshot?.timezone ? tr("采集默认与托管账号配置中的标准会话记录，按运行环境的本地日期统计（{0}）。日志来源表示配置目录，不代表实际扣费账号。自定义配置、CCS、其他设备及已删除或未保存的日志暂不覆盖。", snapshot.timezone) : tr("采集默认与托管账号配置中的标准会话记录，按运行环境的本地日期统计。日志来源表示配置目录，不代表实际扣费账号。自定义配置、CCS、其他设备及已删除或未保存的日志暂不覆盖。")}</p>
         <p>{tr("运行入口依据每条用量记录中的客户端标识，表示请求的发起入口，不代表实际执行机器。缺少标识、无法识别或同一请求的标识冲突时归入“未知入口”。升级前已采集但原日志已删除的计数继续保留，无法补分入口。")}</p>
         <p>{tr("工作台运行、环境就绪且已解锁时约每分钟采集一次。暂停后停止读取，重新启用会补读仍保留的日志。")}</p>
+        </>}
         <div className="token-settings-actions"><label><input type="checkbox" checked={data.enabled} disabled={busy} onChange={event=>load({action:"configure",enabled:event.target.checked})}/>{tr("启用本地统计")}</label><button disabled={busy || !data.available} onClick={clear}>{tr("清除统计")}</button></div>
       </details>
       <p className="token-updated">{snapshot?.updated_at?tr("上次采集：{0}", new Date(snapshot.updated_at*1000).toLocaleString(locale)):tr("尚未完成采集")}{data.cutoff>0?" · " + tr("仅统计 {0} 之后的请求", new Date(data.cutoff*1000).toLocaleString(locale)):""}</p>

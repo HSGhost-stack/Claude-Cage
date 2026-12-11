@@ -39,6 +39,14 @@ type terminalRequest struct {
 	sharedID        string
 	requestContext  context.Context
 	hostInput       bool
+	// Declared agents (agent_terminal.go): the agent of an "agent"
+	// terminal, the account it asks for, and whether it continues the
+	// folder's most recent conversation.
+	Agent          string `json:"agent,omitempty"`
+	AgentAccountID string `json:"agent_account_id,omitempty"`
+	AgentResume    bool   `json:"agent_resume,omitempty"`
+	agentAccount   string
+	title          string
 }
 
 // terminalManager owns host PTYs; subscriptions only borrow their output. The
@@ -84,8 +92,11 @@ func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, w
 		title = fmt.Sprintf("Claude %d", m.sequence)
 	} else if kind == "claude-login" {
 		title = "Claude 账号登录"
+	} else if input.title != "" {
+		title = fmt.Sprintf("%s %d", input.title, m.sequence)
 	}
 	session := newTerminalSession(file)
+	session.agent, session.agentAccountID = input.Agent, input.agentAccount
 	session.programStatus.id = input.programStatusID
 	session.hostInput = input.hostInput
 	session.creationOrder = m.sequence
@@ -306,6 +317,9 @@ func (m *terminalManager) close() {
 }
 
 func (s *Server) createTerminal(input terminalRequest) (*terminalSession, error) {
+	if input.Kind == agentTerminalKind {
+		return s.createAgentTerminal(input)
+	}
 	if !s.op.TryLock() {
 		return nil, errTerminalBusy
 	}

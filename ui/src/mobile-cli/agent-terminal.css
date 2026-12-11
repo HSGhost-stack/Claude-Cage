@@ -1,0 +1,15 @@
+/* The phone's terminal of an agent besides Claude: the screen, then a row
+   of the keys a phone's keyboard lacks. */
+.agent-terminal { display: flex; flex-direction: column; flex: 1; min-height: 0; background: #15171c; }
+.agent-terminal-note { margin: 0; padding: 6px 12px; font-size: 13px; color: #c9ccd6; background: #20232b; }
+.agent-terminal-screen { flex: 1; min-height: 0; padding: 6px 4px 0 8px; overflow: hidden; }
+.agent-terminal-screen .xterm { height: 100%; }
+.agent-terminal-keys { display: flex; gap: 6px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); overflow-x: auto; background: #20232b; }
+.agent-terminal-keys button { flex: none; min-width: 44px; min-height: 40px; padding: 0 10px; border: 1px solid #3a3e49; border-radius: 8px; background: #2a2e38; color: #e6e8ee; font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.agent-terminal-keys button:active { background: #3a3e49; }
+.agent-terminal-keys button:disabled { opacity: .5; }
+.agent-terminal-keys .agent-terminal-close { display: flex; align-items: center; justify-content: center; margin-inline-start: auto; }
+.agent-terminal-new { color: var(--muted); }
+.agent-terminal-list { margin-top: 8px; }
+.agent-terminal-list .session-select { display: flex; width: 100%; align-items: center; gap: 7px; min-height: 44px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; text-align: left; }
+.agent-terminal-list .session-select[aria-current="page"] { background: var(--selected); }

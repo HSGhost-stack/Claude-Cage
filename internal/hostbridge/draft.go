@@ -136,6 +136,13 @@ func TranslateDraftManifest(draft DraftManifest, overrideKind, minEngine string)
 		if floor, ok := engineFloor(minEngine); len(draft.Contributes.Clients) > 0 && (!ok || slices.Compare(floor[:], clientsSince[:]) < 0) {
 			minEngine = fmt.Sprintf(">=%d.%d.%d", clientsSince[0], clientsSince[1], clientsSince[2])
 		}
+		// What makes a declared application an agent of the workbench
+		// needs the first version that reads it.
+		agentTraits := slices.ContainsFunc(draft.Contributes.Clients, ClientDeclaration.usesAgentTraits) ||
+			slices.ContainsFunc(draft.Contributes.Accounts, func(app AccountsApp) bool { return app.CLI != nil && len(app.CLI.Resume) > 0 })
+		if floor, ok := engineFloor(minEngine); agentTraits && (!ok || slices.Compare(floor[:], agentTraitsSince[:]) < 0) {
+			minEngine = fmt.Sprintf(">=%d.%d.%d", agentTraitsSince[0], agentTraitsSince[1], agentTraitsSince[2])
+		}
 		// The platform API needs the first version that serves it.
 		if floor, ok := engineFloor(minEngine); draft.Contributes.Platform != nil && (!ok || slices.Compare(floor[:], platformSince[:]) < 0) {
 			minEngine = fmt.Sprintf(">=%d.%d.%d", platformSince[0], platformSince[1], platformSince[2])

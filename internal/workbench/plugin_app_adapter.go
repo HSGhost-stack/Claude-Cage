@@ -34,6 +34,11 @@ type pluginApp struct {
 	// translate: duplicate_app, duplicate_command, app_missing,
 	// adapter_stopped or tool_missing, with the name involved.
 	problemCode, problemDetail string
+	// accountless is an application a client declaration alone describes
+	// (agents.go): it has a terminal program or a window but no accounts
+	// and no adapter, and runs with the real home's sign-in. pluginApps
+	// never lists one.
+	accountless bool
 }
 
 // pluginApps lists the plugin applications with accounts, in plugin then

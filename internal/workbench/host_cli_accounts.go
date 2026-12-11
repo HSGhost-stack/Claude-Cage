@@ -132,7 +132,7 @@ func (s *Server) cliAccountCommand(ctx context.Context, c *hostCLIConn, in hostC
 		account, err := namedCLIAccount(list, in.Name, "")
 		if err != nil {
 			// A name no Claude account has may be a plugin app's command.
-			if p, ok := s.pluginAppByCommand(in.Name); ok {
+			if p, ok := s.agentAppByCommand(in.Name); ok {
 				if _, err := io.WriteString(hostCLIOutput{c, 'o'}, "app:"+p.app.CommandName()); err != nil {
 					return err
 				}

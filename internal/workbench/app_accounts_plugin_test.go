@@ -521,8 +521,9 @@ func TestPluginAppTerminalCommand(t *testing.T) {
 			t.Fatalf("%v: %s %v %v", c.args, account.ID, rest, err)
 		}
 	}
-	if _, _, err := s.appCLIAccount(p, []string{"nobody"}); err == nil {
-		t.Fatal("an unknown account was accepted")
+	// A first word that is no account is the program's own (agents_test.go).
+	if account, rest, err := s.appCLIAccount(p, []string{"nobody"}); err != nil || account.ID != strings.Repeat("2", 24) || len(rest) != 1 {
+		t.Fatalf("a word for the program: %s %v %v", account.ID, rest, err)
 	}
 }
 
@@ -720,7 +721,7 @@ func TestPluginAppDefaultWindowJoins(t *testing.T) {
 	s.appAccounts.mu.Lock()
 	list, _ := s.loadAppAccounts("example")
 	s.appAccounts.mu.Unlock()
-	if got := pickAppAccount(list, "", time.Now()); got != joined.ID {
+	if got := pickAppAccount(list, "", nil, time.Now()); got != joined.ID {
 		t.Fatalf("pick: %q", got)
 	}
 	// Refreshing it reads the default instance once, for both views.

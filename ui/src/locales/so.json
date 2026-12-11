@@ -3990,5 +3990,13 @@
   "启动参数不能包含控制字符或换行": "Halbeegyada bilowga ma yeelan karaan xarfaha xakamaynta ama sadar-jebin",
   "出于安全限制，调试地址仅允许本机回环（127.0.0.1 / localhost）": "Sababo ammaan dartood, cinwaanka cilad-saarka waxaa loo oggol yahay oo keliya loopback maxalli ah (127.0.0.1 / localhost)",
   "桌面应用启动参数文件来自更新版本的 Cage，已保留原样，未作修改。请升级 Cage 后再更改": "Faylka halbeegyada bilowga barnaamijyada miiska wuxuu ka yimid nooc cusub oo Cage ah, waxaana loo daayay sidii uu ahaa. Fadlan cusboonaysii Cage ka hor inta aadan wax ka beddelin",
-  "桌面应用启动参数文件无法识别，已保留原样，未作修改": "Faylka halbeegyada bilowga barnaamijyada miiska lama aqoonsan karo; waxaa loo daayay sidii uu ahaa"
+  "桌面应用启动参数文件无法识别，已保留原样，未作修改": "Faylka halbeegyada bilowga barnaamijyada miiska lama aqoonsan karo; waxaa loo daayay sidii uu ahaa",
+  "{0} 终端": "Terminal-ka {0}",
+  "继续上次对话": "Sii wad wada hadalkii ugu dambeeyay",
+  "{0} 本地用量": "Isticmaalka maxalliga ah ee {0}",
+  "清除已保存的 Token 计数，并从现在起重新统计。{0} 自己的记录、登录和项目保留。": "Nadiifi tirinta Token ee la kaydiyay oo dib u bilow tirinta hadda laga bilaabo. Diiwaannada {0} u gaarka ah, galitaanka iyo mashaariicda waa la hayaa.",
+  "尚无可统计的 Token 记录。使用 {0} 后刷新。": "Weli ma jiraan diiwaanno Token oo la tirin karo. Dib u cusboonaysii kadib markaad isticmaasho {0}.",
+  "计数由 {0} 的账号插件从各账号配置的本地记录中读取，只保存日期、模型和四类 Token 计数，不保存对话、代码或密钥。打开本页或点击刷新时读取，最多每分钟一次。日志来源表示账号配置，不代表实际扣费账号。": "Tirinta waxaa akhriya plugin-ka akoonnada ee {0} oo ka akhriya diiwaannada maxalliga ah ee habayn kasta oo akoon; waxaa la kaydiyaa oo keliya taariikhda, moodeelka iyo afarta nooc ee tirinta Token, lama kaydiyo wada-hadallada, koodhka ama furayaasha. Waxaa la akhriyaa marka boggan la furo ama la riixo dib u cusboonaysiinta, ugu badnaan hal mar daqiiqaddii. Isha diiwaanku waxay tilmaamaysaa habaynta akoonka, ee ma aha akoonka dhab ahaan lacagta laga jaro.",
+  "统计对象": "Bartilmaameedka tirakoobka",
+  "在所选账号下打开一个新终端并接着这段对话，原终端和原账号的历史保留不动。": "Wuxuu ku furaa terminal cusub akoonka la doortay wuxuuna halkaas ka sii wadaa wada-hadalkan; terminal-kii asalka ahaa iyo taariikhda akoonkii asalka ahaa sidoodii ayay ahaanayaan."
 }

@@ -3,6 +3,7 @@ import React, { useEffect, useRef } from "react";
 import { Folder, FolderOpen, Globe2, LoaderCircle, LogOut, Monitor, Plus, Settings, Sparkles } from "lucide-react";
 import { InlineSelect } from "./inline-select";
 import { SessionRow, sortSessions } from "./session-row";
+import { AgentTerminalRows } from "./agent-terminal.jsx";
 
 export const workspaceTools = [
   {id:"browser", name:mobileText("浏览器"), icon:Globe2},
@@ -10,7 +11,7 @@ export const workspaceTools = [
   {id:"desktop", name:"Claude Desktop", icon:Monitor},
 ];
 
-export function CodeNavigation({catalog, project, sessions, current, creating, onProject, onSession, onNew, onAction, formatTime}) {
+export function CodeNavigation({catalog, project, sessions, current, creating, onProject, onSession, onNew, onAction, formatTime, terminals}) {
   if (!catalog) return <p className="nav-note" role="status">{mobileText("正在读取项目…")}</p>;
   if (!project) return <p className="nav-note">{mobileText("请先在电脑 Cage 打开项目。")}</p>;
   return <section className="code-navigation" aria-label={mobileText("Claude Code 项目和会话")}>
@@ -25,10 +26,11 @@ export function CodeNavigation({catalog, project, sessions, current, creating, o
     {sessions.length ? <ul className="session-list">{sessions.map(s => <SessionRow key={s.id} session={s} current={current === s.id}
       disabled={creating} onSelect={() => onSession(s.id)} onAction={onAction} detail={formatTime(s.updated_at)}/>)}</ul>
       : <p className="nav-note">{catalog.ready ? mobileText("这个项目还没有会话。") : mobileText("请先在电脑上启动 Cage。")}</p>}
+    {terminals && <ul className="session-list agent-terminal-list"><AgentTerminalRows catalog={catalog} project={project} disabled={creating} {...terminals} /></ul>}
   </section>;
 }
 
-export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, creating, onNew, onSession, onAction, formatTime}) {
+export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, creating, onNew, onSession, onAction, formatTime, terminals}) {
   const projects = catalog?.projects || [];
   return <section className="project-tree" aria-label={mobileText("Claude Code 项目和会话")}>
     <h2>Claude Code</h2>
@@ -55,6 +57,7 @@ export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, 
           {open && <ul className="tree-sessions" aria-label={mobileText("{0}的会话", name)}>
             {sessions.length ? sessions.map(s => <SessionRow key={s.id} session={s} current={s.id === sessionID} disabled={creating} detail={s.paused && formatTime(s.updated_at)}
               onSelect={() => onSession(s.workspace, s.id)} onAction={onAction}/>) : <li className="tree-empty">{mobileText("暂无会话")}</li>}
+            {terminals && <AgentTerminalRows catalog={catalog} project={project} disabled={creating} {...terminals} />}
           </ul>}
         </div>;
       })}

@@ -3990,5 +3990,13 @@
   "启动参数不能包含控制字符或换行": "Les arguments de lancement ne peuvent pas contenir de caractères de contrôle ni de sauts de ligne",
   "出于安全限制，调试地址仅允许本机回环（127.0.0.1 / localhost）": "Pour des raisons de sécurité, l'adresse de débogage n'autorise que la boucle locale (127.0.0.1 / localhost)",
   "桌面应用启动参数文件来自更新版本的 Cage，已保留原样，未作修改。请升级 Cage 后再更改": "Le fichier des arguments de lancement des applications de bureau provient d'une version plus récente de Cage et a été conservé tel quel. Mettez Cage à jour avant de le modifier",
-  "桌面应用启动参数文件无法识别，已保留原样，未作修改": "Impossible de reconnaître le fichier des arguments de lancement des applications de bureau ; il a été conservé tel quel"
+  "桌面应用启动参数文件无法识别，已保留原样，未作修改": "Impossible de reconnaître le fichier des arguments de lancement des applications de bureau ; il a été conservé tel quel",
+  "{0} 终端": "Terminal {0}",
+  "继续上次对话": "Reprendre la dernière conversation",
+  "{0} 本地用量": "Utilisation locale de {0}",
+  "清除已保存的 Token 计数，并从现在起重新统计。{0} 自己的记录、登录和项目保留。": "Efface le décompte des Tokens enregistré et reprend le comptage à partir de maintenant. Les enregistrements propres à {0}, les connexions et les projets sont conservés.",
+  "尚无可统计的 Token 记录。使用 {0} 后刷新。": "Aucun enregistrement de Tokens à comptabiliser pour l'instant. Actualisez après avoir utilisé {0}.",
+  "计数由 {0} 的账号插件从各账号配置的本地记录中读取，只保存日期、模型和四类 Token 计数，不保存对话、代码或密钥。打开本页或点击刷新时读取，最多每分钟一次。日志来源表示账号配置，不代表实际扣费账号。": "Les décomptes sont lus par le plugin de comptes de {0} dans les enregistrements locaux de chaque configuration de compte ; seuls la date, le modèle et les quatre décomptes de Tokens sont conservés, jamais les conversations, le code ni les clés. La lecture a lieu à l'ouverture de cette page ou lors d'une actualisation, au plus une fois par minute. La source du journal désigne la configuration du compte, et non le compte réellement facturé.",
+  "统计对象": "Statistiques de",
+  "在所选账号下打开一个新终端并接着这段对话，原终端和原账号的历史保留不动。": "Ouvre un nouveau terminal avec le compte sélectionné et y poursuit cette conversation ; le terminal d'origine et l'historique du compte d'origine restent inchangés."
 }
