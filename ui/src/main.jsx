@@ -2411,6 +2411,7 @@ function App() {
               refreshSignal={defaultDesktopSignal}
               autoStart={!defaultDesktopStopped}
               onRunningChange={handleDefaultDesktopRunning}
+              onConfirm={confirm}
             />}
             {status.environment_update_required && !busy && (
               <div className="environment-update-banner" role="status">

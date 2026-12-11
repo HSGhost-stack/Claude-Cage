@@ -425,6 +425,7 @@ export const backendMessageKeys = [
   "本地账户尚未初始化",
   "请先解锁 Cage",
   "请先启动 Cage 环境",
+  "请先保存工作并关闭所有 Claude Desktop 窗口，再卸载。",
   "请先启动环境",
   "环境尚未就绪",
   "环境正在执行其他操作，请稍后重试",

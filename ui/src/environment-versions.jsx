@@ -65,6 +65,35 @@ export function EnvironmentVersions({ status, onConfirm }) {
       setStarting(false);
     }
   };
+  // Removing is this fork's addition; see claude_desktop_remove.go.
+  const removeDesktop = async () => {
+    const current = await readDesktop();
+    if (current?.any_running ?? current?.running) {
+      setError("请先保存工作并关闭所有 Claude Desktop 窗口，再卸载。");
+      return;
+    }
+    if (!(await onConfirm({
+      title: tr("卸载 {0}？", "Claude Desktop"),
+      body: tr("卸载会删除应用文件。登录、设置和项目留在环境中，重新安装后继续使用。"),
+      confirm: tr("卸载应用"),
+    }))) return;
+    setStarting(true); setError("");
+    try {
+      let job = await api("/claude-desktop/remove", {});
+      while (job?.running) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        job = await api("/agent/jobs/" + job.id);
+      }
+      if (job?.error || job?.canceled) throw new Error(job.error || tr("操作已取消"));
+      await refresh();
+    } catch (e) {
+      setError(e.message);
+      const latest = await readDesktop();
+      setDesktop(latest?.installed ? latest : null);
+    } finally {
+      setStarting(false);
+    }
+  };
   const componentLabels = { current: "已同步", update_required: "需要更新", stopped: "环境已停止", unknown: "暂时无法确认" };
   const toolNames = { chromium: "浏览器", code_server: "文件编辑器", claude: "Claude Code", mise: "工具版本管理器", node: "Node.js", python: "Python", git: "Git", gh: "GitHub CLI", proxy: "代理核心" };
   const toolRows = data?.tools ? Object.entries(toolNames).filter(([key]) => data.tools[key]) : [];
@@ -87,6 +116,7 @@ export function EnvironmentVersions({ status, onConfirm }) {
         {data?.components?.update_required && <button className="primary" disabled={busy || !status.vm_running} onClick={() => update(false)}>{tr("更新环境组件")}</button>}
         <button disabled={busy || !data?.tools_update_allowed} onClick={() => update(true)}>{tr("更新环境工具")}</button>
         {desktop?.installed && <button disabled={busy || !status.vm_running} onClick={updateDesktop}>{tr("更新 Claude Desktop")}</button>}
+        {desktop?.installed && <button disabled={busy || !status.vm_running} onClick={removeDesktop}>{tr("卸载 Claude Desktop")}</button>}
       </div>
       <p className="field-help">{tr("组件更新保留虚拟磁盘与终端。工具更新需先启动环境并同步组件，依赖通过已选代理下载；无需放行业务网络，也不会自动恢复已暂停的外网。")}</p>
     </section>

@@ -3998,5 +3998,7 @@
   "尚无可统计的 Token 记录。使用 {0} 后刷新。": "Aucun enregistrement de Tokens à comptabiliser pour l'instant. Actualisez après avoir utilisé {0}.",
   "计数由 {0} 的账号插件从各账号配置的本地记录中读取，只保存日期、模型和四类 Token 计数，不保存对话、代码或密钥。打开本页或点击刷新时读取，最多每分钟一次。日志来源表示账号配置，不代表实际扣费账号。": "Les décomptes sont lus par le plugin de comptes de {0} dans les enregistrements locaux de chaque configuration de compte ; seuls la date, le modèle et les quatre décomptes de Tokens sont conservés, jamais les conversations, le code ni les clés. La lecture a lieu à l'ouverture de cette page ou lors d'une actualisation, au plus une fois par minute. La source du journal désigne la configuration du compte, et non le compte réellement facturé.",
   "统计对象": "Statistiques de",
-  "在所选账号下打开一个新终端并接着这段对话，原终端和原账号的历史保留不动。": "Ouvre un nouveau terminal avec le compte sélectionné et y poursuit cette conversation ; le terminal d'origine et l'historique du compte d'origine restent inchangés."
+  "在所选账号下打开一个新终端并接着这段对话，原终端和原账号的历史保留不动。": "Ouvre un nouveau terminal avec le compte sélectionné et y poursuit cette conversation ; le terminal d'origine et l'historique du compte d'origine restent inchangés.",
+  "卸载 Claude Desktop": "Désinstaller Claude Desktop",
+  "请先保存工作并关闭所有 Claude Desktop 窗口，再卸载。": "Enregistrez votre travail et fermez toutes les fenêtres de Claude Desktop avant de désinstaller."
 }

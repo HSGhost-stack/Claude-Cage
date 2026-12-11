@@ -55,6 +55,8 @@ sudo apt install --only-upgrade claude-desktop
 
 安装完成后从侧栏重新打开 Desktop。使用相同软件源重复更新会保留当前已安装版本。Linux 更新方式见 [Anthropic 安装说明](https://support.claude.com/en/articles/10065433-install-claude-desktop)。
 
+不再使用时可以卸载：先保存工作并关闭所有 Claude Desktop 窗口（包括各账号自己的窗口），在“设置 → 环境与恢复”的版本与组件中点击“卸载 Claude Desktop”，或在已关闭的 Desktop 页面上点击“卸载”。卸载会删除应用文件、apt 留下的安装包和 Anthropic 软件源；登录、设置和对话保留在环境中，重新安装后继续使用。有窗口仍在运行时不会卸载，也不会替你关闭窗口。Claude Code 命令行不受影响。
+
 Cage 为内部系统密钥环创建和解锁所需凭据，不必再设一份密钥环密码。修改 Cage 密码会保留 Desktop 登录数据。
 
 Desktop 的 Code 授权通过内部系统密钥环加密保存，关闭并重新打开应用后继续使用。若旧授权已经失效，仍需在 Desktop 中重新登录一次；官方要求重新授权时，应用也会显示登录提示。

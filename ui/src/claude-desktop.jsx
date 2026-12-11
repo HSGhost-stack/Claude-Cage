@@ -3,6 +3,7 @@ import {
   Download,
   Monitor,
   RefreshCw,
+  Trash2,
 } from "lucide-react";
 import { BrowserUploads } from "./browser-uploads";
 import { ProjectDialog } from "./project-dialog";
@@ -28,6 +29,7 @@ export function ClaudeDesktop({
   refreshSignal = 0,
   autoStart = true,
   onRunningChange,
+  onConfirm,
 }) {
   const tr = useTranslation();
   const [closedChooser, setClosedChooser] = useState("");
@@ -77,6 +79,15 @@ export function ClaudeDesktop({
     } finally {
       setSubmitting(false);
     }
+  };
+  // Removing is this fork's addition; see claude_desktop_remove.go.
+  const remove = async () => {
+    if (onConfirm && !(await onConfirm({
+      title: tr("卸载 {0}？", "Claude Desktop"),
+      body: tr("卸载会删除应用文件。登录、设置和项目留在环境中，重新安装后继续使用。"),
+      confirm: tr("卸载应用"),
+    }))) return;
+    run("remove");
   };
   useEffect(() => {
     if (!desktop) return;
@@ -209,6 +220,15 @@ export function ClaudeDesktop({
                   onClick={() => run("install")}
                 >
                   {tr("更新 / 修复安装")}
+                </button>
+              )}
+              {desktop?.installed && (
+                <button
+                  className="quiet-button"
+                  disabled={busy || !status.vm_running}
+                  onClick={remove}
+                >
+                  <Trash2 size={15} />{tr("卸载")}
                 </button>
               )}
               {!desktop && (

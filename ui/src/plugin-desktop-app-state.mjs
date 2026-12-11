@@ -18,6 +18,7 @@ const sessionAllowedGlobalJobKinds = new Set([
   "claude-desktop-update",
   "claude-desktop-start",
   "claude-desktop-stop",
+  "claude-desktop-remove",
   "desktop-instance-start",
   "desktop-instance-stop",
   "environment-tools",
