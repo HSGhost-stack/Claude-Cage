@@ -4,6 +4,7 @@ Run from this folder: python3 -m unittest test_app_view
 """
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -172,6 +173,79 @@ class AppViewTests(unittest.TestCase):
         view.fit_window(win, types.SimpleNamespace(width=1440, height=1887))
         win.set_wm_normal_hints.assert_not_called()
         win.get_wm_normal_hints.assert_not_called()
+
+
+    # The two plugin applications as their installed releases declare them:
+    # Codex (/usr/bin/chatgpt, Electron) allows no window under 480x600 logical
+    # pixels and switches layout at 768; Antigravity (Electron, frameless)
+    # allows none under 500x400. Each account has an instance of its own.
+    APPS = {
+        'codex': {'minimum': (480, 600), 'class': ('chatgpt', 'ChatGPT'), 'instances': (INSTANCE, 'aaaaaaaaaaaaaaaaaaaaaaaa')},
+        'antigravity': {'minimum': (500, 400), 'class': ('antigravity', 'Antigravity'), 'instances': ('bbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccc')},
+    }
+    PHONES = [((390, 640), 3), ((360, 740), 2), ((412, 915), 2.625), ((844, 390), 3), ((390, 640), 1), ((240, 160), 1), ((1440, 1600), 8)]
+
+    def test_every_application_gets_its_desktop_layout_on_every_phone(self):
+        for name, app in self.APPS.items():
+            for size, ratio in self.PHONES:
+                for dynamic in (True, False):
+                    with self.subTest(app=name, phone=size, ratio=ratio, dynamic=dynamic):
+                        scale, pixels = self.view.app_geometry(size, ratio, 2, dynamic)
+                        logical = (pixels[0] / scale, pixels[1] / scale)
+                        # Wide enough for the side bar, and never under the app's own minimum,
+                        # so no window is ever larger than its display or squeezed.
+                        self.assertGreaterEqual(logical[0], 800)
+                        self.assertGreaterEqual(logical[1], 600)
+                        self.assertGreaterEqual(logical[0], app['minimum'][0])
+                        self.assertGreaterEqual(logical[1], app['minimum'][1])
+                        self.assertGreaterEqual(scale, .75)
+                        self.assertLessEqual(max(pixels), 8192)
+                        # The phone's aspect ratio is kept, so the picture fills the phone.
+                        self.assertAlmostEqual(pixels[0] / pixels[1], size[0] / size[1], delta=.01)
+                        if dynamic and ratio * min(size[0] / 800, size[1] / 600, 1) >= .75:
+                            # Drawn into the phone's own pixels, not scaled down.
+                            self.assertLessEqual(pixels[0], math.ceil(size[0] * ratio) + 1)
+
+    def test_every_application_instance_is_shown_whole_and_tappable(self):
+        for name, app in self.APPS.items():
+            for instance in app['instances']:
+                with self.subTest(app=name, instance=instance), patch.dict(os.environ, {'PHONE_APP': instance}):
+                    self.assertEqual(self.view.session_dir(), Path('/run/desktop-' + instance))
+                    view = self.make_view(instance)
+                    view.size, view.requested_scale = (390, 640), 3
+                    scale, view.pixels = self.view.app_geometry(view.size, 3, 2, True)
+                    # Openbox keeps the window maximized to the display; its
+                    # minimum is below it, so nothing is clipped or relaxed.
+                    hints_px = tuple(math.ceil(v * scale) for v in app['minimum'])
+                    self.assertTrue(hints_px[0] <= view.pixels[0] and hints_px[1] <= view.pixels[1])
+                    win = Mock()
+                    win.get_wm_class.return_value = app['class']
+                    window = types.SimpleNamespace(width=view.pixels[0], height=view.pixels[1])
+                    view.fit_window(win, window)
+                    win.set_wm_normal_hints.assert_not_called()
+                    # A tap near the phone's left edge lands in the window's
+                    # left 15% — where the side bar is.
+                    ratio, left, top = self.view.fitted_window(view.size, window)
+                    x = (20 - left) / ratio
+                    self.assertLess(x / scale, 800 * .15)
+                    self.assertGreaterEqual(x, 0)
+                    # The whole window fits the phone.
+                    self.assertLessEqual(window.width * ratio, 390 + 1e-6)
+                    self.assertLessEqual(window.height * ratio, 640 + 1e-6)
+
+    def test_an_application_that_ignores_resizing_is_still_shown_whole(self):
+        # A window that keeps a larger size of its own (refuses the WM's size)
+        # is captured whole and scaled into the phone; its hints are untouched.
+        view = self.make_view(self.APPS['antigravity']['instances'][0])
+        view.size, view.requested_scale = (390, 640), 3
+        scale, view.pixels = self.view.app_geometry(view.size, 3, 2, True)
+        window = types.SimpleNamespace(width=2560, height=1600)
+        win = Mock()
+        view.fit_window(win, window)
+        win.set_wm_normal_hints.assert_not_called()
+        ratio, left, top = self.view.fitted_window(view.size, window)
+        self.assertAlmostEqual(window.width * ratio, 390)
+        self.assertGreaterEqual(top, 0)
 
 
 class AppControlTests(unittest.TestCase):
