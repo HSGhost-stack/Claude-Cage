@@ -1,3 +1,4 @@
+import { visibleReader } from "./agent-conversations.mjs";
 // Pure helpers of the phone's agent terminal, kept apart so they can be
 // tested without a browser.
 
@@ -49,12 +50,19 @@ export function agentGroups(catalog, project) {
   }
   // Agents whose conversations a plugin reads have them listed too.
   const listed = catalog?.conversations?.[project?.path] || [];
-  for (const reader of catalog?.conversationAgents || []) {
-    if (reader.builtin) continue;
-    let group = groups.find((entry) => entry.id === reader.id);
+  for (const all of catalog?.conversationAgents || []) {
+    if (all.builtin) continue;
+    // Sources the user keeps out of the list are left out; an agent with
+    // none left and nothing else to offer is not listed at all.
+    const reader = visibleReader(all, catalog?.hiddenSources);
+    let group = groups.find((entry) => entry.id === all.id);
+    if (!reader) {
+      if (group && !group.agent && !group.terminals.length) groups.splice(groups.indexOf(group), 1);
+      continue;
+    }
     if (!group) groups.push(group = { id: reader.id, title: reader.title || reader.id, agent: null, terminals: [] });
     group.reader = reader;
-    group.conversations = listed.filter((item) => item.agent === reader.id);
+    group.conversations = listed.filter((item) => item.agent === reader.id && reader.sources.some((source) => source.id === item.source));
   }
   return groups;
 }

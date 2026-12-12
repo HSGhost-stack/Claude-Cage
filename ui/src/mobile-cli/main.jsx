@@ -20,9 +20,9 @@ import { IconHints } from "../icon-hints.jsx";
 import { MessageBody, ToolActivity, TranscriptContext } from "./transcript";
 import { AgentTerminal, NewConversationDialog } from "./agent-terminal.jsx";
 import { startAccount, terminalID } from "./agent-terminal.mjs";
-import { AgentConversation, DesktopChoice } from "./agent-conversation.jsx";
+import { AgentConversation, DesktopChoice, SourceSettings } from "./agent-conversation.jsx";
 import { appKey } from "./desktop-apps.jsx";
-import { conversationKey, conversationPath, desktopOrigin, validTarget } from "./agent-conversations.mjs";
+import { conversationKey, conversationPath, desktopOrigin, newChoices, validTarget } from "./agent-conversations.mjs";
 import { PluginCards, PluginFrame, QuickActions, usePhoneDialogs, usePluginViewsBase, viewKey } from "./plugin-views.jsx";
 
 const labels = {
@@ -48,7 +48,8 @@ function route() {
   const tool = ["settings", "archived"].includes(value?.tool) ? value.tool : pluginPage ? "view" : displayID && ["browser", "claude", "desktop"].includes(value.tool) ? value.tool : displayID ? "browser" : "code";
   return {tool, displayID, project: typeof value?.project === "string" ? value.project : "", session: typeof value?.session === "string" ? value.session : "",
     terminal: tool === "code" && typeof value?.terminal === "string" && terminalID.test(value.terminal) ? value.terminal : "",
-    conversation: tool === "code" && validTarget(value?.conversation) ? { agent: value.conversation.agent, account: value.conversation.account, id: value.conversation.id } : null,
+    conversation: tool === "code" && validTarget(value?.conversation) ? { agent: value.conversation.agent, account: value.conversation.account, id: value.conversation.id,
+      ...(value.conversation.id === "new" && typeof value.conversation.source === "string" ? { source: value.conversation.source } : {}) } : null,
     view: pluginPage, desktopApp: tool === "desktop" && displayID ? desktopAppOf(value?.desktopApp) : null};
 }
 // desktopAppOf keeps a remembered desktop program of another agent, the
@@ -189,7 +190,7 @@ function App() {
         for (const session of list.sessions || []) archivedSessions.current.delete(session.id);
         setCatalog(previous => ({ ...info, sessions: (list.sessions || []).map(session => list.notice ? {...session, active:false} : session),
           agents: agentTerminals?.agents || [], terminals: agentTerminals?.terminals || [],
-          conversationAgents: conversationAgents?.agents || [], views: pluginViews?.views || [],
+          conversationAgents: conversationAgents?.agents || [], hiddenSources: conversationAgents?.hidden || [], views: pluginViews?.views || [],
           // A computer too old to list its programs keeps Claude Desktop.
           apps: desktopApps?.apps || [{ id: "claude", title: "Claude Desktop" }],
           conversations: { ...(previous?.conversations || {}), ...Object.fromEntries(lists) } })); setGate(""); setError(mobileBackendText(list.notice) || "");
@@ -311,13 +312,26 @@ function App() {
   // With other agents to choose from, a project's new conversation first
   // asks which agent it is with.
   const [newConversation, setNewConversation] = useState(null);
-  const startNew = target => { if (target && catalog?.agents?.length) setNewConversation(target); else void start(target); };
+  // A project's "new" asks where the conversation goes whenever there is
+  // more than Claude Code to choose from.
+  const startNew = target => {
+    if (!target) return;
+    const choices = newChoices(catalog);
+    if (choices.length > 1) setNewConversation(target);
+    else if (choices.length === 1) pickNew(target, choices[0]);
+    else setError(mobileText("所有会话来源都已在设置里停用，请先启用一个。"));
+  };
+  const pickNew = (target, choice) => {
+    if (choice.kind === "terminal") void startTerminal(target, choice.agent);
+    else if (choice.kind === "conversation") openConversation({ agent: choice.agent.id, account: "default", id: "new", source: choice.source.id, workspace: target.path });
+    else void start(target);
+  };
   // Another agent's conversation opens as a chat of its own.
-  const openConversation = item => {
+  const openConversation = (item, push = true) => {
     const next = {tool: "code", displayID: "", project: item.workspace || current.project, session: "", terminal: "",
-      conversation: {agent: item.agent, account: item.account, id: item.id}, view: ""};
+      conversation: {agent: item.agent, account: item.account, id: item.id, ...(item.id === "new" ? {source: item.source} : {})}, view: ""};
     pageGeneration.current++;
-    saveRoute(next, true); setCurrent(next); setError(""); setDrawer(false);
+    saveRoute(next, push); setCurrent(next); setError(""); setDrawer(false);
   };
   // A conversation goes on in the agent's terminal program, resumed on it.
   const continueInTerminal = async (target, view) => {
@@ -456,7 +470,9 @@ function App() {
               <button className="action" onClick={leaveSettings}><ArrowLeft size={17} />{current.tool === "archived" ? mobileText("返回设置") : mobileText("返回会话")}</button>
               {current.tool === "archived" ? <ArchivedSessions request={request} ready={catalog.ready}
                 onRestored={id => {archivedSessions.current.delete(id); refreshAll();}} />
-                : <><h1>{mobileText("设置")}</h1><button className="action secondary" onClick={() => settingsPage("archived")}><Archive size={18} />{mobileText("已归档会话")}</button></>}
+                : <><h1>{mobileText("设置")}</h1><button className="action secondary" onClick={() => settingsPage("archived")}><Archive size={18} />{mobileText("已归档会话")}</button>
+                  <SourceSettings agents={catalog.conversationAgents} hidden={catalog.hiddenSources} onDenied={restricted}
+                    onSaved={hidden => setCatalog(old => old && ({...old, hiddenSources: hidden}))} /></>}
             </section>
           : current.displayID
             ? <RemoteDisplay controls={browserControls} key={current.displayID + (current.desktopApp?.app || "")} id={current.displayID} tool={current.tool} addressSlot={addressSlot}
@@ -473,6 +489,7 @@ function App() {
             })()}</section>
           : current.tool === "code" && current.conversation
             ? <AgentConversation key={conversationKey(current.conversation)} target={current.conversation} ready={catalog.ready} visible={visible}
+              workspace={project?.path || ""} onCreated={created => { openConversation({ ...created, workspace: project?.path }, false); refreshAll(); }}
               agent={catalog.conversationAgents?.find(agent => agent.id === current.conversation.agent)} headerSlot={phoneWorkspace ? headerSlot : null}
               onDenied={restricted} onMissing={leaveConversation} onOpenWeb={url => selectTool("browser", true, url)}
               onTerminal={view => continueInTerminal(current.conversation, view)}
@@ -493,8 +510,8 @@ function App() {
       </div>
     </div>
     {phoneWorkspace && !wideWorkspace && <WorkspaceDrawer open={drawer} onClose={() => setDrawer(false)} {...sidebarProps}>{sidebarChildren}</WorkspaceDrawer>}
-    {newConversation && <NewConversationDialog project={newConversation} agents={catalog?.agents || []} onCancel={() => setNewConversation(null)}
-      onPick={agent => { const target = newConversation; setNewConversation(null); if (agent) void startTerminal(target, agent); else void start(target); }}/>}
+    {newConversation && <NewConversationDialog project={newConversation} choices={newChoices(catalog)} onCancel={() => setNewConversation(null)}
+      onPick={choice => { const target = newConversation; setNewConversation(null); pickNew(target, choice); }}/>}
     {phoneDialogs.dialogs}
     {sessionAction && <SessionActionDialog key={sessionAction.kind + sessionAction.session.id} action={sessionAction} busy={actionBusy}
       error={sessionActionError} onCancel={() => setSessionAction(null)} onSubmit={body => mutateSession(sessionAction.kind, sessionAction.session, body)}/>}

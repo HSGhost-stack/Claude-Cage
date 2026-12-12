@@ -16,3 +16,9 @@
 .agent-conversation-agent { font-size: 12px; opacity: .7; white-space: nowrap; }
 .agent-continue { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px calc(env(safe-area-inset-bottom, 0px) + 8px); border-top: 1px solid var(--line); }
 .plugin-tool-icon { width: 19px; height: 19px; object-fit: contain; flex: none; }
+.source-settings { display: grid; gap: 8px; margin-top: 20px; }
+.source-settings h2 { font-size: 17px; margin: 0; }
+.source-agent { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+.source-agent h3 { font-size: 14px; margin: 4px 0 6px; opacity: .8; }
+.source-toggle { display: flex; align-items: center; justify-content: space-between; min-height: 40px; font-size: 15px; }
+.source-toggle input { width: 22px; height: 22px; }

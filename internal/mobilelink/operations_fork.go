@@ -25,7 +25,7 @@ func forkAllowed(method string, u *url.URL) bool {
 		return method == http.MethodGet && query == ""
 	case path == "/api/mobile/conversations":
 		return method == http.MethodGet && len(query) <= 2048 && workspaceQuery.MatchString(query)
-	case path == "/api/mobile/views/call" || path == "/api/mobile/views/action":
+	case path == "/api/mobile/views/call" || path == "/api/mobile/views/action" || path == "/api/mobile/agents/hidden":
 		return method == http.MethodPost && query == ""
 	case viewIconRoute.MatchString(path):
 		return method == http.MethodGet && query == ""

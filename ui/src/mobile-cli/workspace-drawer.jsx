@@ -8,6 +8,7 @@ import { DeviceHeading, InterfaceNotice } from "./device-switcher.jsx";
 import { PluginPageTools } from "./plugin-views.jsx";
 import { ClaudeSessionRows } from "./agent-conversation.jsx";
 import { AppTools } from "./desktop-apps.jsx";
+import { claudeShown, visibleClaudeSessions } from "./agent-conversations.mjs";
 
 export const workspaceTools = [
   {id:"browser", name:mobileText("浏览器"), icon:Globe2},
@@ -44,8 +45,9 @@ export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, 
         const path = project.path;
         const open = expanded.get(path) ?? (path === projectPath || index === 0);
         const name = projects.some(other => other !== project && other.name === project.name) ? path : project.name;
-        const sessions = catalog.sessions.filter(s => (project.folders || [path]).includes(s.workspace))
+        const sessions = visibleClaudeSessions(catalog.sessions.filter(s => (project.folders || [path]).includes(s.workspace)), catalog.hiddenSources)
           .sort(sortSessions);
+        const showClaude = claudeShown(catalog.hiddenSources);
         return <div className="tree-project" key={path}>
           <div className="tree-row">
             <button type="button" className="tree-folder" title={path} aria-label={mobileText("项目 {0}", name)}
@@ -59,8 +61,8 @@ export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, 
             </button>
           </div>
           {open && <ul className="tree-sessions" aria-label={mobileText("{0}的会话", name)}>
-            {terminals && <ClaudeGroupTitle catalog={catalog} />}
-            {sessions.length ? <ClaudeSessionRows sessions={sessions} renderRow={s => <SessionRow key={s.id} session={s} current={s.id === sessionID} disabled={creating}
+            {terminals && showClaude && <ClaudeGroupTitle catalog={catalog} />}
+            {!showClaude ? null : sessions.length ? <ClaudeSessionRows sessions={sessions} renderRow={s => <SessionRow key={s.id} session={s} current={s.id === sessionID} disabled={creating}
               detail={[s.paused && formatTime(s.updated_at), s.claude_desktop && mobileText("桌面版运行中"),
                 s.also && mobileText("也在{0}中用过", s.also === "desktop" ? mobileText("桌面版") : "CLI")].filter(Boolean).join(" · ")}
               onSelect={() => onSession(s.workspace, s.id)} onAction={onAction}/>} /> : <li className="tree-empty">{mobileText("暂无会话")}</li>}

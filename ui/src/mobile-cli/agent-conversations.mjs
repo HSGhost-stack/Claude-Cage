@@ -71,3 +71,51 @@ export function claudeGroups(sessions) {
   const groups = [{ id: "cli", items: cli }, { id: "desktop", items: desktop }].filter(group => group.items.length);
   return { groups, headings: groups.length > 1 };
 }
+
+// newChoices are what a project's "new" offers: Claude Code first, then
+// each agent source the phone can start a conversation of by sending the
+// first message (its plugin continues conversations), then each agent's
+// terminal. An agent with both is offered both ways.
+export function newChoices(catalog) {
+  const hidden = catalog?.hiddenSources;
+  const choices = isHidden(hidden, "claude", "cli") ? [] : [{ kind: "claude", key: "claude", title: "Claude Code" }];
+  for (const agent of catalog?.conversationAgents || []) {
+    if (agent.builtin || agent.problem) continue;
+    const sendable = (agent.sources || []).filter(source => source.send && !isHidden(hidden, agent.id, source.id));
+    for (const source of sendable) {
+      choices.push({ kind: "conversation", key: "chat:" + agent.id + ":" + source.id, agent, source,
+        title: sendable.length > 1 ? (agent.title || agent.id) + " · " + source.title : agent.title || agent.id });
+    }
+  }
+  for (const agent of catalog?.agents || []) {
+    choices.push({ kind: "terminal", key: "terminal:" + agent.id, agent, title: agent.title || agent.id });
+  }
+  return choices;
+}
+
+// newTarget is the conversation a new chat becomes once its first message
+// is sent: "new" until the computer names it.
+export const isNewTarget = target => target?.id === "new";
+
+// Sources the user keeps out of the project list, as the computer saves
+// them: "agent:source", e.g. "claude:desktop" or "codex:cli".
+export const sourceKey = (agent, source) => agent + ":" + source;
+export function isHidden(hidden, agent, source) {
+  return Array.isArray(hidden) && hidden.includes(sourceKey(agent, source));
+}
+
+// visibleClaudeSessions are Claude's conversations of the sources shown:
+// a conversation begun in Claude Desktop is "desktop", any other "cli".
+export function visibleClaudeSessions(sessions, hidden) {
+  return (sessions || []).filter(session => !isHidden(hidden, "claude", session.source === "desktop" ? "desktop" : "cli"));
+}
+
+// claudeShown says whether the list shows Claude at all.
+export const claudeShown = hidden => !isHidden(hidden, "claude", "cli") || !isHidden(hidden, "claude", "desktop");
+
+// visibleReader is an agent with only the sources shown, or null when none
+// is.
+export function visibleReader(agent, hidden) {
+  const sources = (agent?.sources || []).filter(source => !isHidden(hidden, agent.id, source.id));
+  return sources.length ? { ...agent, sources } : null;
+}

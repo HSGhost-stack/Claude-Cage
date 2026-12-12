@@ -57,3 +57,31 @@ test("lists Claude's conversations by where they began", async () => {
   assert.equal(desktopOrigin({ source: "desktop", also: "cli" }), false);
   assert.equal(desktopOrigin({ source: "cli" }), false);
 });
+
+test("a project's new offers Claude Code, sendable agent sources and terminals", async () => {
+  const { newChoices, isNewTarget } = await import("./mobile-cli/agent-conversations.mjs");
+  const catalog = {
+    conversationAgents: [{ id: "claude", builtin: true }, codex, { id: "antigravity", title: "Antigravity", sources: [{ id: "desktop", title: "桌面版", send: true }] },
+      { id: "broken", title: "Broken", problem: "not running", sources: [{ id: "cli", send: true }] }],
+    agents: [{ id: "codex", title: "Codex" }],
+  };
+  assert.deepEqual(newChoices(catalog).map(c => [c.kind, c.title]),
+    [["claude", "Claude Code"], ["conversation", "Codex"], ["conversation", "Antigravity"], ["terminal", "Codex"]]);
+  assert.equal(newChoices({}).length, 1);
+  assert.equal(isNewTarget({ id: "new" }), true);
+  assert.equal(isNewTarget({ id: "abc" }), false);
+});
+
+test("sources kept out of the list leave the list and the new choices", async () => {
+  const { claudeShown, newChoices, visibleClaudeSessions, visibleReader } = await import("./mobile-cli/agent-conversations.mjs");
+  const hidden = ["claude:desktop", "codex:cli"];
+  assert.deepEqual(visibleClaudeSessions([{ id: "a" }, { id: "b", source: "desktop" }], hidden).map(s => s.id), ["a"]);
+  assert.equal(claudeShown(hidden), true);
+  assert.equal(claudeShown(["claude:cli", "claude:desktop"]), false);
+  assert.deepEqual(visibleReader(codex, hidden).sources.map(s => s.id), ["desktop"]);
+  assert.equal(visibleReader(codex, ["codex:cli", "codex:desktop"]), null);
+  const catalog = { conversationAgents: [codex], agents: [], hiddenSources: ["claude:cli", "codex:cli"] };
+  assert.deepEqual(newChoices(catalog).map(c => c.kind), []);
+  const groups = agentGroups({ conversationAgents: [codex], hiddenSources: ["codex:cli", "codex:desktop"], conversations: {} }, { path: "/p" });
+  assert.equal(groups.length, 0);
+});

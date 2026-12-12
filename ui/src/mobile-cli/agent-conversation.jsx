@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { ArrowUp, LoaderCircle, MessageSquare, Monitor, RefreshCw, Square, SquareTerminal } from "lucide-react";
 import { accessDenied, mobileRequest } from "./transport.mjs";
 import { MessageBody, ToolActivity, TranscriptContext } from "./transcript";
-import { claudeGroups, continueOptions, conversationKey, conversationPath, sourceGroups, sourceTitle } from "./agent-conversations.mjs";
+import { claudeGroups, continueOptions, conversationKey, conversationPath, isHidden, isNewTarget, sourceGroups, sourceKey, sourceTitle } from "./agent-conversations.mjs";
 
 // Another agent's conversations on the phone, the way Claude's are shown:
 // listed under the agent by where they come from, and opened as a chat.
@@ -38,7 +38,10 @@ export function ConversationRows({ agent, conversations, current, formatTime, on
 
 // AgentConversation shows one conversation and, where its source allows,
 // continues it.
-export function AgentConversation({ target, agent, ready, visible, headerSlot, onDenied, onMissing, onOpenWeb, onTerminal, onDesktop, actions }) {
+export function AgentConversation({ target, agent, ready, visible, headerSlot, onDenied, onMissing, onOpenWeb, onTerminal, onDesktop, actions, workspace = "", onCreated }) {
+  // A new conversation is an empty chat until its first message is sent;
+  // the computer then names it and the page follows it (onCreated).
+  const fresh = isNewTarget(target);
   const [view, setView] = useState(null);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
@@ -53,10 +56,10 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
 
   useEffect(() => {
     token.current = "";
-    setView(null); setError("");
-  }, [path]);
+    setView(fresh ? { source: target.source, can_send: true, turns: [], title: mobileText("新对话") } : null); setError("");
+  }, [path, fresh, target.source]);
   useEffect(() => {
-    if (!visible) return undefined;
+    if (!visible || fresh) return undefined;
     const controller = new AbortController();
     let timer;
     const read = async () => {
@@ -76,7 +79,7 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
     };
     void read();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [path, visible, reload]);
+  }, [path, visible, reload, fresh]);
   useEffect(() => {
     if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [view]);
@@ -87,7 +90,8 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
   const act = async (action, body) => {
     setBusy(true); setError("");
     try {
-      const next = await mobileRequest(path + "/" + action, { body });
+      const next = await mobileRequest(path + "/" + action, { body: fresh ? { ...body, workspace, source: target.source } : body });
+      if (next && fresh && next.id) { onCreated?.({ agent: target.agent, account: target.account, id: next.id }); return true; }
       if (next) { token.current = next.token || ""; setView(next); }
       return true;
     } catch (failure) {
@@ -117,6 +121,8 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
       const node = event.currentTarget; follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 64;
     }}>
       {!view && !error && <div className="center-message"><LoaderCircle size={25} className="spin" /><strong>{mobileText("正在读取会话…")}</strong></div>}
+      {fresh && !view?.turns?.length && <div className="center-message"><MessageSquare size={25} /><strong>{mobileText("发送第一条消息")}</strong>
+        <p className="note">{mobileText("{0} 会在所选项目中处理你的请求。", agent?.title || "Agent")}</p></div>}
       <TranscriptContext.Provider value={context}>{view?.turns?.map(turn => <React.Fragment key={turn.id}>
         {turn.prompt && <article className="message user" aria-label={mobileText("你的消息")}><MessageBody text={turn.prompt} /></article>}
         <article className="message" aria-label={mobileText("回复")}>
@@ -137,7 +143,7 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
         </article>
       </React.Fragment>)}</TranscriptContext.Provider>
     </section>
-    {((options.terminal && onTerminal) || (options.desktop && onDesktop)) && <div className="agent-continue" role="group" aria-label={mobileText("继续这段对话")}>
+    {!fresh && ((options.terminal && onTerminal) || (options.desktop && onDesktop)) && <div className="agent-continue" role="group" aria-label={mobileText("继续这段对话")}>
       {options.desktop && onDesktop && <button type="button" className="action secondary" disabled={!ready} onClick={() => onDesktop(view)}><Monitor size={16} />{mobileText("在桌面版里继续")}</button>}
       {options.terminal && onTerminal && !view?.running && <button type="button" className="action secondary" disabled={!ready} onClick={() => onTerminal(view)}><SquareTerminal size={16} />{mobileText("在终端里接着聊")}</button>}
     </div>}
@@ -173,4 +179,41 @@ export function ClaudeSessionRows({ sessions, renderRow }) {
     {headings && <li className="agent-source-title"><span role="heading" aria-level="4">{group.id === "desktop" ? mobileText("桌面版") : "CLI"}</span></li>}
     {group.items.map(renderRow)}
   </React.Fragment>);
+}
+
+// SourceSettings chooses which agents' sources the project list shows. The
+// computer keeps the choice, so every phone paired with it lists the same;
+// the tools at the top of the side panel are not affected.
+export function SourceSettings({ agents, hidden, onSaved, onDenied }) {
+  const [saving, setSaving] = useState("");
+  const [error, setError] = useState("");
+  const list = (agents || []).filter(agent => agent.sources?.length);
+  if (!list.length) return null;
+  const toggle = async (agent, source, show) => {
+    const key = sourceKey(agent.id, source.id);
+    const next = show ? (hidden || []).filter(entry => entry !== key) : [...(hidden || []).filter(entry => entry !== key), key];
+    setSaving(key); setError("");
+    try {
+      const saved = await mobileRequest("/agents/hidden", { body: { hidden: next } });
+      onSaved(saved?.hidden || next);
+    } catch (failure) {
+      if (accessDenied(failure)) onDenied(failure); else setError(failure.message);
+    } finally { setSaving(""); }
+  };
+  return <section className="source-settings" aria-label={mobileText("项目列表显示的会话")}>
+    <h2>{mobileText("项目列表显示的会话")}</h2>
+    <p className="note">{mobileText("关掉的来源不再出现在项目列表和新建会话里；侧栏上方的工具不受影响。")}</p>
+    {error && <p className="note" role="alert">{error}</p>}
+    {list.map(agent => <div key={agent.id} className="source-agent">
+      <h3>{agent.title || agent.id}</h3>
+      {agent.sources.map(source => {
+        const key = sourceKey(agent.id, source.id);
+        const shown = !isHidden(hidden, agent.id, source.id);
+        return <label key={key} className="source-toggle">
+          <span>{source.title || source.id}</span>
+          <input type="checkbox" role="switch" checked={shown} disabled={Boolean(saving)} onChange={event => toggle(agent, source, event.target.checked)} />
+        </label>;
+      })}
+    </div>)}
+  </section>;
 }

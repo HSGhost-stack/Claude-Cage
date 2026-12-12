@@ -34,7 +34,7 @@ func (s *Server) phoneDemand() *phoneDemandState {
 // forkPhoneRoute names the phone routes this fork adds, which a phone's
 // room proof grants as it grants the upstream ones.
 func forkPhoneRoute(path string) bool {
-	return strings.HasPrefix(path, "/api/mobile/ui/") || path == "/api/mobile/agents" || path == "/api/mobile/apps" ||
+	return strings.HasPrefix(path, "/api/mobile/ui/") || path == "/api/mobile/agents" || path == "/api/mobile/agents/hidden" || path == "/api/mobile/apps" ||
 		path == "/api/mobile/views" || strings.HasPrefix(path, "/api/mobile/views/") ||
 		path == "/api/mobile/conversations" || strings.HasPrefix(path, "/api/mobile/conversations/")
 }

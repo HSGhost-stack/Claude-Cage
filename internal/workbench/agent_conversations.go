@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -319,12 +320,71 @@ func (s *Server) mobileConversationAgents() []mobileConversationAgent {
 }
 
 // GET /api/mobile/agents lists the agents whose conversations the phone
-// shows, with their sources and homes.
+// shows, with their sources and homes, and the sources the user keeps out
+// of the phone's project list ("agent:source").
 func (s *Server) mobileConversationAgentsRoute(w http.ResponseWriter, r *http.Request) {
 	if !s.mobileUnlocked(w, r) {
 		return
 	}
-	jsonReply(w, map[string]any{"agents": s.mobileConversationAgents()})
+	jsonReply(w, map[string]any{"agents": s.mobileConversationAgents(), "hidden": s.hiddenSources()})
+}
+
+// The sources kept out of the phone's project list are this computer's
+// setting, so that every phone paired with it shows the same list.
+var hiddenSource = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}:[a-z0-9][a-z0-9-]{0,39}$`)
+
+func (s *Server) hiddenSourcesPath() string {
+	return filepath.Join(s.profile, "mobile-hidden-sources.json")
+}
+
+func (s *Server) hiddenSources() []string {
+	hidden := []string{}
+	data, err := os.ReadFile(s.hiddenSourcesPath())
+	if err != nil {
+		return hidden
+	}
+	var saved struct {
+		Hidden []string `json:"hidden"`
+	}
+	if json.Unmarshal(data, &saved) != nil {
+		return hidden
+	}
+	for _, entry := range saved.Hidden {
+		if hiddenSource.MatchString(entry) && !slices.Contains(hidden, entry) {
+			hidden = append(hidden, entry)
+		}
+	}
+	return hidden
+}
+
+// POST /api/mobile/agents/hidden replaces the sources kept out of the
+// phone's project list.
+func (s *Server) mobileHiddenSources(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Hidden []string `json:"hidden"`
+	}
+	if !readJSON(w, r, &input) || !s.mobileUnlocked(w, r) {
+		return
+	}
+	if len(input.Hidden) > 64 {
+		http.Error(w, "隐藏的来源太多", http.StatusBadRequest)
+		return
+	}
+	hidden := []string{}
+	for _, entry := range input.Hidden {
+		if !hiddenSource.MatchString(entry) {
+			http.Error(w, "来源名称无效", http.StatusBadRequest)
+			return
+		}
+		if !slices.Contains(hidden, entry) {
+			hidden = append(hidden, entry)
+		}
+	}
+	if err := writePrivate(s.hiddenSourcesPath(), map[string]any{"hidden": hidden}); err != nil {
+		http.Error(w, "设置未保存，请检查配置目录权限和磁盘空间", http.StatusInternalServerError)
+		return
+	}
+	jsonReply(w, map[string]any{"hidden": hidden})
 }
 
 // projectFolders are the folders of the project whose workspace path is
@@ -632,6 +692,7 @@ func (s *Server) mobileConversationTerminal(w http.ResponseWriter, r *http.Reque
 func (s *Server) mobileConversationRoutes(mux routeRegistrar) {
 	mux.HandleFunc("POST /api/mobile/conversations/{agent}/{account}/{id}/terminal", s.mobileConversationTerminal)
 	mux.HandleFunc("GET /api/mobile/agents", s.mobileConversationAgentsRoute)
+	mux.HandleFunc("POST /api/mobile/agents/hidden", s.mobileHiddenSources)
 	mux.HandleFunc("GET /api/mobile/conversations", s.mobileConversations)
 	mux.HandleFunc("GET /api/mobile/conversations/{agent}/{account}/{id}", s.mobileConversation)
 	mux.HandleFunc("POST /api/mobile/conversations/{agent}/{account}/{id}/{action}", s.mobileConversationAction)

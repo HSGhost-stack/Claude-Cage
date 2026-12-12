@@ -1,6 +1,6 @@
 import { mobileBackendText, mobileText } from "./language.mjs";
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Plus, RotateCcw, Sparkles, SquareTerminal, X } from "lucide-react";
+import { ArrowLeft, MessageSquare, Plus, RotateCcw, Sparkles, SquareTerminal, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -63,7 +63,7 @@ export const agentTreeTitle = catalog => hasAgents(catalog) ? mobileText("Agent 
 
 // NewConversationDialog asks which agent a project's new conversation is
 // with, when there is more than Claude to choose from.
-export function NewConversationDialog({ project, agents, onCancel, onPick }) {
+export function NewConversationDialog({ project, choices = [], onCancel, onPick }) {
   const panel = useRef(null);
   useEffect(() => { panel.current.showModal(); }, []);
   return <dialog className="session-dialog agent-choice" ref={panel} aria-label={mobileText("新建会话")}
@@ -71,9 +71,11 @@ export function NewConversationDialog({ project, agents, onCancel, onPick }) {
     <h2>{mobileText("新建会话")}</h2>
     <p>{mobileText("在 {0} 里和哪个 Agent 开始？", project.name || project.path)}</p>
     <ul className="agent-choice-list">
-      <li><button type="button" autoFocus onClick={() => onPick(null)}><Sparkles size={17} /><span>Claude Code</span></button></li>
-      {agents.map(agent => <li key={agent.id}>
-        <button type="button" onClick={() => onPick(agent)}><SquareTerminal size={17} /><span>{agent.title || agent.id}</span></button>
+      {choices.map((choice, index) => <li key={choice.key}>
+        <button type="button" autoFocus={index === 0} onClick={() => onPick(choice)}>
+          {choice.kind === "claude" ? <Sparkles size={17} /> : choice.kind === "terminal" ? <SquareTerminal size={17} /> : <MessageSquare size={17} />}
+          <span>{choice.title}</span>{choice.kind === "terminal" && <small>{mobileText("终端")}</small>}
+        </button>
       </li>)}
     </ul>
     <footer><button type="button" onClick={onCancel}>{mobileText("取消")}</button></footer>
