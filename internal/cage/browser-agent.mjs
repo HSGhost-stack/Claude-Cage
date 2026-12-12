@@ -8,7 +8,7 @@ import http from "node:http";
 import { auditBrowser } from "./browser-audit.mjs";
 import { saveHomepage } from "./browser-homepage.mjs";
 import { BrowserVault } from "./browser-vault.mjs";
-import { LoginBrowser, formatCDPDiagnostic, isClaudeSignIn } from "./browser-login.mjs";
+import { agentLoginMode, LoginBrowser, formatCDPDiagnostic, isClaudeSignIn } from "./browser-login.mjs";
 import { PrivateBrowser } from "./browser-private.mjs";
 import { PluginBrowser, PluginCookies, clipboardReadGuard } from "./browser-plugin.mjs";
 import { browserCookies, AccountLoginCookies } from "./browser-cookies.mjs";
@@ -987,16 +987,24 @@ const server = http.createServer(async (req, res) => {
         catch (error) { return { vaultError: error.message }; }
       }
       const accountHome = input.account && (input.url === "https://claude.ai" || input.url === "https://claude.ai/");
-      if (req.url === "/login-open" || (req.url === "/new" && (input.route || accountHome || isClaudeSignIn(input.url)))) {
-        const external = req.url === "/new" && !isClaudeSignIn(input.url);
-        const privateLogin = !external && !existsSync("/etc/workbench/login-browser-mode");
+      let agentMode;
+      if ((req.url === "/new" || req.url === "/login-open") && typeof input.url === "string" && input.url.startsWith("https://") && input.url.includes("?")) {
+        try {
+          agentMode = agentLoginMode(input.url, JSON.parse(readFileSync("/etc/workbench/agent-login.json", "utf8")));
+        } catch (error) {
+          if (error.code !== "ENOENT") throw new Error("无法读取 Agent 登录浏览器设置");
+        }
+      }
+      if (agentMode !== undefined || req.url === "/login-open" || (req.url === "/new" && (input.route || accountHome || isClaudeSignIn(input.url)))) {
+        const external = agentMode === undefined && req.url === "/new" && !isClaudeSignIn(input.url);
+        const privateLogin = agentMode ?? (!external && !existsSync("/etc/workbench/login-browser-mode"));
         openingTargets++;
         try {
           return await loginBrowser.open(input.login || randomUUID(), input.url, async tab => {
             targets.set(tab.targetId, loginBrowser.tab(tab));
             await activate(tab.targetId, true);
             return session(tab.targetId);
-          }, { private: privateLogin, route: input.route, account: input.account, external });
+          }, { private: privateLogin, route: input.route, account: input.account, external, agentLogin: agentMode !== undefined });
         } finally {
           openingTargets--;
         }

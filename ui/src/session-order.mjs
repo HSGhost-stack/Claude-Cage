@@ -1,3 +1,5 @@
+import { desktopOwner } from "./native-session-adapter.mjs";
+
 export const sessionKey = tab => tab.cli_session_id ? `session:${tab.cli_session_id}` : tab.id;
 
 // Mirrors the host limit, which counts only terminals whose process is still running.
@@ -31,16 +33,17 @@ export function projectSessionRows(tabs, sessions, saved, manualOrder, baseline)
     ...sessions.map(session => liveBySession.get(session.id) || ({
       id: `session:${session.id}`, kind: "terminal", workspace: session.workspace,
       title: session.title, cli_session_id: session.id, historySession: session,
-      claudeAccountNumber: session.claudeAccountNumber,
+      accountNumber: session.accountNumber,
     })),
     ...live.filter(tab => !sessionsByID.has(tab.cli_session_id)),
   ].map(tab => {
     const session = sessionsByID.get(tab.cli_session_id);
-    return { ...tab, claudeAccountNumber: session?.account_id ? session.claudeAccountNumber : tab.claudeAccountNumber,
+    return { ...tab, accountNumber: session?.account_id ? session.accountNumber : tab.accountNumber,
       sessionActive: Boolean(session?.active),
       sessionPaused: Boolean(session?.paused),
       sessionRunningElsewhere: Boolean(tab.historySession && session?.running && !session.paused),
-      sessionClaudeDesktop: Boolean(tab.historySession && session?.running && session?.claude_desktop),
+      desktopLabel: session?.desktopLabel,
+      sessionDesktopOwner: Boolean(tab.historySession && session?.running && desktopOwner(session)),
       sessionPinned: Boolean(session ? session.pinned : saved[tab.id]?.pinned) };
   });
   for (const row of rows) if (!baseline.has(sessionKey(row))) baseline.set(sessionKey(row), baseline.size);

@@ -24,6 +24,9 @@ import (
 const fakeAdapter = `import json, os, sys
 state, log = os.environ["ADAPTER_STATE"], os.environ["ADAPTER_LOG"]
 tools = [{"name": n, "inputSchema": {"type": "object"}} for n in ("account_identity", "account_quota")]
+if os.environ.get("ADAPTER_SELECTED_CONVERSATION"):
+    tools.append({"name": "account_handoff_prepare", "inputSchema": {"type": "object", "properties": {"conversation": {"type": "string"}}}})
+    tools.append({"name": "account_handoff_apply", "inputSchema": {"type": "object"}})
 if os.environ.get("ADAPTER_EVENTS"):
     tools.append({"name": "account_events", "inputSchema": {"type": "object"}})
 tools.append({"name": "open_example", "description": "Opens an example.", "inputSchema": {"type": "object"}})

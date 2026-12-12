@@ -15,11 +15,11 @@ test("external running state blocks only history without an owned live terminal"
   assert.equal(rows.find(row=>row.cli_session_id==="external").sessionRunningElsewhere,true);
   assert.equal(rows.find(row=>row.cli_session_id==="owned").sessionRunningElsewhere,false);
   assert.equal(rows.find(row=>row.cli_session_id==="stopped").sessionRunningElsewhere,false);
-  assert.equal(rows.find(row=>row.cli_session_id==="desktop").sessionClaudeDesktop,true);
-  assert.equal(rows.filter(row=>row.sessionClaudeDesktop).length,1,"only confirmed live Desktop history gets a desktop indicator");
+  assert.equal(rows.find(row=>row.cli_session_id==="desktop").sessionDesktopOwner,true);
+  assert.equal(rows.filter(row=>row.sessionDesktopOwner).length,1,"only confirmed live Desktop history gets a desktop indicator");
   const exited = projectSessionRows(tabs, running.map(session=>({...session,running:false})), {}, undefined, new Map());
   assert.equal(exited.some(row=>row.sessionRunningElsewhere),false);
-  assert.equal(exited.some(row=>row.sessionClaudeDesktop),false);
+  assert.equal(exited.some(row=>row.sessionDesktopOwner),false);
 });
 test("default activity, stable clicks and terminal attachment", () => {
   const baseline = new Map();

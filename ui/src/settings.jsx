@@ -1,8 +1,8 @@
 import { DNSPreset, SettingsDNSCheck } from "./dns-preset";
 import { MobilePairSettings } from "./mobile-pair-settings";
 import { ArchivedSessions } from "./cli-sessions";
-import { CLISettings } from "./cli-settings.jsx";
-import { Smartphone, SquareTerminal } from "lucide-react";
+import { SessionSettings } from "./cli-settings.jsx";
+import { Smartphone, MessagesSquare } from "lucide-react";
 import { PasswordVaultSettings } from "./password-vault";
 import { PluginSecretSettings } from "./plugin-secrets";
 import { KeyRound, LockKeyhole } from "lucide-react";
@@ -41,6 +41,7 @@ import { HostSearchSettings } from "./host-search-settings.jsx";
 import { ProxySettings } from "./proxy-settings";
 import { ExitPolicyFields } from "./exit-policy";
 import { canonicalExitPolicy } from "./safety-state.mjs";
+import { AgentPreferences } from "./agent-preferences.jsx";
 import { AgentAwakeSettings } from "./agent-awake-settings";
 import { EnvironmentVersions } from "./environment-versions";
 import { EnvironmentStorage } from "./environment-storage";
@@ -99,7 +100,7 @@ const sectionGroups = [
     ["account", "账户", UserRound],
     ["vault", "密码保险箱", KeyRound],
     ["plugin-secrets", "密钥", LockKeyhole],
-    ["cli", "CLI 管理", SquareTerminal],
+    ["cli", "会话管理", MessagesSquare],
     ["archived-sessions", "已归档会话", Archive],
   ],
   [
@@ -117,6 +118,7 @@ const sectionGroups = [
   ],
 ];
 export function SettingsPanel({
+  sessionModel, desktopPages, builtinDesktop,
   current,
   status,
   workspace = "",
@@ -339,14 +341,14 @@ export function SettingsPanel({
       </aside>
       <div className="settings-main">
         <div className={section === "archived-sessions" ? "settings-content settings-content--archives" : "settings-content"} ref={contentRef}>
-          {section === "cli" && <CLISettings />}
+          {section === "cli" && <SessionSettings model={sessionModel} />}
           {section === "appearance" && <AppearanceSettings />}
           {section === "notifications" && <NotificationSettings />}
           {section === "host-approval" && (isRemoteClient()
             ? <section className="section-title"><h3>{tr("电脑操作确认")}</h3><p>{tr("请在这台电脑本机的 Cage 窗口中修改确认设置。")}</p></section>
             : <><HostApprovalSettings /><HostCapabilitySettings /><HostSearchSettings /></>)}
           {section === "about" && <AboutSettings />}
-          {section === "archived-sessions" && <ArchivedSessions ready={status.ready && !busy} />}
+          {section === "archived-sessions" && <ArchivedSessions agents={sessionModel?.agents} ready={status.ready && !busy} />}
           {section === "vault" && <PasswordVaultSettings onConfirm={onConfirm} onDirty={setAccountDirty} />}
           {section === "plugin-secrets" && <PluginSecretSettings onConfirm={onConfirm} />}
           {section === "account" && <AccountSettings busy={busy} onDirty={setAccountDirty} onConfirm={onConfirm} />}
@@ -742,34 +744,11 @@ export function SettingsPanel({
                       </button>
                     </div>
                   </div>
-                  <div className="settings-row">
-                    <div className="settings-row-copy">
-                      <strong>{tr("Claude 终端启动命令")}</strong>
-                    </div>
-                    <div className="settings-row-control settings-row-control--wide">
-                      <input
-                        className="settings-mono-input"
-                        aria-label={tr("Claude 终端启动命令")}
-                        value={draft.claude_terminal_command ?? "claude"}
-                        onChange={(e) => update("claude_terminal_command", e.target.value)}
-                        placeholder="claude"
-                        maxLength={4096}
-                        spellCheck="false"
-                        autoComplete="off"
-                      />
-                    </div>
-                  </div>
                 </div>
+                <AgentPreferences registry={sessionModel?.agents} defaultAgent={sessionModel?.defaultAgent}
+                  current={current} draft={draft} update={update} />
                 <div className="settings-card">
-                  {typeof current.reuse_claude_login === "boolean" && <label className="settings-row settings-switch-row" title={tr("每次授权使用独立的浏览器会话。关闭后可复用登录状态。")}>
-                    <span className="settings-row-copy">
-                      <strong>{tr("使用无痕标签页登录 Claude")}</strong>
-                      <small>{tr("每次授权使用独立的浏览器会话。关闭后可复用登录状态。")}</small>
-                    </span>
-                    <input type="checkbox" role="switch" checked={!draft.reuse_claude_login}
-                      onChange={(event) => update("reuse_claude_login", !event.target.checked)} />
-                  </label>}
-                  {typeof current.balanced_display === "boolean" && <label className="settings-row settings-switch-row" title={tr("降低浏览器和 Claude Desktop 的清晰度，Linux 环境同时减少 Claude Desktop 的动效。下次启动环境时生效。")}>
+                  {typeof current.balanced_display === "boolean" && <label className="settings-row settings-switch-row" title={tr("下次启动环境时生效。")}>
                     <span className="settings-row-copy">
                       <strong>{tr("优先流畅")}</strong>
                       <small>{tr("下次启动环境时生效。")}</small>
@@ -882,7 +861,7 @@ export function SettingsPanel({
                 </div>
                 {localMacVM && <AgentAwakeSettings />}
                 {status.local_vm_storage && !isRemoteClient() && <EnvironmentStorage status={status} onConfirm={onConfirm} />}
-                {!status.storage_recovery?.required && <EnvironmentVersions status={status} onConfirm={onConfirm} />}
+                {!status.storage_recovery?.required && <EnvironmentVersions agents={sessionModel?.agents} desktopPages={desktopPages} builtinDesktop={builtinDesktop} status={status} onConfirm={onConfirm} />}
                 {!status.storage_recovery?.required && <EnvironmentCache status={status} onConfirm={onConfirm} />}
                 {(!status.storage_recovery?.required || (status.local_vm_storage && !isRemoteClient())) && (
                   <EnvironmentDeviceReset

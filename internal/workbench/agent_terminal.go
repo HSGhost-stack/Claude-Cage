@@ -23,10 +23,18 @@ const agentTerminalKind = "agent"
 // home's sign-in by appDefaultID.
 const agentAccountAuto = "auto"
 
+// An explicit resume has an immutable history identity. Shell commands and
+// "resume last" do not: never infer an ID from the project or argv.
+type agentTerminalConversation struct {
+	ID     string
+	Source string
+}
+
 // agentLaunch is one terminal to start.
 type agentLaunch struct {
-	account   string
-	workspace string
+	conversation agentTerminalConversation
+	account      string
+	workspace    string
 	// command runs instead of the terminal program: an account's sign-in.
 	command []string
 	// resume continues the folder's most recent conversation.
@@ -120,9 +128,13 @@ func agentTerminalScript(p pluginApp, home, workspace string, command, extra []s
 	args, env := appAccountLaunchValues(p.app.Launch, home)
 	if command == nil && p.app.CLI != nil {
 		command = append(append(append([]string{}, p.app.CLI.Command...), args...), extra...)
-		if cli := p.standalone; cli != nil && cli.NPM != "" {
-			command = append(cliPackageCommand("run", p.plugin, cli.App, cli.NPM), command...)
-		}
+	}
+	// A sign-in command can also name the package's binary. Other
+	// executables (including user overrides) must never use its prefix.
+	cli := p.standalone
+	managed := cli != nil && cli.NPM != "" && len(command) > 0 && command[0] == cli.Command[0]
+	if managed {
+		command = append(cliPackageCommand("run", p.providers[agentCapTerminal], cli.App, cli.NPM), command...)
 	}
 	words := []string{"/usr/bin/env", "-u", "XDG_CONFIG_HOME", "-u", "XDG_DATA_HOME", "-u", "XDG_CACHE_HOME", "-u", "XDG_STATE_HOME", "HOME=" + home}
 	for _, name := range sortedKeys(env) {
@@ -134,10 +146,25 @@ func agentTerminalScript(p pluginApp, home, workspace string, command, extra []s
 	if options.statusID != "" {
 		words = append(words, "TERM_SESSION_ID="+options.statusID)
 	}
-	run := "exec " + shellescape.QuoteCommand(append(append([]string{}, words...), command...))
+	run := shellescape.QuoteCommand(words)
+	if managed {
+		// Expand before env switches HOME. All accounts share the package
+		// prefix that the plugin uninstaller cleans in the original home.
+		run += ` CAGE_CLI_HOME="$HOME"`
+	}
+	run += " " + shellescape.QuoteCommand(command)
+	if options.statusID != "" {
+		// Mark only the process entering the agent. A child inherits the
+		// marker but not its PID. The shell kept after exit has neither.
+		run = `WORKBENCH_AGENT_PID=$BASHPID exec ` + run
+		if options.keepShell {
+			run = "(" + run + ")"
+		}
+	} else if !options.keepShell {
+		run = "exec " + run
+	}
 	if options.keepShell {
-		run = shellescape.QuoteCommand(append(append([]string{}, words...), command...)) +
-			"; exec " + shellescape.QuoteCommand(append(append([]string{}, words...), "/bin/bash", "-i"))
+		run += "; exec " + shellescape.QuoteCommand(append(append([]string{}, words...), "/bin/bash", "-i"))
 	}
 	if workspace != "" {
 		run = "cd -- " + shellescape.Quote(workspace) + " && " + run
@@ -181,6 +208,10 @@ func (s *Server) startAgentTerminal(ctx context.Context, p pluginApp, in agentLa
 		}
 		extra = in.args
 	}
+	p, err := s.agentForLaunch(p, in)
+	if err != nil {
+		return nil, err
+	}
 	account, picked, err := s.agentTerminalAccount(p, in.account)
 	if err != nil {
 		return nil, err
@@ -213,7 +244,7 @@ func (s *Server) startAgentTerminal(ctx context.Context, p pluginApp, in agentLa
 	if folder != "" {
 		cwd = guestPath(folder)
 	}
-	request := terminalRequest{Agent: p.app.App, agentAccount: account.ID, title: p.app.Title}
+	request := terminalRequest{Agent: p.app.App, agentAccount: account.ID, title: p.app.Title, conversation: in.conversation, agentDefault: account.isDefault()}
 	if in.title != "" {
 		request.title = in.title
 	}

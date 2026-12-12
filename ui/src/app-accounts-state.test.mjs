@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accountTitle, appAccountDesktopPath, appDesktopGroups, commandLine, desktopPageKey, moved, pluginApps, refreshDue, windowRows } from "./app-accounts-state.mjs";
+import { accountTitle, appAccountActions, appAccountDesktopPath, appDesktopGroups, commandLine, desktopPageKey, moved, pluginApps, refreshDue, windowRows } from "./app-accounts-state.mjs";
 
 test("Claude keeps its own panel; plugin apps are listed", () => {
   assert.deepEqual(pluginApps([{ app: "claude", builtin: true }, { app: "example" }]).map((a) => a.app), ["example"]);
@@ -74,4 +74,15 @@ test("apps with a desktop app list their windows beside Claude's; others keep th
   assert.deepEqual(appDesktopGroups([codex], pages.slice(1)), []);
   assert.deepEqual(appDesktopGroups(undefined, undefined), []);
   assert.equal(appAccountDesktopPath("my app", "a/1"), "/app-accounts/my%20app/a%2F1/desktop");
+});
+
+test("account actions respect launch preferences and desktop quota capabilities independently", () => {
+  const app = { app: "example", cli: true, desktop: true };
+  const registry = { agents: [{ id: "example", capabilities: ["auto_switch"] }], cli: { disabled: ["example"] } };
+  assert.deepEqual(appAccountActions(app, registry), { terminal: false, autoSwitch: true });
+  registry.cli.disabled = [];
+  assert.deepEqual(appAccountActions({ ...app, desktop: false }, registry), { terminal: true, autoSwitch: false });
+  registry.agents[0].capabilities = ["handoff_by_id"];
+  assert.deepEqual(appAccountActions(app, registry), { terminal: true, autoSwitch: false });
+  assert.deepEqual(appAccountActions({ ...app, cli: false }, registry), { terminal: false, autoSwitch: false });
 });

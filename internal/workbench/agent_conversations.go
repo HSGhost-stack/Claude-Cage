@@ -33,42 +33,7 @@ type conversationApp struct {
 	plugin  string
 	app     hostbridge.ConversationsApp
 	adapter *hostbridge.External
-}
-
-// conversationApps lists the applications of turned-on plugins with the
-// conversations role. Of two plugins naming the same app, the first by
-// name keeps it.
-func (s *Server) conversationApps() []conversationApp {
-	entries, err := os.ReadDir(s.hostPluginDir())
-	if err != nil {
-		return nil
-	}
-	s.mu.Lock()
-	var running []*hostbridge.External
-	if s.hostTools != nil {
-		running = slices.Clone(s.hostTools.plugins)
-	}
-	s.mu.Unlock()
-	var apps []conversationApp
-	for _, entry := range entries {
-		manifest, ok := s.hostViewManifest(entry.Name())
-		if !ok || !manifest.HasRole(conversations.Role) {
-			continue
-		}
-		var adapter *hostbridge.External
-		for _, plugin := range running {
-			if plugin.Manifest.Name == manifest.Name {
-				adapter = plugin
-			}
-		}
-		for _, app := range manifest.Conversations() {
-			if slices.ContainsFunc(apps, func(o conversationApp) bool { return o.app.App == app.App }) {
-				continue
-			}
-			apps = append(apps, conversationApp{plugin: manifest.Name, app: app, adapter: adapter})
-		}
-	}
-	return apps
+	issues  []agentProviderIssue
 }
 
 func (s *Server) conversationApp(app string) (conversationApp, bool) {
@@ -91,8 +56,9 @@ type conversationAccount struct {
 // the enabled accounts an accounts plugin keeps for it.
 func (s *Server) conversationAccounts(app string) []conversationAccount {
 	homes := []conversationAccount{{ID: appDefaultID, Title: "默认账号"}}
-	p, ok := s.agentApp(app)
-	if !ok || p.accountless {
+	// An independent reader can still read enabled homes when the
+	// account adapter is offline and the CLI uses the default home.
+	if _, ok := s.pluginApp(app); !ok {
 		return homes
 	}
 	s.appAccounts.mu.Lock()
@@ -146,6 +112,7 @@ func (s *Server) conversationCall(ctx context.Context, c conversationApp, tool, 
 
 // conversationSummary is one conversation in a list, as the phone gets it.
 type conversationSummary struct {
+	Pinned       bool    `json:"pinned,omitempty"`
 	Agent        string  `json:"agent"`
 	Account      string  `json:"account"`
 	AccountTitle string  `json:"account_title,omitempty"`
@@ -267,22 +234,25 @@ func sourceOf(c conversationApp, id string) (hostbridge.ConversationSource, bool
 
 // mobileAgentSource is a source as the phone sees it.
 type mobileAgentSource struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Title    string `json:"title"`
-	Send     bool   `json:"send,omitempty"`
-	Terminal bool   `json:"terminal,omitempty"`
-	Desktop  bool   `json:"desktop,omitempty"`
+	Provider string                          `json:"provider,omitempty"`
+	Actions  []hostbridge.ConversationAction `json:"actions,omitempty"`
+	ID       string                          `json:"id"`
+	Kind     string                          `json:"kind"`
+	Title    string                          `json:"title"`
+	Send     bool                            `json:"send,omitempty"`
+	Terminal bool                            `json:"terminal,omitempty"`
+	Desktop  bool                            `json:"desktop,omitempty"`
 }
 
 // mobileConversationAgent is an agent whose conversations the phone lists.
 type mobileConversationAgent struct {
-	ID       string                `json:"id"`
-	Title    string                `json:"title"`
-	Builtin  bool                  `json:"builtin,omitempty"`
-	Sources  []mobileAgentSource   `json:"sources"`
-	Accounts []conversationAccount `json:"accounts,omitempty"`
-	Problem  string                `json:"problem,omitempty"`
+	HandoffTargets []conversationHandoffTarget `json:"handoff_targets,omitempty"`
+	ID             string                      `json:"id"`
+	Title          string                      `json:"title"`
+	Builtin        bool                        `json:"builtin,omitempty"`
+	Sources        []mobileAgentSource         `json:"sources"`
+	Accounts       []conversationAccount       `json:"accounts,omitempty"`
+	Problem        string                      `json:"problem,omitempty"`
 }
 
 func sourceTitle(source hostbridge.ConversationSource) string {
@@ -298,19 +268,26 @@ func sourceTitle(source hostbridge.ConversationSource) string {
 // mobileConversationAgents lists Claude, whose conversations the phone
 // reads from /api/mobile/cli/sessions, then every agent a plugin reads.
 func (s *Server) mobileConversationAgents() []mobileConversationAgent {
-	agents := []mobileConversationAgent{{ID: claudeAgentID, Title: "Claude Code", Builtin: true, Sources: []mobileAgentSource{
+	native := claudeAgentInfo()
+	agents := []mobileConversationAgent{{ID: native.ID, Title: native.Title, Builtin: native.Builtin, Sources: []mobileAgentSource{
 		{ID: conversations.KindCLI, Kind: conversations.KindCLI, Title: "CLI", Send: true, Terminal: true},
 		{ID: conversations.KindDesktop, Kind: conversations.KindDesktop, Title: "桌面版", Terminal: true, Desktop: true},
 	}}}
 	for _, c := range s.conversationApps() {
 		agent := mobileConversationAgent{ID: c.app.App, Title: c.app.App, Sources: []mobileAgentSource{}, Accounts: s.conversationAccounts(c.app.App)}
+		canResume := false
 		if p, ok := s.agentApp(c.app.App); ok {
 			agent.Title = p.app.Title
+			if c.adapter != nil {
+				canResume = p.app.CLI != nil && p.problem == ""
+				agent.HandoffTargets = s.conversationHandoffTargets(p)
+			}
 		}
 		for _, source := range c.app.Sources {
-			view := mobileAgentSource{ID: source.ID, Kind: source.Kind, Title: sourceTitle(source)}
+			view := mobileAgentSource{ID: source.ID, Kind: source.Kind, Title: sourceTitle(source), Provider: c.plugin,
+				Actions: offeredConversationActions(c, source)}
 			if source.Continue != nil {
-				view.Send, view.Terminal, view.Desktop = source.Continue.Send, len(source.Continue.Terminal) > 0, source.Continue.Desktop
+				view.Send, view.Terminal, view.Desktop = source.Continue.Send, canResume && source.Continue.ExactTerminal(), source.Continue.Desktop
 			}
 			agent.Sources = append(agent.Sources, view)
 		}
@@ -329,7 +306,7 @@ func (s *Server) mobileConversationAgentsRoute(w http.ResponseWriter, r *http.Re
 	if !s.mobileUnlocked(w, r) {
 		return
 	}
-	jsonReply(w, map[string]any{"agents": s.mobileConversationAgents(), "hidden": s.hiddenSources(), "cli": s.cliPreferences()})
+	jsonReply(w, map[string]any{"agents": s.mobileConversationAgents(), "management": true, "capabilities": mobileConversationCapabilities, "hidden": s.hiddenSources(), "cli": s.cliPreferences()})
 }
 
 // The sources kept out of the phone's project list are this computer's
@@ -428,6 +405,11 @@ func (s *Server) mobileConversations(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "项目未授权或已不可用", http.StatusForbidden)
 		return
 	}
+	prefs, err := s.conversationPreferences()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
 	list := []conversationSummary{}
 	problems := []map[string]string{}
 	for _, c := range s.conversationApps() {
@@ -446,11 +428,18 @@ func (s *Server) mobileConversations(w http.ResponseWriter, r *http.Request) {
 				if !known || item.Archived || !conversationID.MatchString(item.ID) {
 					continue
 				}
+				pref := prefs[conversationPrefKey(c.app.App, account.ID, item.ID)]
+				if pref.Archived {
+					continue
+				}
+				if pref.Title != "" {
+					item.Title = pref.Title
+				}
 				also := ""
 				if _, ok := sourceOf(c, item.Also); ok && item.Also != item.Source {
 					also = item.Also
 				}
-				list = append(list, conversationSummary{Agent: c.app.App, Account: account.ID, AccountTitle: account.Title, ID: item.ID,
+				list = append(list, conversationSummary{Pinned: pref.Pinned, Agent: c.app.App, Account: account.ID, AccountTitle: account.Title, ID: item.ID,
 					Source: source.ID, Kind: source.Kind, Also: also, Title: mobileTrim(strings.TrimSpace(item.Title), 200), Workspace: workspace,
 					UpdatedAt: item.UpdatedAt, Running: item.Running})
 			}
@@ -458,6 +447,10 @@ func (s *Server) mobileConversations(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.SortStableFunc(list, func(a, b conversationSummary) int {
 		switch {
+		case a.Pinned && !b.Pinned:
+			return -1
+		case !a.Pinned && b.Pinned:
+			return 1
 		case a.UpdatedAt > b.UpdatedAt:
 			return -1
 		case a.UpdatedAt < b.UpdatedAt:
@@ -579,13 +572,27 @@ func (s *Server) mobileConversation(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	jsonReply(w, transcriptView(c, account, id, t))
+	view := transcriptView(c, account, id, t)
+	if prefs, err := s.conversationPreferences(); err == nil {
+		if title := prefs[conversationPrefKey(c.app.App, account, id)].Title; title != "" {
+			view.Title = title
+		}
+	}
+	jsonReply(w, view)
 }
 
 // POST /api/mobile/conversations/{agent}/{account}/{id}/{action}: send,
 // stop or respond, for a source whose plugin continues conversations. The
 // id "new" with send starts one in the body's workspace.
 func (s *Server) mobileConversationAction(w http.ResponseWriter, r *http.Request) {
+	switch r.PathValue("action") {
+	case "action":
+		s.runConversationAction(w, r)
+		return
+	case "metadata", "archive", "restore":
+		s.manageConversation(w, r)
+		return
+	}
 	var input struct {
 		RequestID string `json:"request_id"`
 		Text      string `json:"text"`
@@ -680,7 +687,7 @@ func (s *Server) mobileConversationTerminal(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	source, known := sourceOf(c, input.Source)
-	if !known || source.Continue == nil || len(source.Continue.Terminal) == 0 {
+	if !known || !source.Continue.ExactTerminal() {
 		http.Error(w, "这类对话不能在终端里继续", http.StatusConflict)
 		return
 	}
@@ -694,11 +701,17 @@ func (s *Server) mobileConversationTerminal(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "项目未授权或已不可用", http.StatusForbidden)
 		return
 	}
-	args := make([]string, 0, len(source.Continue.Terminal))
-	for _, argument := range source.Continue.Terminal {
-		args = append(args, strings.ReplaceAll(argument, "{id}", id))
+	if err := s.checkConversationActionTarget(r.Context(), c, account, source.ID, input.Workspace, id); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
 	}
-	session, err := s.startAgentTerminal(r.Context(), p, agentLaunch{account: account, workspace: workspace, args: args})
+	if !s.mobileUnlocked(w, r) {
+		return
+	}
+	args := slices.Clone(source.Continue.Terminal)
+	args[slices.Index(args, "{id}")] = id
+	session, err := s.startAgentTerminal(r.Context(), p, agentLaunch{account: account, workspace: workspace, args: args,
+		conversation: agentTerminalConversation{ID: id, Source: source.ID}})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
@@ -712,7 +725,7 @@ func (s *Server) mobileConversationRoutes(mux routeRegistrar) {
 	// paired phone's hidden sources out of the desktop catalog.
 	mux.HandleFunc("GET /api/conversation-agents", func(w http.ResponseWriter, r *http.Request) {
 		if s.mobileUnlocked(w, r) {
-			jsonReply(w, map[string]any{"agents": s.mobileConversationAgents()})
+			jsonReply(w, map[string]any{"agents": s.mobileConversationAgents(), "management": true})
 		}
 	})
 	mux.HandleFunc("GET /api/conversations", s.mobileConversations)
@@ -720,10 +733,11 @@ func (s *Server) mobileConversationRoutes(mux routeRegistrar) {
 	mux.HandleFunc("POST /api/conversations/{agent}/{account}/{id}/terminal", s.mobileConversationTerminal)
 	mux.HandleFunc("POST /api/conversations/{agent}/{account}/{id}/{action}", s.mobileConversationAction)
 
-	mux.HandleFunc("POST /api/mobile/conversations/{agent}/{account}/{id}/terminal", s.mobileConversationTerminal)
+	mux.HandleFunc("POST /api/mobile/conversations/{agent}/{account}/{id}/handoff", mobileConversationRoute(s.mobileConversationHandoff))
+	mux.HandleFunc("POST /api/mobile/conversations/{agent}/{account}/{id}/terminal", mobileConversationRoute(s.mobileConversationTerminal))
 	mux.HandleFunc("GET /api/mobile/agents", s.mobileConversationAgentsRoute)
 	mux.HandleFunc("POST /api/mobile/agents/hidden", s.mobileHiddenSources)
 	mux.HandleFunc("GET /api/mobile/conversations", s.mobileConversations)
-	mux.HandleFunc("GET /api/mobile/conversations/{agent}/{account}/{id}", s.mobileConversation)
-	mux.HandleFunc("POST /api/mobile/conversations/{agent}/{account}/{id}/{action}", s.mobileConversationAction)
+	mux.HandleFunc("GET /api/mobile/conversations/{agent}/{account}/{id}", mobileConversationRoute(s.mobileConversation))
+	mux.HandleFunc("POST /api/mobile/conversations/{agent}/{account}/{id}/{action}", mobileConversationRoute(s.mobileConversationAction))
 }

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -39,60 +38,10 @@ type pluginApp struct {
 	// and no adapter, and runs with the real home's sign-in. pluginApps
 	// never lists one.
 	accountless bool
-	// standalone is a terminal-only declaration, without an MCP client.
+	// The adapter, terminal package and desktop may have different owners.
+	providers  map[string]string
+	issues     []agentProviderIssue
 	standalone *hostbridge.CLIApp
-}
-
-// pluginApps lists the plugin applications with accounts, in plugin then
-// manifest order. Of two plugins naming the same app, the first by name
-// keeps it.
-func (s *Server) pluginApps() []pluginApp {
-	entries, err := os.ReadDir(s.hostPluginDir())
-	if err != nil {
-		return nil
-	}
-	s.mu.Lock()
-	var running []*hostbridge.External
-	if s.hostTools != nil {
-		running = slices.Clone(s.hostTools.plugins)
-	}
-	s.mu.Unlock()
-	var apps []pluginApp
-	for _, entry := range entries {
-		manifest, ok := s.hostViewManifest(entry.Name())
-		if !ok || !manifest.HasRole(accounts.Role) {
-			continue
-		}
-		var adapter *hostbridge.External
-		for _, plugin := range running {
-			if plugin.Manifest.Name == manifest.Name {
-				adapter = plugin
-			}
-		}
-		for _, app := range manifest.Accounts() {
-			p := pluginApp{plugin: manifest.Name, manifest: manifest, app: app, adapter: adapter}
-			switch {
-			case slices.ContainsFunc(apps, func(o pluginApp) bool { return o.app.App == app.App }):
-				p.setProblem("duplicate_app", app.App, "另一个插件已经提供了同名应用 "+app.App)
-			case slices.ContainsFunc(apps, func(o pluginApp) bool { return o.app.CommandName() == app.CommandName() }):
-				p.setProblem("duplicate_command", app.CommandName(), "另一个插件已经使用了命令 "+app.CommandName())
-			}
-			if app.DesktopApp != "" {
-				owner, id := app.DesktopAppRef(manifest.Name)
-				if target, ok := s.desktopAppTarget(owner, id); ok {
-					p.desktop = &target
-				} else if p.problem == "" {
-					p.setProblem("app_missing", owner, "应用未安装：请先安装并启用插件 "+owner)
-				}
-			}
-			if p.problem == "" {
-				code, detail, text := pluginAppAdapterProblem(adapter, app)
-				p.setProblem(code, detail, text)
-			}
-			apps = append(apps, p)
-		}
-	}
-	return apps
 }
 
 func (p *pluginApp) setProblem(code, detail, text string) {
@@ -114,68 +63,6 @@ func pluginAppAdapterProblem(adapter *hostbridge.External, app hostbridge.Accoun
 		}
 	}
 	return "", "", ""
-}
-
-// declaredSearchClients are the assistant applications given the computer
-// server: those plugins declare, by plugin name (an accounts plugin's
-// searchClient, then contributes.clients), and then Cage's own for any
-// application no plugin declared. Of two plugins declaring one application
-// the first keeps it; a plugin's declaration replaces Cage's whole.
-func (s *Server) declaredSearchClients() []hostbridge.SearchClientSpec {
-	clients := []hostbridge.SearchClientSpec{}
-	declared := map[string]string{}
-	add := func(plugin string, spec hostbridge.SearchClientSpec) {
-		if first, ok := declared[spec.App]; ok {
-			logClientConflict(spec.App, first, plugin)
-			return
-		}
-		declared[spec.App] = plugin
-		clients = append(clients, spec)
-	}
-	entries, _ := os.ReadDir(s.hostPluginDir())
-	for _, entry := range entries {
-		manifest, ok := s.hostViewManifest(entry.Name())
-		if !ok {
-			continue
-		}
-		if manifest.HasRole(accounts.Role) {
-			for _, app := range manifest.Accounts() {
-				if app.SearchClient == nil {
-					continue
-				}
-				spec := hostbridge.SearchClientSpec{App: app.App, MCPConfig: app.SearchClient.MCPConfig, Route: app.SearchClient.Route, Always: true}
-				if app.DesktopApp != "" {
-					spec.DesktopRecord = desktopAppRecord(app.DesktopAppRef(manifest.Name))
-				}
-				add(manifest.Name, spec)
-			}
-		}
-		for _, client := range manifest.Clients() {
-			add(manifest.Name, clientSpec(manifest.Name, client))
-		}
-		for _, cli := range manifest.CLIApps() {
-			if client := cli.SearchClient; client != nil {
-				// As for ordinary client declarations, only register after
-				// the application itself has created its settings directory.
-				add(manifest.Name, hostbridge.SearchClientSpec{App: cli.App, MCPConfig: client.MCPConfig, Route: client.Route})
-			}
-		}
-	}
-	for _, client := range builtinClients() {
-		if _, ok := declared[client.App]; !ok {
-			clients = append(clients, clientSpec("", client))
-		}
-	}
-	return clients
-}
-
-// clientSpec is a declaration as the configuration program receives it.
-func clientSpec(plugin string, c hostbridge.ClientDeclaration) hostbridge.SearchClientSpec {
-	spec := hostbridge.SearchClientSpec{App: c.App, MCPConfig: c.MCPConfig, Route: c.Route}
-	if c.DesktopApp != "" {
-		spec.DesktopRecord = desktopAppRecord(c.DesktopAppRef(plugin))
-	}
-	return spec
 }
 
 // desktopAppRecord is where the environment keeps the installation record

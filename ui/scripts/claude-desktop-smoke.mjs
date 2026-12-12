@@ -7,7 +7,14 @@ const output = new URL(
   import.meta.url,
 );
 await fs.mkdir(output, { recursive: true });
-const { browser, page, state, errors } = await createWorkbench();
+const { browser, page, state, errors } = await createWorkbench({
+  beforeNavigate: async page => {
+    await page.route("**/api/agents", route => route.fulfill({ json: {
+      agents: [{ id: "claude", title: "Claude", builtin: true, capabilities: ["terminal", "desktop"], terminal: { kind: "claude", command: "claude" } }],
+      cli: { default: "", disabled: [] },
+    } }));
+  },
+});
 await page.addInitScript(() => {
   window.EventSource = class extends EventTarget {
     constructor() { super(); window.desktopBrowserEvents = this; }
@@ -50,11 +57,8 @@ try {
   state.status.vm_running = true;
   state.status.ready = true;
   await page.reload();
-  await page.getByRole("button", { name: "claude.ai", exact: true }).click();
-  assert.equal(
-    state.requests.find((x) => x.path === "/browser/new").body.url,
-    "https://claude.ai/",
-  );
+  await page.getByRole("button", { name: "Claude Desktop", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "claude.ai", exact: true }).count(), 0);
   await page
     .getByRole("button", { name: "Claude Desktop", exact: true })
     .click();
@@ -87,6 +91,17 @@ try {
   await desktopCanvas.waitFor();
   assert.equal(await page.locator(".claude-desktop-toolbar").count(), 0, "Desktop workspace must not render a top toolbar");
   assert.deepEqual(actions, ["install", "install", "start"]);
+  // The guest's own update command must wait for explicit confirmation.
+  await page.evaluate(() => window.desktopBrowserEvents.dispatchEvent(new Event("desktop-update")));
+  const confirmUpdate = page.getByRole("button", { name: "更新应用", exact: true });
+  await confirmUpdate.waitFor();
+  assert.ok(!actions.includes("update"));
+  const [update] = await Promise.all([
+    page.waitForRequest(req => req.url().endsWith("/claude-desktop/update")),
+    confirmUpdate.click(),
+  ]);
+  assert.deepEqual(update.postDataJSON(), { restart_running: true });
+  await confirmUpdate.waitFor({ state: "hidden" });
   const sendBrowserState = (focus) => page.evaluate((snapshot) => {
     window.desktopBrowserEvents.onmessage({ data: JSON.stringify(snapshot) });
   }, { tabs: state.tabs, active: state.active, focus });
@@ -135,17 +150,17 @@ try {
   );
   await page.getByRole("button", { name: /^设置/ }).click();
   await page
-    .getByLabel("Claude 终端启动命令", { exact: true })
+    .getByLabel("终端启动命令", { exact: true })
     .fill("claude --continue --model sonnet");
   await page.getByRole("button", { name: "保存设置", exact: true }).click();
   await page
-    .getByLabel("Claude 终端启动命令", { exact: true })
+    .getByLabel("终端启动命令", { exact: true })
     .waitFor({ state: "hidden" });
   assert.equal(
     state.settings.claude_terminal_command,
     "claude --continue --model sonnet",
   );
-  await page.getByRole("button", { name: /^在 .* 新建终端$/ }).click();
+  await page.getByRole("button", { name: /选择会话来源和账号$/ }).click();
   await page
     .getByRole("menu")
     .getByRole("menuitem", { name: /Claude 终端/ })
@@ -167,13 +182,13 @@ try {
   );
   const before = terminalRequests().length;
   await page.reload();
-  await page.getByRole("button", { name: /^在 .* 新建终端$/ }).waitFor();
+  await page.getByRole("button", { name: /选择会话来源和账号$/ }).waitFor();
   assert.equal(
     terminalRequests().length,
     before,
     "reconnect must not relaunch Claude",
   );
-  await page.getByRole("button", { name: /^在 .* 新建终端$/ }).click();
+  await page.getByRole("button", { name: /选择会话来源和账号$/ }).click();
   await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
   assert.equal(terminalRequests().at(-1).body.kind, "shell");
   await page.setViewportSize({ width: 820, height: 558 });

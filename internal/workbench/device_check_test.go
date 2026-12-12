@@ -122,3 +122,23 @@ func TestDeviceChecksSavedOptionsAndIdentityConsistency(t *testing.T) {
 		t.Fatal("inconsistent browser version passed")
 	}
 }
+
+func TestDeviceCheckTargetsUseDesktopDeclarations(t *testing.T) {
+	s := testServer(t)
+	installTestDesktopAppPlugin(t, s, "studio-tools", "spruce", "Lumen")
+	target, ok := s.deviceCheckTarget("desktop", "studio-tools", "spruce")
+	if !ok || target == nil || target.id != desktopAppInstance("studio-tools", "spruce") {
+		t.Fatal("missing registered desktop")
+	}
+	for _, entry := range [][3]string{
+		{"browser", "studio-tools", "spruce"}, {"desktop", "studio-tools", "wrong"},
+		{"desktop", "missing", "spruce"}, {"desktop", "", "spruce"}, {"desktop", "../studio-tools", "spruce"},
+	} {
+		if _, ok := s.deviceCheckTarget(entry[0], entry[1], entry[2]); ok {
+			t.Fatalf("unexpected fallback for %v", entry)
+		}
+	}
+	if native, ok := s.deviceCheckTarget("desktop", "", ""); !ok || native != nil {
+		t.Fatal("legacy route no longer available")
+	}
+}

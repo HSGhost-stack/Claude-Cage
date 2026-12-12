@@ -1,16 +1,15 @@
 # 插件
 
-Cage 的核心路线是把 Claude 的运行外壳关在轻量化的本地隔离环境中，再通过标准 [MCP](https://modelcontextprotocol.io) 插件，让 Claude 安全、受控地使用本机或环境内能力（比直接暴露 SSH 更安全）。
+Cage 将 Agent 的终端、桌面应用和会话接入同一个工作台。插件可以提供程序、工具、账号、历史或界面，也可以用相同的应用 ID [组合多个插件](agent-composition.md)。
 
-在 Cage 中，**插件 = MCP + 扩展**，分别对应「给 Claude 的能力」与「定制 Cage 工作台」，一个插件可以两者兼有：
-
-| 用途 | 做什么 | 清单里的写法 |
+| 用途 | 清单字段 | 开发说明 |
 | --- | --- | --- |
-| 给 Claude 的能力（MCP） | 提供工具，让环境里的 Claude 安全、受控地获得本机或环境内的能力 | `contributes.mcpServers` |
-| 定制 Cage（扩展） | 在 Cage 侧栏加一个自己的沙箱页面，扩展工作台界面与工作流 | `contributes.views` |
-| 运行桌面应用 | 在环境里安装并运行厂商的官方桌面应用，默认跟随最新版本 | `contributes.desktopApps` |
+| 提供 CLI、账号或桌面程序 | `cliApps`、`accounts`、`desktopApps` | [能力组合](agent-composition.md)、[桌面安装审核](desktop-review.md) |
+| 接入会话历史和专属操作 | `conversations` | [精确接续和会话动作](conversation-actions.md) |
+| 给 Agent 提供工具 | `mcpServers` | 标准 [MCP](https://modelcontextprotocol.io) 服务通过标准输入输出通信 |
+| 增加工作台页面 | `views`、`mobileViews` | 页面在沙箱内运行，支持[手机插件会话视图](mobile-agent-views.md) |
 
-工具由标准的 [MCP](https://modelcontextprotocol.io) 服务提供，通过标准输入输出通信，用任何语言都能写。页面是普通的 HTML，运行在沙箱里。所有社区插件通过开放的插件市场 [cage-plugins](https://github.com/Lee-xeo/cage-plugins) 与 Cage 主仓库解耦协作：社区在市场持续贡献 MCP 工具与页面扩展，Cage 维护团队专注于隔离环境、网络与工作台本身。日常安装、权限管理与使用说明也见[插件与插件市场指南](guide/plugins.md)。
+以上字段位于 `contributes` 中。普通插件通过[本分支市场](https://github.com/HSGhost-stack/cage-plugins)发布。公共工作台由发行方独立签名，分别维护 [PC 界面](desktop-ui.md)和[手机界面](mobile-ui.md)。日常安装、权限管理与使用说明见[插件与插件市场指南](guide/plugins.md)。
 
 插件可以运行在两个地方，由清单的 `kind` 决定：
 
@@ -264,11 +263,10 @@ Codex 插件 0.2.1 的桌面窗口与手机通过同一账号下的 Unix 套接�
 
 新增 `contributes.desktopApps` 插件，或对已审核的桌面应用插件做**任何文件改动**（包括仅替换图标、修改翻译或升级版本号，都会改变 `hostbridge.PluginDigest`）时，必须逐项完成以下核对，避免插件上架后用户在“下载并安装”阶段触发维护代理 403 或破坏其他软件安装：
 
-1. **先同步主程序摘要与放行域名，再上架插件并对齐 `engines.cage`**：
-   - 先用市场索引的 SHA-256 核对归档，审阅 `plugin.json`、解析程序以及实际下载链路（含 HTTP 重定向）经过的全部精确 HTTPS 443 主机名。
-   - 用 `hostbridge.PluginDigest` 计算解压后插件目录的内容摘要，将摘要与精确主机名更新到 [桌面应用安装策略](../internal/workbench/desktop_app_sources.go)。Cage 在开始安装或更新时使用同一种算法核对本机文件。
-   - 对已对外分发且内容已审核的历史版本，在 `reviewedDesktopApps` 中保留其摘要，避免尚未更新插件的老用户点击安装/更新时触发 403。
-   - **禁止在包含对应摘要与域名放行的 Cage 版本发布之前，提前把依赖额外下载域名的插件合入插件市场**；插件清单中的 `engines.cage` 必须不低于实际包含该放行规则的 Cage 版本，避免旧版 Cage 安装插件后无法下载应用。
+1. **先更新签名审核目录，再上架插件并对齐 `engines.cage`**
+   - 用市场索引的 SHA-256 核对归档，审阅 `plugin.json`、解析程序和下载链路经过的全部精确 HTTPS 443 主机名。
+   - 按[桌面应用审核目录](desktop-review.md)生成草案，核对内容摘要和主机名，签名后随市场发布。保留仍需支持的已审核历史条目。
+   - 只有支持签名目录的主程序才能获取新授权。依赖新授权的插件须声明对应的最低 Cage 版本。若使用已有的安装协议，后续更新目录无需重新编译 Windows 客户端。
 2. **必须经由真实维护代理端到端实装验证（不能只单独测试 `curl` 或 `resolve.py`）**：
    - 在隔离的 Debian 环境中，通过 Cage 真实的维护代理走通“首次下载并安装 → 更新应用 → 卸载后重装”，核对签名密钥指纹、实际下载包体（含大包断点续传）与可执行文件权限。
    - **跨应用共存与失败回滚检查**：安装 `apt` 类桌面应用（如 Codex）后，再安装或更新其他桌面应用（如 Antigravity、Claude Desktop）或执行其他维护任务，确认第三方 `sources.list.d` 已被隔离、不会引发 `apt-get update` 403 警告或失败；并确认首次 `apt` 安装中途失败时不会残留损坏的 `.list` 文件。
@@ -621,8 +619,9 @@ Cage 把每个 Agent 工具（Claude、Codex、Antigravity，以及以后的其�
 | 独立 CLI 插件 | 在电脑和手机上开终端，按需安装程序，可以声明继续上次对话的参数和项目搜索配置 | `contributes.cliApps` |
 | 客户端声明 | 名字、终端程序、桌面应用、MCP 配置与指令文件。应用用真实 HOME 里它自己的登录，没有多账号 | Cage 内置的 `clients/builtin.json`（目前是 Codex、Antigravity），或任何插件的 `contributes.clients`，见下文「客户端声明」 |
 | 账号插件 | 在上一行之外再加多账号：每个账号独立 HOME、编号、额度、自动分配、接续 | `contributes.accounts`，见下文「账号适配器」 |
+| 会话插件 | 读取该应用的历史，按来源声明支持的操作 | `contributes.conversations` |
 
-同一个 `app` 既有账号插件又有客户端声明时，以账号插件为准；插件的客户端声明整份替换 Cage 内置的同名声明。
+从 0.2.15 起，同一个 `app` 的终端、账号、桌面和会话可以来自不同插件。独立 CLI 保留自己的安装方式和续聊参数。各项优先级、冲突诊断和 Pi 验证步骤见[组合多个 Agent 插件](agent-composition.md)。
 
 **能力**：`GET /api/agents` 列出所有 Agent 和各自的能力，界面只按能力决定在哪里显示它，不按名字判断。
 
@@ -637,11 +636,53 @@ Cage 把每个 Agent 工具（Claude、Codex、Antigravity，以及以后的其�
 | `auto_switch` | 额度用完时接续到同组的另一个账号 | 账号插件有额度读数并且有 `desktopApp` |
 | `egress` | 每个账号可以选自己的节点出口 | 账号插件，并且当前环境支持按账号出口 |
 | `mobile` | 配对的手机能在项目下打开终端、输入和关闭。结构化会话由内置适配器或会话插件另行提供 | 声明了 `cli` 或 `cliApps` |
-| `handoff` | 把对话交接到另一个账号：终端标题栏出现「用其他账号继续」；有桌面应用的，额度用完自动接续时也会先把对话带过去 | 账号插件声明 `extensions: ["handoff"]` 并实现两个交接工具，见下文「可选功能的工具」 |
+| `handoff` | 有桌面应用的账号用完额度后，可按自动接续策略把最近的对话带到另一个账号 | 账号插件声明 `extensions: ["handoff"]` 并实现两个交接工具，见下文「可选功能的工具」 |
+| `handoff_by_id` | 从项目历史或按 ID 打开的终端中选择「用其他账号继续」，接续指定的 CLI 或桌面会话 | 账号插件支持 `handoff` 和 CLI，并在 `account_handoff_prepare` 声明可选字符串参数 `conversation` |
 | `token_stats` | 「账户」页的 Token 统计里可以选它，按账号配置分来源 | 账号插件声明 `extensions: ["token_stats"]` 并实现 `account_token_stats` |
-| `search_hook`、`project_servers`、`sessions` | 调用前强制拦截自带搜索、按项目注册 MCP、会话列表（归档、重命名、置顶） | 目前只有 Claude |
+| `sessions` | 会话列表、置顶、重命名、归档和恢复 | 内置适配器或声明了 `contributes.conversations` 的插件 |
+| `private_login` | 在通用设置中选择登录时是否使用独立浏览器会话 | 内置适配器或随插件安装的 `agent-login.json` |
+| `search_hook`、`project_servers` | 调用前强制拦截自带搜索、按项目注册 MCP | 目前只有内置适配器 |
 
-**终端**：声明了 `cli` 的 Agent，终端标签和 Claude 终端一样：有 Agent 图标和账号编号，程序退出后留下同一个 HOME 的 shell，支持「Agent 工作时保持唤醒」的状态上报。有多个账号时可以选账号、让调度自动挑（会避开已经开着终端的账号），或者用应用自己的登录。请求写法是 `POST /api/terminals`，`{"kind": "agent", "agent": "<app>", "agent_account_id": "<账号 ID、auto 或 default>", "agent_resume": true, "workspace": "<项目目录>"}`。
+**通用设置里的 Agent 选项**
+
+工作台在 `terminal.command` 中显示插件的默认启动命令。用户自定义的程序和参数仅用于从工作台或手机新开的交互终端。程序名、绝对路径和参数遵守插件命令的校验规则。清空后保存可恢复插件默认值。登录、恢复和换账号继续始终沿用适配器指定的命令，以免打开错误的会话。
+
+需要通过 Cage 浏览器授权时，在插件根目录添加可选文件 `agent-login.json`。文件按 Agent 的 `app` 标识列出授权入口。旧主机会忽略这个文件。
+
+```json
+{
+  "example": ["https://auth.example.org/oauth/authorize"]
+}
+```
+
+每个 Agent 最多声明 8 个 HTTPS 地址，只写域名和精确路径，省略查询参数、片段、端口和末尾斜杠。Cage 仅处理带查询参数的匹配链接，支持应用自动打开和点击终端打印的授权链接。插件不会因此获得读取登录页面、账户数据或浏览器历史的权限。默认每次授权使用独立浏览器会话。多个 Agent 共用同一授权入口时，只要其中一个要求无痕登录，该入口就使用独立会话。
+
+**会话身份和旧数据**
+
+工作台用注册表的 `id` 关联终端、桌面、账号和会话，标题只用于显示。终端命令和应用标识可以不同。设置接口用 `agent_preferences[id]` 保存命令和登录选项。旧配置在主机读写边界转换，不要求用户迁移文件。会话列表里的 `agent_id` 表示内置记录所属的 Agent，`running_source` 表示当前占用会话的程序类型，可能与最初创建记录的 `source` 不同。插件会话仍按 Agent、账号和会话 ID 访问。手机仅在旧主机缺少目录接口时启用兼容入口，空目录不会生成额外的 Agent。
+
+**桌面版与外观**
+
+启用的 `desktopApps` 会出现在版本检查和设备检测中。桌面检测只查看所选实例状态，应用内部渲染能力没有数据时显示未观测。
+
+插件可在根目录提供静态的 `agent-appearance.json`，按自身注册的应用 ID 声明两套配色。文件上限为 64 KiB。用户在「外观」中手动导入，保留原有主题库、字号及其他偏好。插件不能指定主机文件路径，也不会获得读取本机配置的权限。
+
+```json
+{
+  "example": {
+    "lightTheme": { "accent": "#177c64", "surface": "#ffffff", "ink": "#222222", "contrast": 45 },
+    "darkTheme": { "accent": "#79dcba", "surface": "#161919", "ink": "#ffffff", "contrast": 60 }
+  }
+}
+```
+
+**终端运行状态**
+
+macOS 上启用「Agent 工作时保持唤醒」后，支持 OSC 7501 的 CLI 可用 `ESC ] 7501 ; app=example:state=working BEL` 上报状态。空格仅分隔示例中的控制符和数据，实际字节串为 `\x1b]7501;app=example:state=working\x07`。将 `example` 换为注册的应用 ID。等待确认时使用 `state=blocked:kind=permission`，结束时发送 `state=done` 或 `state=idle`。主机核对前台进程、终端和应用标识，忽略带子任务 `id` 的消息。无状态上报的插件仍可正常使用终端。
+
+**终端入口**
+
+声明了 `cli` 的 Agent 会显示图标和账号编号，程序退出后留下使用同一 HOME 的 shell。有多个账号时可以指定账号、由调度选择空闲账号，或使用应用自己的登录。请求写法是 `POST /api/terminals`，`{"kind": "agent", "agent": "<app>", "agent_account_id": "<账号 ID、auto 或 default>", "agent_resume": true, "workspace": "<项目目录>"}`。
 
 **命令行**：`cage <command> [账号名] [参数…]`。
 
@@ -788,10 +829,16 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
 `account_handoff_prepare` 和 `account_handoff_apply`：把一段对话从一个账号搬到另一个账号。
 
 - `account_handoff_prepare`：`account` 是对话**所在**的账号；另有 `workspace`，是项目在环境里的路径（没有项目时为空）。返回 `{"conversation": "<对话标识>", "title": "<标题，可省略>"}`，即要搬的那段对话：给了 `workspace` 时是这个文件夹最近的一段。没有可搬的对话时返回空的 `conversation`，Cage 会提示用户。这一步只读。
-- `account_handoff_apply`：`account` 是对话**要去**的账号；另有 `source`（来源账号，结构和 `account` 相同）、`conversation`（上一步的标识）和 `workspace`。把对话复制进 `account.home`，返回 `{"resume": ["resume", "<id>"]}`：让终端程序在目标账号里接着这段对话的参数，最多 8 个、每个不超过 200 个字符。返回空的 `resume` 时，Cage 用清单里的 `cli.resume`（「继续上次对话」）。这一步只能写目标账号的 HOME，来源账号的历史保持不动。
-- 调用时机：用户在 Agent 终端的标题栏选「用其他账号继续」并勾选同意后；以及有桌面应用的账号在额度用完、会话策略为「自动接续」时，打开目标账号窗口之前。自动接续时交接失败只记日志，窗口照常切换。
+- `account_handoff_apply`：`account` 是对话**要去**的账号；另有 `source`（来源账号，结构和 `account` 相同）、`conversation`（上一步的标识）和 `workspace`。把对话复制进 `account.home`，返回 `{"resume": ["resume", "<id>"]}`：让终端程序在目标账号里接着这段对话的参数，最多 8 个、每个不超过 200 个字符。手动接续必须明确返回会话 ID，不能返回空参数或仅要求继续最近一条。这一步只能写目标账号的 HOME，来源账号的历史保持不动。
+- 调用时机：用户在项目历史或已绑定会话的 Agent 终端标题栏选「用其他账号继续」并勾选同意后；以及有桌面应用的账号在额度用完、会话策略为「自动接续」时，打开目标账号窗口之前。自动接续时交接失败只记日志，窗口照常切换。
 - 交接完成后，有终端程序的应用会在目标账号下打开一个新终端并带上 `resume` 参数；只有桌面应用的打开目标账号的窗口。原终端不会被关闭。
 - 只有终端程序、没有桌面应用的应用目前只支持手动交接，不会在额度用完时自动开新终端。
+
+**按会话交接**。账号插件要支持从项目历史中选择会话，可在 `account_handoff_prepare` 的 `inputSchema.properties` 中增加 `"conversation": {"type": "string"}`。保留原有 `handoff` 扩展，Cage 会自动识别 `handoff_by_id` 能力。
+
+- 收到 `conversation` 时，只在给定账号和项目中查找这个 ID。找不到就返回空标识或报错。省略该参数时仍按原规则查找最近一条会话。
+- Cage 会重新核对项目、账号、来源、运行和归档状态，准备结果与所选 ID 一致才调用 `account_handoff_apply`。返回的 `resume` 数组必须包含这个 ID 作为独立参数，否则不会启动终端。
+- 桌面会话也能通过此方式在目标账号的终端继续。来源账号的会话和正在运行的窗口都保留。手动接续只接受 `handoff_by_id`。从历史记录打开终端时，Cage 保留所选会话的 ID 和来源，标题栏可再次接续打开时选择的记录。普通新终端、「继续上次对话」和仅支持最近记录的旧插件不显示该按钮。
 
 **自动接续**：和 Claude 一样，只有确认额度用完才切换。
 - 适配器实现了 `account_events` 的，必须收到 `quota` 事件；没实现的，必须是一次新拉取的读数，并且当前模型（或时间窗口）的剩余为 0。
@@ -807,7 +854,7 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
 
 写入条件：账号插件声明的应用，每个 HOME 都写。其他声明在一个 HOME 里满足任一条件才写：`desktopApp` 对应的桌面应用已经由 Cage 装好（在应用第一次启动前就写好），或者这个 HOME 里已经有应用的配置文件夹（`file` 或 `fallbackFiles` 所在的文件夹，适用于用其他方式装的应用）。没装的应用不会多出文件。
 
-同一个应用有多份声明时：插件的声明整份替换 Cage 内置的，不逐项合并；两个插件声明了同一个应用时，按插件名排序取第一个，日志里记一条警告。
+同一个应用的搜索配置按独立 CLI、账号插件、客户端插件、内置声明的顺序选择第一份完整配置。同级按插件名排序。详见[能力组合与冲突](agent-composition.md)。
 
 每次刷新工具注册时补写了哪个文件、为什么（文件不存在、为空、缺 `computer` 这一项、Cage 自己的旧条目过时），都会记进诊断日志；新版本第一次注册时还会记下覆盖了哪些客户端。
 

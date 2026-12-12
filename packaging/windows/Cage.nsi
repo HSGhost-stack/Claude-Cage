@@ -770,12 +770,16 @@ Section "Cage" Main
     nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\resources\cage.exe" interface-language --seed-windows-id "$LANGUAGE"'
     Pop $0
   ${EndIf}
-  ; The egress protection keeps the commands Claude runs on this computer off
-  ; the network. Its filters need administrator rights once; declining is
-  ; fine: Cage then refuses host commands and offers to install it later.
-  ; Silent installs (updates) keep the filters already in place.
+  ; Read the installing user's policy before requesting elevation. A
+  ; repair must not replace a working custom policy with empty defaults.
+  ; Keep silent updates non-interactive. Declining UAC leaves commands
+  ; blocked until protection is restored from the workbench.
   ${IfNot} ${Silent}
-    ExecShellWait "runas" '"$INSTDIR\resources\cage.exe"' "egress-helper install" SW_HIDE
+    nsExec::ExecToLog '"$INSTDIR\resources\cage.exe" egress-helper setup'
+    Pop $0
+    ${If} $0 != 0
+      DetailPrint "Cage egress setup: $0"
+    ${EndIf}
   ${EndIf}
   !insertmacro InstallPhase "completed"
   ; Release before the finish page: its Run option and the new shortcuts start

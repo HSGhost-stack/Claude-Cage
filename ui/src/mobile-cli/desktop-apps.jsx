@@ -3,8 +3,7 @@ import React, { useState } from "react";
 import { ChevronDown, ChevronRight, Monitor } from "lucide-react";
 
 // The desktop programs of the agents this computer has, among the side
-// panel's tools (GET /api/mobile/apps): Claude Desktop while it is
-// installed, then every agent with a desktop program. Each opens in the
+// panel's tools (GET /api/mobile/apps). Each opens in the
 // remote window; a program with several accounts opens on the default
 // window or, from the list under it, on one account's.
 

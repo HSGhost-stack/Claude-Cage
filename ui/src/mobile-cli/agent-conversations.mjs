@@ -1,3 +1,5 @@
+import { sessionSummary } from "./session-catalog.mjs";
+
 // Pure helpers of every agent's conversations on the phone, kept apart so
 // they can be tested without a browser.
 
@@ -14,6 +16,34 @@ export function validTarget(value) {
 }
 
 export const conversationKey = c => c.agent + "/" + c.account + "/" + c.id;
+
+// The caller may be confirming a dialog opened before the latest poll.
+// Recheck the exact row, including the workspace and source, before writing.
+export function conversationEdit(catalog, target, kind, patch) {
+  if (!catalog?.management || !catalog.ready || !validTarget(target) || isNewTarget(target) || !target.source || !target.workspace) return null;
+  const row = catalog.conversations?.[target.workspace]?.find(item => conversationKey(item) === conversationKey(target) &&
+    item.source === target.source);
+  if (!row || (kind === "archive" && row.running)) return null;
+  const path = conversationPath(target) + (kind === "archive" ? "/archive" : "/metadata");
+  return { path, body: { workspace: target.workspace, source: target.source, ...patch } };
+}
+
+// Apply a confirmed edit to each cached project showing the same history.
+// A provider can expose the same conversation through more than one source.
+export function editedConversations(map, target, kind, patch) {
+  const matches = item => conversationKey(item) === conversationKey(target);
+  const next = { ...map };
+  for (const [workspace, rows] of Object.entries(next)) {
+    if (!rows.some(matches)) continue;
+    if (kind === "archive") next[workspace] = rows.filter(item => !matches(item));
+    else {
+      const updated = rows.map(item => matches(item) ? { ...item, ...patch } : item);
+      if (kind === "pin") updated.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updated_at - a.updated_at);
+      next[workspace] = updated;
+    }
+  }
+  return next;
+}
 
 // sourceGroups arranges one agent's conversations by where they come from,
 // in the order the agent declares its sources. Groups with nothing are
@@ -56,20 +86,19 @@ export function mergeTranscript(previous, next) {
   return next || previous;
 }
 
-// desktopOrigin says whether a Claude conversation began in Claude Desktop
-// and has not gone on in a terminal: opening it then offers a choice
-// instead of moving it to a terminal.
-export function desktopOrigin(session) {
-  return session?.source === "desktop" && session.also !== "cli";
+// A session from the desktop first asks where to continue. Source IDs
+// may differ from their kinds, even for a host-native session provider.
+export function desktopOrigin(session, reader) {
+  const kind = source => reader?.sources?.find(entry => entry.id === source)?.kind || source;
+  return kind(session?.source) === "desktop" && kind(session.also) !== "cli";
 }
 
-// claudeGroups arranges a project's Claude conversations by where they
-// began: the terminal's, then Claude Desktop's. Headings only with both.
-export function claudeGroups(sessions) {
-  const cli = (sessions || []).filter(session => session.source !== "desktop");
-  const desktop = (sessions || []).filter(session => session.source === "desktop");
-  const groups = [{ id: "cli", items: cli }, { id: "desktop", items: desktop }].filter(group => group.items.length);
-  return { groups, headings: groups.length > 1 };
+export function visibleSessions(catalog, project) {
+  const reader = catalog?.conversationAgents?.find(agent => agent.builtin);
+  const folders = project?.folders?.length ? project.folders : [project?.path];
+  return (catalog?.sessions || []).filter(session => folders.includes(session.workspace))
+    .map(session => sessionSummary(session, reader))
+    .filter(session => !isHidden(catalog.hiddenSources, session.agent, session.source));
 }
 
 export const isCLI = source => (source.kind || source.id) === "cli";
@@ -79,9 +108,21 @@ export const isCLI = source => (source.kind || source.id) === "cli";
 // whose plugin provides only a terminal.
 export function canStartTerminal(catalog, id) {
   const hidden = catalog?.hiddenSources;
-  if (catalog?.cli?.disabled?.includes(id) || isHidden(hidden, id, "cli")) return false;
+  if (catalog?.refreshFailed || catalog?.cli?.disabled?.includes(id) || isHidden(hidden, id, "cli")) return false;
   const sources = catalog?.conversationAgents?.find(a => a.id === id)?.sources?.filter(isCLI);
   return !sources?.length || sources.some(source => !isHidden(hidden, id, source.id));
+}
+
+// Handoff resumes this exact transcript in a new CLI terminal. Only the
+// host can supply eligible accounts, including any alias for the default.
+export function conversationHandoffTargets(catalog, target, view) {
+  if (!catalog?.ready || !validTarget(target) || isNewTarget(target) || !view?.source || view.notice ||
+    view.running || ["running", "queued"].includes(view.turns?.at(-1)?.status) ||
+    !canStartTerminal(catalog, target.agent) || isHidden(catalog.hiddenSources, target.agent, view.source)) return [];
+  const reader = catalog.conversationAgents?.find(agent => agent.id === target.agent);
+  if (!reader || reader.builtin || reader.problem || !reader.sources?.some(source => source.id === view.source)) return [];
+  return (reader.handoff_targets || []).filter(account => account.id && account.id !== target.account &&
+    !(target.account === "default" && account.source === "default"));
 }
 
 export function settingsAgents(catalog) {
@@ -97,18 +138,23 @@ export function settingsAgents(catalog) {
   return readers;
 }
 
-// The project offers the built-in CLI, then
-// each agent source the phone can start a conversation of by sending the
-// first message (its plugin continues conversations), then each agent's
-// terminal. An agent with both is offered both ways.
+// The host-native session endpoint, source-specific chat adapters and
+// terminals are separate ways to start. Never manufacture a default entry.
 export function newChoices(catalog) {
+  if (catalog?.refreshFailed) return [];
   const hidden = catalog?.hiddenSources;
-  const builtin = catalog?.conversationAgents?.find(a => a.builtin);
-  const choices = canStartTerminal(catalog, "claude") ? [{ kind: "claude", key: "claude", title: builtin?.title || "Claude Code" }] : [];
+  const choices = [];
   for (const agent of catalog?.conversationAgents || []) {
-    if (agent.builtin || agent.problem) continue;
+    if (agent.problem) continue;
+    const terminal = canStartTerminal(catalog, agent.id);
     const sendable = (agent.sources || []).filter(source => source.send && !isHidden(hidden, agent.id, source.id)
-      && (!isCLI(source) || !catalog.cli?.disabled?.includes(agent.id)));
+      && (!isCLI(source) || terminal));
+    if (agent.builtin) {
+      if (sendable.some(isCLI)) {
+        choices.push({ kind: "session", key: "session:" + agent.id, agent, title: agent.title || agent.id });
+      }
+      continue;
+    }
     for (const source of sendable) {
       const accounts = agent.accounts?.length ? agent.accounts : [{ id: "default" }];
       const title = [agent.title || agent.id, sendable.length > 1 && (source.title || source.id)].filter(Boolean).join(" · ");
@@ -119,12 +165,11 @@ export function newChoices(catalog) {
     }
   }
   for (const agent of catalog?.agents || []) {
-    if (!canStartTerminal(catalog, agent.id)) continue;
+    if (agent.problem || !canStartTerminal(catalog, agent.id)) continue;
     choices.push({ kind: "terminal", key: "terminal:" + agent.id, agent, title: agent.title || agent.id });
   }
   const preferred = catalog?.cli?.default;
-  const first = choice => choice.kind === "claude" ? preferred === "claude"
-    : choice.agent.id === preferred && (choice.kind === "terminal" || isCLI(choice.source));
+  const first = choice => choice.agent.id === preferred && (choice.kind !== "conversation" || isCLI(choice.source));
   return preferred ? choices.sort((a, b) => Number(first(b)) - Number(first(a))) : choices;
 }
 
@@ -133,20 +178,11 @@ export function newChoices(catalog) {
 export const isNewTarget = target => target?.id === "new";
 
 // Sources the user keeps out of the project list, as the computer saves
-// them: "agent:source", e.g. "claude:desktop" or "codex:cli".
+// them: "agent:source".
 export const sourceKey = (agent, source) => agent + ":" + source;
 export function isHidden(hidden, agent, source) {
   return Array.isArray(hidden) && hidden.includes(sourceKey(agent, source));
 }
-
-// visibleClaudeSessions are Claude's conversations of the sources shown:
-// a conversation begun in Claude Desktop is "desktop", any other "cli".
-export function visibleClaudeSessions(sessions, hidden) {
-  return (sessions || []).filter(session => !isHidden(hidden, "claude", session.source === "desktop" ? "desktop" : "cli"));
-}
-
-// claudeShown says whether the list shows Claude at all.
-export const claudeShown = hidden => !isHidden(hidden, "claude", "cli") || !isHidden(hidden, "claude", "desktop");
 
 // visibleReader is an agent with only the sources shown, or null when none
 // is.

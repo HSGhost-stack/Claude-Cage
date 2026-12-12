@@ -54,3 +54,22 @@ func TestOnlyAvailableCLIIsDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestDisabledCLIBlocksAccountCardLaunchButNotSignIn(t *testing.T) {
+	f := newAppAccountsFixture(t, false)
+	s := f.s
+	if err := writePrivate(s.cliPreferencesPath(), cliPreferences{Disabled: []string{"excli"}}); err != nil {
+		t.Fatal(err)
+	}
+	w := request(s, "POST", "/api/app-accounts", s.origin, `{"action":"terminal","app":"excli","id":"default"}`, true)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "已在设置中停用") {
+		t.Fatalf("new chat: %d %s", w.Code, w.Body.String())
+	}
+	// Stop before launching anything. An explicit login command can still
+	// reach normal adapter validation even when the chat CLI is disabled.
+	p, _ := s.pluginApp("excli")
+	p.problem = "adapter offline"
+	if _, err := s.startAppAccountTerminal(t.Context(), p, "default", "", p.app.Login.Command); err == nil || err.Error() != p.problem {
+		t.Fatalf("sign-in validation: %v", err)
+	}
+}

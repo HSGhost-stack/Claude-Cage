@@ -31,16 +31,18 @@ type claudeDesktopTestHooks struct {
 	maintenance  func(context.Context, string) error
 }
 
-type claudeDesktopState struct {
-	Installed         bool    `json:"installed"`
-	Version           string  `json:"version"`
-	Running           bool    `json:"running"`
-	AnyRunning        bool    `json:"any_running,omitempty"`
-	Failed            bool    `json:"failed"`
-	Managed           bool    `json:"managed"`
-	NativeUserSession bool    `json:"native_user_session,omitempty"`
-	DisplayScale      float64 `json:"display_scale,omitempty"`
-	FailureReason     string  `json:"failure_reason,omitempty"`
+type claudeDesktopState = deviceApplicationState
+
+func (s *Server) nativeDeviceState(ctx context.Context) (*deviceApplicationState, error) {
+	var state deviceApplicationState
+	data, err := s.guestQuick(ctx, claudeDesktopSnapshot)
+	if err != nil {
+		return nil, err
+	}
+	if json.Unmarshal(data, &state) != nil {
+		return nil, errors.New("应用状态无效")
+	}
+	return &state, nil
 }
 
 const claudeDesktopSnapshot = `python3 - <<'CAGE_DESKTOP_STATE'
@@ -55,7 +57,11 @@ result=run('systemctl','show','--property=Result','--value','desktop-session.ser
 any_running=state=='active'
 if not any_running and Path('/run').is_dir():
     for folder in Path('/run').glob('desktop-*'):
-        if re.fullmatch(r'desktop-[0-9a-f]{24}', folder.name) and not (folder/'browser-only').is_file() and run('systemctl','is-active',folder.name+'.service')=='active':
+        if not re.fullmatch(r'desktop-[0-9a-f]{24}', folder.name) or (folder/'browser-only').is_file():
+            continue
+        if (Path.home()/'.local/share/desktop-apps'/folder.name[8:]/'launch.lock').is_file():
+            continue
+        if run('systemctl','is-active',folder.name+'.service')=='active':
             any_running=True
             break
 print(json.dumps({'installed':installed,'version':package[1] if installed else '', 'running':state=='active','any_running':any_running,'failed':state=='failed','managed':Path('/run/desktop-session/keyring-ready').exists(),'failure_reason':'oom-kill' if result=='oom-kill' else ''}))
@@ -68,6 +74,9 @@ func (s *Server) claudeDesktopStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
+	if r.URL.Query().Get("fresh") == "true" {
+		s.desktopStatus.invalidate()
+	}
 	b, err := s.desktopStatus.read(ctx, s.lifetimeContext(), func(ctx context.Context) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
@@ -92,8 +101,12 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	var input struct{}
-	if !readJSON(w, r, &input) {
+	var update desktopUpdateRequest
+	if action == "update" {
+		if !readJSON(w, r, &update) {
+			return
+		}
+	} else if !readJSON(w, r, &struct{}{}) {
 		return
 	}
 	if action != "stop" && s.claudeComponentRemoved(claudeDesktopComponent) {
@@ -137,12 +150,12 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 			script := cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
 			return RunMaintenanceScript(s.operationContext(), s.configPath, script, s.jobs.execution(), s.jobs.execution())
 		default:
-			return s.updateClaudeDesktop()
+			return s.updateClaudeDesktop(update)
 		}
 	})
 }
 
-func (s *Server) updateClaudeDesktop() error {
+func (s *Server) updateClaudeDesktop(update desktopUpdateRequest) error {
 	ctx := s.operationContext()
 	s.mu.Lock()
 	allowed := s.toolsNetworkAllowedLocked()
@@ -196,6 +209,9 @@ func (s *Server) updateClaudeDesktop() error {
 	for id, window := range observed {
 		if !window.Running || window.BrowserOnly {
 			continue
+		}
+		if !update.RestartRunning {
+			return errDesktopRestartRequired
 		}
 		active = append(active, id)
 		var captured *claudeGuestSnapshot
@@ -253,7 +269,7 @@ func (s *Server) updateClaudeDesktop() error {
 		observed[id] = window
 	}
 	s.setMessage("正在把 Claude Desktop 更新到官方最新版本，可在操作详情查看进度…")
-	script := "set -e\n" + stopDefaultDesktop + "\n" + cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
+	script := cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
 	var err error
 	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
 		err = s.claudeDesktopHooks.maintenance(ctx, script)

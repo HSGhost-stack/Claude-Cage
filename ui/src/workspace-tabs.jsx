@@ -41,6 +41,17 @@ function TerminalAction({ label, icon: Icon, disabled, onClick }) {
   );
 }
 
+export function SessionRowActions({ title, pinned, busy, opening, onAccount, onPin, onRename, archive, onClose, running }) {
+  const tr = useTranslation();
+  return <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title)}>
+    {onAccount && <TerminalAction label={tr("用其他账号继续")} icon={UsersRound} disabled={busy || opening} onClick={onAccount} />}
+    <TerminalAction label={pinned ? tr("取消置顶") : tr("置顶")} icon={pinned ? PinOff : Pin} disabled={busy} onClick={onPin} />
+    <TerminalAction label={tr("重命名")} icon={Pencil} disabled={busy} onClick={onRename} />
+    <TerminalAction label={archive ? tr("归档") : tr("关闭终端")} icon={archive ? Archive : X} disabled={busy || running}
+      onClick={event => onClose(event.currentTarget)} />
+  </div>;
+}
+
 // Active content carries the strongest emphasis; titles and actions use the
 // existing paper/selected/muted tokens, 14px type and 8px spacing in both layouts.
 export function WorkspaceTabs({
@@ -315,10 +326,10 @@ export function WorkspaceTabs({
           const title = tabName(tab, saved, undefined, tr);
           const opening = Boolean(openingSession) && openingSession === tab.cli_session_id;
           const runningElsewhere = tab.sessionRunningElsewhere;
-          const runningNotice = tr(tab.sessionClaudeDesktop
-            ? "Claude Desktop 占用中，请先在 Claude Desktop 中退出此会话再接续"
-            : "其他窗口占用中，退出原会话后可接续");
-          const OwnerIcon = tab.sessionClaudeDesktop ? Monitor : TerminalSquare;
+          const runningNotice = tab.sessionDesktopOwner
+            ? tr("{0} 占用中，请先在 {0} 中退出此会话再接续", tab.desktopLabel || tr("桌面版"))
+            : tr("其他窗口占用中，退出原会话后可接续");
+          const OwnerIcon = tab.sessionDesktopOwner ? Monitor : TerminalSquare;
           const openError = tab.historySession && sessionOpenError?.id === tab.cli_session_id ? sessionOpenError.message : "";
           const errorID = `session-open-error-${tab.cli_session_id}`;
           return (
@@ -356,7 +367,7 @@ export function WorkspaceTabs({
                 aria-busy={opening || undefined}
                 aria-describedby={openError ? errorID : undefined}
                 aria-description={tab.sessionPaused ? tr("已暂停") : runningElsewhere ? runningNotice : undefined}
-                aria-label={tab.claudeLabel ? `${title} · ${tab.claudeLabel}` : title}
+                aria-label={tab.accountLabel ? `${title} · ${tab.accountLabel}` : title}
                 aria-selected={tab.historySession ? undefined : tab.id === active}
                 aria-keyshortcuts={[
                   !horizontal && !vertical && "F2",
@@ -369,7 +380,7 @@ export function WorkspaceTabs({
                     : -1
                 }
                 disabled={tab.historySession ? busy || opening || (runningElsewhere && tab.historySession.source !== "desktop") : !ready && tab.kind !== "terminal"}
-                title={runningElsewhere ? `${title}\n${runningNotice}` : tab.url ? `${title}\n${tab.url}` : [title, tab.claudeAccountNumber && tr("账号 {0}", tab.claudeAccountNumber), tab.claudeLabel].filter(Boolean).join(" · ")}
+                title={runningElsewhere ? `${title}\n${runningNotice}` : tab.url ? `${title}\n${tab.url}` : [title, tab.accountNumber && tr("账号 {0}", tab.accountNumber), tab.accountLabel].filter(Boolean).join(" · ")}
                 onClick={() => onSelect(tab.id)}
                 onContextMenu={(event) => showMenu(tab, event)}
                 onKeyDown={(event) => {
@@ -418,10 +429,10 @@ export function WorkspaceTabs({
                 }}
               >
                 <TabIcon kind={tab.kind} favicon={tab.favicon} size={15}
-                  agent={tab.terminalKind === "claude" || tab.terminalKind === "claude-login" || Boolean(tab.cli_session_id) || Boolean(tab.claude_account_id) || Boolean(tab.agentTab)}
-                  accountNumber={tab.claudeAccountNumber} />
+                  agent={Boolean(tab.agentTab || tab.cli_session_id)}
+                  accountNumber={tab.accountNumber} />
                 <span>{title}</span>
-                {tab.claudeLabel && <small className="claude-tab-profile">{tab.claudeLabel}</small>}
+                {tab.accountLabel && <small className="agent-tab-profile">{tab.accountLabel}</small>}
                 {saved[tab.id]?.pinned && <Pin size={11} className="tab-pin" />}
                 {tab.sessionPaused && <small className="session-paused-label">{tr("已暂停")}</small>}
                 {!tab.sessionPaused && !horizontal && !vertical && (opening || tab.sessionActive && !runningElsewhere) &&
@@ -441,15 +452,11 @@ export function WorkspaceTabs({
                   <X size={14} />
                 </button>
               ) : (
-                <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", (title))}>
-                  {tab.historySession && !runningElsewhere && onSessionAccount && tab.historySession.account_id && (
-                    <TerminalAction label={tr("用其他账号继续")} icon={UsersRound} disabled={busy || opening} onClick={() => onSessionAccount(tab.historySession)} />
-                  )}
-                  <TerminalAction label={saved[tab.id]?.pinned ? tr("取消置顶") : tr("置顶")}
-                    icon={saved[tab.id]?.pinned ? PinOff : Pin} disabled={busy} onClick={() => onPin(tab.id)} />
-                  <TerminalAction label={tr("重命名")} icon={Pencil} disabled={busy} onClick={() => onRename(tab)} />
-                  <TerminalAction label={tab.cli_session_id && !tab.closed ? tr("归档") : tr("关闭终端")} icon={tab.cli_session_id && !tab.closed ? Archive : X} disabled={busy} onClick={event => onClose(tab, event.currentTarget)} />
-                </div>
+                <SessionRowActions title={title} pinned={saved[tab.id]?.pinned} busy={busy} opening={opening} running={runningElsewhere}
+                  onAccount={tab.historySession && !runningElsewhere && onSessionAccount && tab.historySession.account_id
+                    ? () => onSessionAccount(tab.historySession) : null}
+                  onPin={() => onPin(tab.id)} onRename={() => onRename(tab)}
+                  archive={tab.cli_session_id && !tab.closed} onClose={anchor => onClose(tab, anchor)} />
               )}
             </div>
             {openError && <p id={errorID} className="sidebar-session-open-error" role="alert">{openError}</p>}
@@ -501,8 +508,8 @@ export function WorkspaceTabs({
                       }}
                     >
                       <TabIcon kind={tab.kind} favicon={tab.favicon}
-                        agent={tab.terminalKind === "claude" || tab.terminalKind === "claude-login" || Boolean(tab.cli_session_id) || Boolean(tab.claude_account_id) || Boolean(tab.agentTab)}
-                        accountNumber={tab.claudeAccountNumber} />
+                        agent={Boolean(tab.agentTab || tab.cli_session_id)}
+                        accountNumber={tab.accountNumber} />
                       <span>{tabName(tab, saved, undefined, tr)}</span>
                       {tab.id === active && (
                         <span className="current-tab-marker">{tr("当前")}</span>

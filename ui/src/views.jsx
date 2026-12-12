@@ -12,7 +12,7 @@ import { terminalTheme, systemCodeFont } from "./appearance-state.mjs";
 import { Terminal } from "../.generated/xterm.mjs";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { signInHistoryHint } from "./backend-message.mjs";
-import { claudeLoginLink, isClaudeLoginLink } from "./terminal-login-link.mjs";
+import { terminalLoginPattern, isTerminalLoginLink } from "./terminal-login-link.mjs";
 import { FitAddon } from "@xterm/addon-fit";
 import RFB from "../.generated/novnc/core/rfb.js";
 import { api, writeClipboard, nativeAvailable } from "./api";
@@ -25,6 +25,7 @@ import { installRemoteInput } from "./remote-input";
 import { desktopTextInput } from "./desktop-text-input.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { followDisplaySize } from "./remote-display.mjs";
+import { loginTerminal, terminalIdentity } from "./native-session-adapter.mjs";
 import { claudeDesktopSizeKey, setDisplaySizeFailure } from "./display-size-warnings.mjs";
 import { guestKeys } from "./guest-keys.mjs";
 import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
@@ -300,7 +301,7 @@ export const RemoteView = forwardRef(function RemoteView(
 export function TerminalView(props) {
   const [opened, setOpened] = useState(props.visible);
   useEffect(() => { if (props.visible) setOpened(true); }, [props.visible]);
-  const privateLogin = (props.session.terminalKind || props.session.kind) === "claude-login";
+  const privateLogin = loginTerminal(props.session);
   if (!props.visible && (!opened || privateLogin)) return null;
   return <OpenedTerminalView {...props} />;
 }
@@ -331,6 +332,7 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
   sessionClosed.current = Boolean(session.closed);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  const loginURLs = JSON.stringify(session.login_urls || []);
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
   useEffect(() => {
@@ -353,8 +355,9 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
       result.then(reset, reset);
       return result;
     };
+    const loginPattern = terminalLoginPattern(session.agent, JSON.parse(loginURLs));
     const activateLogin = async (_event, uri) => {
-      if (disposed || !visibleRef.current || !focusedRef.current || !isClaudeLoginLink(uri)) return;
+      if (disposed || !visibleRef.current || !focusedRef.current || !isTerminalLoginLink(uri, loginPattern)) return;
       try {
         const tab = await api(`/terminals/${session.id}/login-link`, { url: uri });
         if (!disposed && visibleRef.current && focusedRef.current) await onLoginTab?.({ ...tab, url: uri });
@@ -363,7 +366,7 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
     const terminal = new Terminal({
       disableStdin: paused.current,
       linkHandler: { activate(event, uri) {
-        if (isClaudeLoginLink(uri)) return void activateLogin(event, uri);
+        if (isTerminalLoginLink(uri, loginPattern)) return void activateLogin(event, uri);
         // Keep xterm's user confirmation for other explicit HTTP(S) links.
         if (window.confirm(translate("打开此终端链接？\n{0}", uri))) window.open(uri, "_blank", "noopener,noreferrer");
       } },
@@ -378,7 +381,7 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
     });
     const fitter = new FitAddon();
     terminal.loadAddon(fitter);
-    terminal.loadAddon(new WebLinksAddon(activateLogin, { urlRegex: claudeLoginLink }));
+    if (loginPattern) terminal.loadAddon(new WebLinksAddon(activateLogin, { urlRegex: loginPattern }));
     terminal.open(box.current);
     instance.current = terminal;
     let startupPending = Boolean(session.cli_session_id && !session.closed);
@@ -451,7 +454,7 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
         replayingHistory.current = historical;
         terminal.options.disableStdin = historical || paused.current;
         let output = data;
-        if (historical && (session.terminalKind || session.kind) === "claude-login") {
+        if (historical && loginTerminal(session)) {
           const history = new TextDecoder().decode(data);
           if (history.trimEnd() === signInHistoryHint) {
             output = tr(signInHistoryHint) + history.slice(signInHistoryHint.length);
@@ -642,9 +645,9 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
       }
       if (event.type !== "keydown") return true;
       const key = shortcutKey(event);
-      const claudeImagePaste = ((session.terminalKind || session.kind) === "claude" || session.cli_session_id) &&
+      const agentPaste = terminalIdentity(session) && !loginTerminal(session) &&
         event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && key === "v";
-      if (claudeImagePaste && nativeAvailable()) {
+      if (agentPaste && nativeAvailable()) {
         event.preventDefault();
         receive(readClipboardContent());
         return false;
@@ -701,7 +704,7 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
       terminal.dispose();
       instance.current = null;
     };
-  }, [session.id, session.cli_session_id]);
+  }, [session.id, session.cli_session_id, session.agent, loginURLs]);
   useEffect(() => {
     socket.current?.setVisible(visible);
     if (visible) {

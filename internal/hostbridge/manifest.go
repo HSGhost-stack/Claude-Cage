@@ -507,6 +507,13 @@ func (m Manifest) requiredEngineFloor() [3]int {
 	}
 	if m.usesMobile() {
 		bump(mobileSince)
+		for _, app := range m.Conversations() {
+			for _, source := range app.Sources {
+				if len(source.Actions) > 0 {
+					bump(conversationActionsSince)
+				}
+			}
+		}
 	}
 	return need
 }

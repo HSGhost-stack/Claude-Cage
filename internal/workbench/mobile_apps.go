@@ -9,20 +9,50 @@ import "net/http"
 // opens each in its remote window (/api/mobile/desktop/open with app).
 
 type mobileApp struct {
-	// ID is the agent; "claude" is Claude Desktop, opened without app.
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	// ID is the agent. An unnamed manual open uses the built-in desktop.
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Builtin bool   `json:"builtin,omitempty"`
+	// An account may own the default window without having a separate display.
+	DefaultAccountID string `json:"default_account_id,omitempty"`
 	// Accounts are the agent's enabled accounts, for a window of each.
 	Accounts []conversationAccount `json:"accounts,omitempty"`
 }
 
+// Only the default physical display is reachable on the phone. Its owner
+// need not be the default CLI account. Never infer it from a label or order.
+func (s *Server) nativePhoneDesktop() (mobileApp, bool) {
+	if s.claudeComponentRemoved(claudeDesktopComponent) {
+		return mobileApp{}, false
+	}
+	s.claudeAccounts.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.claudeAccounts.mu.Unlock()
+	if err != nil || !list.hasDefaultDesktop() {
+		return mobileApp{}, false
+	}
+	native := claudeAgentInfo()
+	app := mobileApp{ID: native.ID, Title: native.DesktopTitle, Builtin: native.Builtin, DefaultAccountID: appDefaultID}
+	if list.RestoredDefault != nil {
+		// A restored default can share the same account as a private display.
+		// Its observed owner is tracked separately from DesktopInstanceID.
+		app.DefaultAccountID = list.RestoredDefault.AccountID
+	} else if owner := list.desktopOwner("default"); owner != nil {
+		app.DefaultAccountID = owner.ID
+		if owner.DesktopStatus == "signed_out" {
+			app.DefaultAccountID = ""
+		}
+	}
+	return app, true
+}
+
 func (s *Server) mobileApps() []mobileApp {
 	apps := []mobileApp{}
-	if !s.claudeComponentRemoved(claudeDesktopComponent) {
-		apps = append(apps, mobileApp{ID: claudeAgentID, Title: "Claude Desktop"})
+	if app, ok := s.nativePhoneDesktop(); ok {
+		apps = append(apps, app)
 	}
 	for _, p := range s.agentApps() {
-		if p.app.DesktopApp == "" || p.problem != "" {
+		if p.desktop == nil {
 			continue
 		}
 		app := mobileApp{ID: p.app.App, Title: p.app.Title}

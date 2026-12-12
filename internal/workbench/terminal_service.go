@@ -46,6 +46,8 @@ type terminalRequest struct {
 	AgentAccountID string `json:"agent_account_id,omitempty"`
 	AgentResume    bool   `json:"agent_resume,omitempty"`
 	agentAccount   string
+	agentDefault   bool
+	conversation   agentTerminalConversation
 	title          string
 }
 
@@ -97,6 +99,7 @@ func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, w
 	}
 	session := newTerminalSession(file)
 	session.agent, session.agentAccountID = input.Agent, input.agentAccount
+	session.conversation, session.agentDefault = input.conversation, input.agentDefault
 	session.programStatus.id = input.programStatusID
 	session.hostInput = input.hostInput
 	session.creationOrder = m.sequence

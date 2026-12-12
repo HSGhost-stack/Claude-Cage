@@ -1,12 +1,16 @@
 import { mobileBackendText, mobileText } from "./language.mjs";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, LoaderCircle, MessageSquare, Monitor, RefreshCw, Square, SquareTerminal } from "lucide-react";
+import { ArrowUp, LoaderCircle, MessageSquare, Monitor, RefreshCw, Square, SquareTerminal, UsersRound } from "lucide-react";
 import { accessDenied, mobileRequest } from "./transport.mjs";
+import { SessionRow } from "./session-row";
+import { actionSource } from "../conversation-actions.mjs";
+import { ConversationActions } from "../conversation-actions.jsx";
 import { MessageBody, ToolActivity, TranscriptContext } from "./transcript";
-import { claudeGroups, continueOptions, conversationKey, conversationPath, isCLI, isHidden, isNewTarget, sourceGroups, sourceKey, sourceTitle } from "./agent-conversations.mjs";
+import { historySession } from "./session-catalog.mjs";
+import { continueOptions, conversationHandoffTargets, conversationKey, conversationPath, isCLI, isHidden, isNewTarget, sourceGroups, sourceKey, sourceTitle } from "./agent-conversations.mjs";
 
-// Another agent's conversations on the phone, the way Claude's are shown:
+// Conversations provided by a reader on the phone:
 // listed under the agent by where they come from, and opened as a chat.
 // The computer reads them through the plugin that knows the agent
 // (/api/mobile/conversations); what the page can do to continue one is
@@ -18,7 +22,7 @@ const statusLabels = {
 };
 
 // ConversationRows lists one agent's conversations in a project.
-export function ConversationRows({ agent, conversations, current, formatTime, onOpen }) {
+export function ConversationRows({ agent, conversations, current, formatTime, onOpen, onAction, disabled, workspace }) {
   const { groups, headings } = sourceGroups(agent, conversations);
   return groups.map(group => <React.Fragment key={"source:" + agent.id + ":" + group.source.id}>
     {headings && <li className="agent-source-title"><span role="heading" aria-level="4">{group.source.title}</span></li>}
@@ -26,6 +30,8 @@ export function ConversationRows({ agent, conversations, current, formatTime, on
       const key = conversationKey(item);
       const detail = [item.account_title, formatTime?.(item.updated_at * 1000),
         item.also && mobileText("也在{0}中用过", sourceTitle(agent, item.also))].filter(Boolean).join(" · ");
+      if (onAction && item.id !== "new") return <SessionRow key={key} session={historySession(item, workspace)} current={key === current}
+        disabled={disabled} onSelect={() => onOpen(item)} onAction={onAction} detail={detail} compactDetail={item.account_title} />;
       return <li key={key}>
         <button type="button" className="session-select agent-conversation-row" aria-current={key === current ? "page" : undefined} onClick={() => onOpen(item)}>
           {item.running ? <span className="status-light live" aria-label={mobileText("正在运行")} /> : <MessageSquare size={15} />}
@@ -36,11 +42,49 @@ export function ConversationRows({ agent, conversations, current, formatTime, on
   </React.Fragment>);
 }
 
+function ConversationHandoff({ targets, title, subtitle, busy, onSubmit, error, resetError }) {
+  const panel = useRef(null);
+  const [target, setTarget] = useState("");
+  const [confirmed, setConfirmed] = useState("");
+  const chosen = targets.some(entry => entry.id === target) ? target : targets[0]?.id;
+  const approved = Boolean(chosen && confirmed === chosen);
+  const clear = () => { setConfirmed(""); resetError(); };
+  return <>
+    <button type="button" className="action secondary" disabled={busy} onClick={() => {
+      setTarget(targets[0].id); clear(); panel.current.showModal();
+    }}><UsersRound size={16} />{mobileText("用其他账号继续")}</button>
+    <dialog className="session-dialog conversation-handoff" ref={panel} aria-label={mobileText("用其他账号继续")}
+      onCancel={event => { if (busy) event.preventDefault(); }} onClose={clear}>
+      <form onSubmit={event => { event.preventDefault(); if (!busy && approved) void onSubmit(chosen); }}>
+        <h2>{mobileText("用其他账号继续")}</h2>
+        <strong>{title}</strong>
+        <p className="note">{subtitle}</p>
+        <label>{mobileText("接续账号")}
+          <select value={chosen} disabled={busy} onChange={event => { setTarget(event.target.value); clear(); }}>
+            {targets.map(entry => {
+              const duplicate = entry.title && targets.some(other => other.id !== entry.id && other.title === entry.title);
+              return <option key={entry.id} value={entry.id}>{duplicate ? entry.title + " · " + entry.id : entry.title || entry.id}</option>;
+            })}
+          </select>
+        </label>
+        <p>{mobileText("在所选账号下打开一个新终端并接着这段对话，原终端和原账号的历史保留不动。")}</p>
+        <label className="handoff-consent"><input type="checkbox" checked={approved} disabled={busy}
+          onChange={event => setConfirmed(event.target.checked ? chosen : "")} />{mobileText("允许将此会话历史交给所选账号")}</label>
+        {error && <p role="alert" className="session-action-error">{mobileBackendText(error)}</p>}
+        <footer><button type="button" disabled={busy} onClick={() => panel.current.close()}>{mobileText("取消")}</button>
+          <button type="submit" className="action" disabled={busy || !approved}>{busy ? mobileText("正在交接…") : mobileText("用所选账号继续")}</button></footer>
+      </form>
+    </dialog>
+  </>;
+}
+
 // AgentConversation shows one conversation and, where its source allows,
 // continues it.
-export function AgentConversation({ target, agent, ready, visible, headerSlot, onDenied, onMissing, onOpenWeb, onTerminal, onDesktop, actions, workspace = "", onCreated }) {
+export function AgentConversation({ target, catalog, visible, headerSlot, onDenied, onMissing, onOpenWeb, onTerminal, onDesktop, actions, workspace = "", onCreated, listedTitle }) {
   // A new conversation is an empty chat until its first message is sent;
   // the computer then names it and the page follows it (onCreated).
+  const ready = catalog.ready;
+  const agent = catalog.conversationAgents?.find(entry => entry.id === target.agent);
   const fresh = isNewTarget(target);
   const [view, setView] = useState(null);
   const [error, setError] = useState("");
@@ -95,11 +139,29 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
   }, [view]);
 
   const options = continueOptions(agent, view);
+  const plugin = !error && catalog.capabilities?.includes("conversation.actions") && actionSource(agent, target, view, workspace);
+  const runPlugin = async body => {
+    if (busy || !ready) return;
+    setBusy(true); setActionError("");
+    try {
+      const reply = await mobileRequest(path + "/action", { body });
+      token.current = "";
+      return reply;
+    } catch (failure) {
+      if (accessDenied(failure)) onDenied(failure);
+      throw new Error(mobileBackendText(failure.message));
+    } finally { setBusy(false); }
+  };
+  const targets = onTerminal && workspace && !error ? conversationHandoffTargets(catalog, target, view) : [];
   const last = view?.turns?.at(-1);
   const running = view?.running || last && (last.status === "running" || last.status === "queued");
   const act = async (action, body) => {
     setBusy(true); setActionError(""); setError("");
     try {
+      if (action === "terminal" || action === "handoff") {
+        await onTerminal(view, body?.target);
+        return true;
+      }
       const next = await mobileRequest(path + "/" + action, { body: fresh ? { ...body, workspace, source: target.source } : body });
       if (next && fresh && next.id) { onCreated?.({ agent: target.agent, account: target.account, id: next.id }); return true; }
       update(next);
@@ -121,7 +183,7 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
   const account = agent?.accounts?.find(a => a.id === target.account);
   const subtitle = [agent?.title, sourceTitle(agent, view?.source || target.source),
     agent?.accounts?.length > 1 && (account?.title || target.account)].filter(Boolean).join(" · ");
-  const title = view?.title || mobileText("对话");
+  const title = listedTitle || view?.title || mobileText("对话");
   const header = <div className="chat-header chat-header--inline">
     <h1 title={title}>{title}</h1>
     {agent && <span className="agent-conversation-agent">{subtitle}</span>}
@@ -164,9 +226,14 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
         </article>
       </React.Fragment>)}</TranscriptContext.Provider>
     </section>
-    {!fresh && ((options.terminal && onTerminal) || (options.desktop && onDesktop)) && <div className="agent-continue" role="group" aria-label={mobileText("继续这段对话")}>
+    {!fresh && (plugin || (options.terminal && onTerminal && !running) || (options.desktop && onDesktop) || targets.length > 0) && <div className="agent-continue" role="group" aria-label={mobileText("继续这段对话")}>
+      {plugin && <ConversationActions key={JSON.stringify([path, workspace, plugin.id, plugin.provider, plugin.actions])}
+        source={plugin} title={title} subtitle={subtitle} workspace={workspace} disabled={!ready || !visible || catalog.refreshFailed}
+        busy={busy} tr={mobileText} onRun={runPlugin} />}
       {options.desktop && onDesktop && <button type="button" className="action secondary" disabled={!ready} onClick={() => onDesktop(view)}><Monitor size={16} />{mobileText("在桌面版里继续")}</button>}
-      {options.terminal && onTerminal && !view?.running && <button type="button" className="action secondary" disabled={!ready} onClick={() => onTerminal(view)}><SquareTerminal size={16} />{mobileText("在终端里接着聊")}</button>}
+      {options.terminal && onTerminal && !running && <button type="button" className="action secondary" disabled={!ready || busy} onClick={() => act("terminal")}><SquareTerminal size={16} />{mobileText("在终端里接着聊")}</button>}
+      {targets.length > 0 && <ConversationHandoff key={JSON.stringify([workspace, view.source, ...targets.map(entry => entry.id)])} targets={targets} title={title} subtitle={subtitle} busy={busy}
+        error={actionError} resetError={() => setActionError("")} onSubmit={id => act("handoff", { target: id })} />}
     </div>}
     {actionError && <div role="alert" className="notice">{mobileBackendText(actionError)}</div>}
     {options.send && !view?.notice && <form className="compose" onSubmit={send}>
@@ -181,24 +248,19 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
   </>;
 }
 
-// DesktopChoice stands in for the message box of a Claude conversation that
-// began in Claude Desktop: go on in the desktop window, or move it to a
-// terminal (not while Claude Desktop runs it, so that two do not write it).
+// Opening a desktop conversation must not start a competing writer.
 export function DesktopChoice({ ready, desktopRunning, onDesktop, onCLI }) {
   return <div className="agent-continue" role="group" aria-label={mobileText("继续这段对话")}>
-    <p className="note">{desktopRunning ? mobileText("这段对话正在 Claude Desktop 中运行。") : mobileText("这段对话来自 Claude Desktop。")}</p>
+    <p className="note">{desktopRunning ? mobileText("这段对话正在桌面版中运行。") : mobileText("这段对话来自桌面版。")}</p>
     {onDesktop && <button type="button" className="action secondary" disabled={!ready} onClick={onDesktop}><Monitor size={16} />{mobileText("在桌面版里继续")}</button>}
-    {!desktopRunning && <button type="button" className="action secondary" disabled={!ready} onClick={onCLI}><SquareTerminal size={16} />{mobileText("在 CLI 里接着聊")}</button>}
+    {!desktopRunning && onCLI && <button type="button" className="action secondary" disabled={!ready} onClick={onCLI}><SquareTerminal size={16} />{mobileText("在 CLI 里接着聊")}</button>}
   </div>;
 }
 
-// ClaudeSessionRows lists a project's Claude conversations by where they
-// began, the terminal's then Claude Desktop's, with headings only when
-// both have some; renderRow draws one as the list always has.
-export function ClaudeSessionRows({ sessions, renderRow }) {
-  const { groups, headings } = claudeGroups(sessions);
-  return groups.map(group => <React.Fragment key={"claude:" + group.id}>
-    {headings && <li className="agent-source-title"><span role="heading" aria-level="4">{group.id === "desktop" ? mobileText("桌面版") : "CLI"}</span></li>}
+export function SessionRows({ reader, sessions, renderRow }) {
+  const { groups, headings } = sourceGroups(reader, sessions);
+  return groups.map(group => <React.Fragment key={"session:" + group.source.id}>
+    {headings && <li className="agent-source-title"><span role="heading" aria-level="4">{group.source.title || group.source.id}</span></li>}
     {group.items.map(renderRow)}
   </React.Fragment>);
 }

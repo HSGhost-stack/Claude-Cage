@@ -6,3 +6,16 @@ export function isClaudeLoginLink(uri) {
   const match = claudeLoginLink.exec(uri);
   return uri.length <= 8192 && match?.[0] === uri;
 }
+
+// Agent declarations contain literal endpoints, never regular expressions.
+// The host repeats the check against the current terminal's own adapter.
+export function terminalLoginPattern(agent, endpoints) {
+  if (!agent) return claudeLoginLink;
+  if (!endpoints?.length) return null;
+  const paths = endpoints.map(path => path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp('(?:' + paths.join("|") + ')' + String.raw`\/?\?[^\s"'<>\\\x1b]+`);
+}
+
+export function isTerminalLoginLink(uri, pattern) {
+  return Boolean(pattern && uri.length <= 8192 && pattern.exec(uri)?.[0] === uri);
+}

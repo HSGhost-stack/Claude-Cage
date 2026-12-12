@@ -1,3 +1,5 @@
+import { legacyProvider } from "./native-session-adapter.mjs";
+
 export const desktopTitle = (a) =>
   a.number ? `#${String(a.number).padStart(2, "0")} ${a.label}` : a.label;
 
@@ -29,11 +31,11 @@ export function soleDesktopInstance(catalog) {
   return instances.find((item) => item.id !== "default") || null;
 }
 
-export function flatDesktopTooltip(instance, defaultLabel = "默认 Desktop") {
-  if (!instance) return "Claude Desktop";
+export function flatDesktopTooltip(instance, defaultLabel = "默认 Desktop", title = legacyProvider.desktop_title) {
+  if (!instance) return title;
   const label = (instance.label || "").trim();
   const hasDetail = Boolean(instance.number > 0 || (label && label !== defaultLabel && label !== "默认 Desktop"));
-  return hasDetail ? `Claude Desktop · ${desktopTitle(instance)}` : "Claude Desktop";
+  return hasDetail ? `${title} · ${desktopTitle(instance)}` : title;
 }
 
 export function mergedDefaultInstance(catalog) {
@@ -100,12 +102,6 @@ export function workbenchYieldsClipboard({ accountDesktopShown, managementPage, 
   if (accountDesktopShown) return true;
   return managementPage === "plugin-view" && page?.kind === "desktop-app" && Boolean(pluginDesktopRunning?.[page.key]);
 }
-
-export const CLAUDE_DESKTOP_UPDATE_CONFIRM = {
-  title: "更新 Claude Desktop？",
-  body: "请先保存应用内的工作。更新会关闭 Claude Desktop，从官方软件源安装可用版本，再重新打开；登录资料继续保留。",
-  confirm: "更新应用",
-};
 
 export function claudeDesktopUpdateEventAction({ job, dialogOpen, prompting }) {
   if (prompting || dialogOpen) return "ignore";

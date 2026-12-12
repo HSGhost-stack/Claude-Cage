@@ -35,7 +35,9 @@ type appAccountInput struct {
 	Scheduling   *appAccountScheduling `json:"scheduling,omitempty"`
 	Workspace    string                `json:"workspace,omitempty"`
 	// Target is the account a handoff moves the conversation to.
-	Target string `json:"target,omitempty"`
+	Target       string `json:"target,omitempty"`
+	Conversation string `json:"conversation,omitempty"`
+	Source       string `json:"source,omitempty"`
 	// Identity is the address the user saw when joining the default window.
 	Identity string `json:"identity,omitempty"`
 	// ProxyNodeID changes the account's egress node; "" follows the
@@ -92,7 +94,14 @@ func (s *Server) mutateAppAccounts(w http.ResponseWriter, r *http.Request) {
 	case "terminal":
 		reply, err = s.startAppAccountTerminal(r.Context(), p, input.ID, input.Workspace, nil)
 	case "handoff":
-		reply, err = s.handoffAppAccount(r.Context(), p, input.ID, input.Target, input.Workspace)
+		// An older title bar only supplies a project. Its latest conversation
+		// may belong to a different tab. Never copy it on a manual request.
+		err = errors.New("请从项目历史选择要交接的会话")
+	case "handoff_by_id":
+		if !s.mobileUnlocked(w, r) {
+			return
+		}
+		reply, err = s.handoffAppAccountByID(r.Context(), p, input)
 	default:
 		err = errors.New("未知的操作")
 	}
@@ -442,6 +451,11 @@ func (s *Server) appAccountTerminalHome(ctx context.Context, p pluginApp, a appA
 func (s *Server) startAppAccountTerminal(ctx context.Context, p pluginApp, id, workspace string, command []string) (map[string]any, error) {
 	if id == "" {
 		return nil, errors.New("账号不存在，请刷新后重试")
+	}
+	// Starting a new chat from an account card follows the same preference
+	// as the project menu. The adapter's sign-in command is independent.
+	if command == nil && s.cliDisabled(p.app.App) {
+		return nil, errors.New("此 CLI 已在设置中停用，请选择其他来源")
 	}
 	launch := agentLaunch{account: id, workspace: workspace, command: command}
 	if command != nil {

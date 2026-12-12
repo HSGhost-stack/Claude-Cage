@@ -27,10 +27,13 @@ const (
 	// ToolRespond (the send extension) answers an approval the agent asked
 	// for: "approval" and "allow".
 	ToolRespond = "conversation_respond"
+	// ToolAction runs a declared, confirmed source action on an existing
+	// conversation. See docs/conversation-actions.md for inputs and result.
+	ToolAction = "conversation_action"
 )
 
 // RoleTools are the tools the role reserves for Cage.
-var RoleTools = []string{ToolList, ToolRead, ToolSend, ToolStop, ToolRespond}
+var RoleTools = []string{ToolList, ToolRead, ToolSend, ToolStop, ToolRespond, ToolAction}
 
 // Source kinds: a conversation of the terminal program or of the desktop
 // application.

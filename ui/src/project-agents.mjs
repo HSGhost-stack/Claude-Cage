@@ -1,4 +1,7 @@
-import { agentAccounts } from "./agents.mjs";
+import { accountTitle, desktopPageKey } from "./app-accounts-state.mjs";
+import { nativeProvider, sessionAgent, terminalIdentity } from "./native-session-adapter.mjs";
+import { sessionVisible } from "./session-visibility.mjs";
+import { agentAccounts, can, handoffTargets } from "./agents.mjs";
 import { defaultTerminalAccount } from "./terminal-menu-state.mjs";
 
 // Agent ids live in the registry. Only the built-in adapter uses the
@@ -9,19 +12,37 @@ export function defaultLaunch(registry, profiles, apps, official) {
   const agent = registry.agents.find(item => item.id === id);
   if (!agent?.terminal || agent.problem) return null;
   if (agent.builtin) {
-    if (!official) return { kind: "claude", title: agent.title };
+    if (!official) return { kind: agent.terminal.kind, title: agent.title };
     if (!profiles.accounts) return null;
     const accounts = profiles.accounts.filter(account => !account.browser_profile || account.email);
     const account = defaultTerminalAccount(accounts.filter(item => item.enabled));
     if (account === "login") return null;
-    return { kind: "claude", title: agent.title, account, handoff: account === "auto" && profiles.scheduling?.switch_policy === "allow" };
+    return { kind: agent.terminal.kind, title: agent.title, account, handoff: account === "auto" && profiles.scheduling?.switch_policy === "allow" };
   }
   if (!registry.terminal?.some(item => item.id === id)) return null;
   const app = apps?.find(entry => entry.app === id);
   if (agent.accounts && !app) return null;
   const accounts = agentAccounts(agent, apps);
-  if (app?.accounts?.length && !accounts.some(account => account.status === "ready")) return null;
+  if (agent.accounts && app?.accounts?.length && !accounts.some(account => account.status === "ready")) return null;
   return { kind: "agent", title: agent.title, options: { agent: id, account: accounts.length ? "" : "default" } };
+}
+
+// A desktop may be installed independently of a terminal or a history reader.
+// Only offer a project shortcut if there is an actual window to open.
+export function desktopChoices(agents, pages, apps, builtinInstalled) {
+  const choices = [];
+  for (const agent of agents || []) {
+    if (agent.problem || !can(agent, "desktop")) continue;
+    if (agent.builtin ? !builtinInstalled : !pages.some(page => page.key === desktopPageKey(agent))) continue;
+    const base = { agent: agent.id, builtin: agent.builtin, title: agent.title };
+    choices.push({ ...base, account: "default" });
+    if (agent.builtin) continue;
+    for (const account of agentAccounts(agent, apps)) {
+      if (account.source === "default" || account.status !== "ready") continue;
+      choices.push({ ...base, account: account.id, label: accountTitle(account) });
+    }
+  }
+  return choices;
 }
 
 export function chatChoices(readers, disabled = []) {
@@ -44,7 +65,17 @@ export function chatChoices(readers, disabled = []) {
 // need a project and source to keep their drafts separate.
 export const chatKey = item => JSON.stringify([item.agent, item.account, item.id, item.workspace, item.source]);
 
-export function projectGroupsBySource(rows, sessions, readers, registry, conversations) {
+// A history row must never go through the terminal's "latest" fallback.
+export function historyHandoff(chat, registry, apps) {
+  const agent = registry.terminal?.find(item => item.id === chat.agent);
+  if (!can(agent, "handoff_by_id") || chat.running || !chat.source || !chat.id || chat.id === "new") return null;
+  const tab = { terminalKind: "agent", agent: chat.agent, agent_account_id: chat.account,
+    accountTitle: chat.account_title, workspace: chat.workspace, source: chat.source, conversation: chat.id, title: chat.title };
+  return handoffTargets(tab, apps).length ? tab : null;
+}
+
+export function projectGroupsBySource(rows, sessions, readers, registry, conversations, hidden) {
+  const provider = nativeProvider(registry, readers);
   const groups = new Map();
   const titles = new Map((registry || []).map(agent => [agent.id, agent.title]));
   const readersByID = new Map((readers || []).map(reader => [reader.id, reader]));
@@ -53,7 +84,7 @@ export function projectGroupsBySource(rows, sessions, readers, registry, convers
     const key = JSON.stringify([id, kind, source]);
     if (!groups.has(key)) {
       const reader = readersByID.get(id);
-      const title = reader?.title || titles.get(id) || id;
+      const title = titles.get(id) || reader?.title || id;
       const sourceTitle = reader?.sources?.find(item => item.id === source)?.title;
       groups.set(key, { key, id, kind, sourceTitle, title, rows: [], conversations: [] });
     }
@@ -61,19 +92,25 @@ export function projectGroupsBySource(rows, sessions, readers, registry, convers
   }
   for (const row of rows) {
     const session = sessionByID.get(row.cli_session_id);
-    const builtin = session || row.cli_session_id || row.terminalKind === "claude" || row.terminalKind === "claude-login";
-    const id = builtin ? "claude" : row.agent || "";
-    const kind = session?.source || (id ? "cli" : "");
+    const identity = terminalIdentity(row, provider);
+    const id = session ? sessionAgent(session, provider) : identity?.id || "";
+    const kind = session?.kind || session?.source || (id ? "cli" : "");
+    const account = session?.account_id || identity?.account;
+    // A live tab is still the user's way to reach and close its terminal.
+    if ((row.historySession || row.closed) && !sessionVisible(hidden, id, kind, account)) continue;
     const declared = readersByID.get(id)?.sources?.filter(item => item.kind === kind);
     const source = declared?.length === 1 ? declared[0].id : kind;
     groupFor(id, kind, source).rows.push(row.historySession && session?.account_label
-      ? { ...row, claudeLabel: session.account_label } : row);
+      ? { ...row, accountLabel: session.account_label } : row);
   }
   for (const item of conversations || []) {
+    if (!sessionVisible(hidden, item.agent, item.kind, item.account)) continue;
     groupFor(item.agent, item.kind, item.source).conversations.push(item);
   }
-  const order = new Map(["claude", ...(readers || []).filter(a => !a.builtin).map(a => a.id)]
-    .map((id, index) => [id, index]));
+  const order = new Map();
+  for (const { id } of [...(registry || []), ...(readers || [])]) {
+    if (!order.has(id)) order.set(id, order.size);
+  }
   const rank = group => !group.id ? Infinity : order.get(group.id) ?? order.size;
   return [...groups.values()].sort((a, b) => rank(a) - rank(b) ||
     a.id.localeCompare(b.id) || Number(b.kind === "cli") - Number(a.kind === "cli"));

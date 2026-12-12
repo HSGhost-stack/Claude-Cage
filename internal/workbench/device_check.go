@@ -3,13 +3,13 @@ package workbench
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 )
 
 type deviceObservation struct {
@@ -65,13 +65,25 @@ type deviceCheckItem struct {
 	State    string `json:"state"`
 	Evidence string `json:"evidence"`
 }
+type deviceApplicationState struct {
+	Installed         bool    `json:"installed"`
+	Version           string  `json:"version"`
+	Running           bool    `json:"running"`
+	AnyRunning        bool    `json:"any_running,omitempty"`
+	Failed            bool    `json:"failed"`
+	Managed           bool    `json:"managed"`
+	NativeUserSession bool    `json:"native_user_session,omitempty"`
+	DisplayScale      float64 `json:"display_scale,omitempty"`
+	FailureReason     string  `json:"failure_reason,omitempty"`
+}
+
 type deviceCheckReport struct {
 	Target        string                   `json:"target"`
 	CheckedAt     time.Time                `json:"checked_at"`
 	Checks        []deviceCheckItem        `json:"checks"`
 	Browser       *deviceObservation       `json:"browser,omitempty"`
 	System        *deviceSystemObservation `json:"system,omitempty"`
-	Application   *claudeDesktopState      `json:"application,omitempty"`
+	Application   *deviceApplicationState  `json:"application,omitempty"`
 	RendererClass string                   `json:"renderer_class,omitempty"`
 }
 
@@ -256,12 +268,19 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Target string `json:"target"`
+		Plugin string `json:"plugin,omitempty"`
+		App    string `json:"app,omitempty"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	if in.Target != "browser" && in.Target != "desktop" {
 		http.Error(w, "检测对象无效", 400)
+		return
+	}
+	desktop, ok := s.deviceCheckTarget(in.Target, in.Plugin, in.App)
+	if !ok {
+		http.Error(w, "检测对象无效", http.StatusBadRequest)
 		return
 	}
 	if !s.vmRunning() {
@@ -299,18 +318,21 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.Target == "desktop" {
-		state, err := s.deviceDesktopState(ctx)
+		state, err := s.deviceDesktopState(ctx, desktop)
 		if err == nil {
 			report.Application = state
 			status := "unknown"
 			evidence := "应用未运行，无法观测进程状态。"
 			if state.Running {
 				status = "observed"
-				evidence = "已观测到 Claude Desktop 运行状态及版本 " + state.Version
+				evidence = "运行中"
+				if state.Version != "" {
+					evidence += " · " + state.Version
+				}
 			}
-			report.Checks = append(report.Checks, deviceCheckItem{"desktop-process", "Claude Desktop 应用", status, evidence})
+			report.Checks = append(report.Checks, deviceCheckItem{"desktop-process", "桌面版", status, evidence})
 		}
-		report.Checks = append(report.Checks, deviceCheckItem{"desktop-renderer", "Claude Desktop 内部渲染器", "unknown", "官方应用没有受支持的本地渲染自检接口；未读取登录资料、注入代码或开启调试端口，未用浏览器结果代替应用内观测。"})
+		report.Checks = append(report.Checks, deviceCheckItem{"desktop-renderer", "图形渲染器", "unknown", "官方应用没有受支持的本地渲染自检接口；未读取登录资料、注入代码或开启调试端口，未用浏览器结果代替应用内观测。"})
 	} else {
 		cfg, e := loadConfig(s.configPath)
 		if e != nil {
@@ -340,14 +362,29 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, report)
 }
 
-func (s *Server) deviceDesktopState(ctx context.Context) (*claudeDesktopState, error) {
-	var state claudeDesktopState
-	data, err := s.guestQuick(ctx, claudeDesktopSnapshot)
-	if err != nil {
-		return nil, err
+// Omitted desktop selectors are reserved for the original native route.
+// Never fall back to that process when a named plugin becomes unavailable.
+func (s *Server) deviceCheckTarget(kind, plugin, app string) (*desktopAppTarget, bool) {
+	if plugin == "" && app == "" {
+		return nil, true
 	}
-	if json.Unmarshal(data, &state) != nil {
-		return nil, errors.New("应用状态无效")
+	if kind != "desktop" || !hostbridge.ValidPluginName(plugin) || !hostbridge.ValidPluginName(app) {
+		return nil, false
 	}
-	return &state, nil
+	target, ok := s.desktopAppTarget(plugin, app)
+	if !ok {
+		return nil, false
+	}
+	return &target, true
+}
+
+func (s *Server) deviceDesktopState(ctx context.Context, desktop *desktopAppTarget) (*deviceApplicationState, error) {
+	if desktop != nil {
+		state, err := s.readDesktopAppState(ctx, *desktop)
+		if err != nil {
+			return nil, err
+		}
+		return &deviceApplicationState{Installed: state.Installed, Version: state.Version, Running: state.Running, Failed: state.Failed, FailureReason: state.FailureReason, Managed: true}, nil
+	}
+	return s.nativeDeviceState(ctx)
 }

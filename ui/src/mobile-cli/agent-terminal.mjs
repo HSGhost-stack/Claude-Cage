@@ -25,7 +25,7 @@ export function projectTerminals(terminals, project) {
 }
 
 // agentGroups arranges a project's side of the catalog by agent, so each
-// agent is listed the way Claude is: under its own name, with what is open
+// agent is listed under its own name, with what is open
 // and a way to start more. First the agents a terminal can be started of,
 // each with its open terminals; then terminals whose agent cannot start
 // one now (its plugin was turned off while they run), which can still be
@@ -33,7 +33,7 @@ export function projectTerminals(terminals, project) {
 // the host's reason.
 export function agentGroups(catalog, project) {
   const open = projectTerminals(catalog?.terminals, project);
-  const groups = (catalog?.agents || []).filter(agent => canStartTerminal(catalog, agent.id)).map((agent) => ({
+  const groups = (catalog?.agents || []).filter(agent => !agent.problem && canStartTerminal(catalog, agent.id)).map((agent) => ({
     id: agent.id, title: agent.title || agent.id, agent, terminals: open.filter((terminal) => terminal.agent === agent.id),
   }));
   const known = new Set(groups.map((group) => group.id));
@@ -72,7 +72,7 @@ export function agentGroups(catalog, project) {
   return groups;
 }
 
-// hasAgents says whether the catalog names any agent besides Claude, which
+// hasAgents says whether the catalog names any agent besides the session provider, which
 // is when the lists say whose conversations each part holds.
 export function hasAgents(catalog) {
   return Boolean(catalog?.agents?.length || catalog?.terminals?.length || catalog?.unavailable_agents?.length ||

@@ -156,6 +156,15 @@ func (s *Server) saveAppearance(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, a)
 }
 
+func localCodexAppearanceSource() (appearanceSource, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return appearanceSource{}, false
+	}
+	info, err := os.Stat(filepath.Join(home, ".codex", "config.toml"))
+	return appearanceSource{ID: "codex", Title: "Codex"}, err == nil && info.Mode().IsRegular()
+}
+
 func readCodexAppearance(configPath string) (Appearance, error) {
 	a := defaultAppearance()
 	a.CodeFontSize = 12

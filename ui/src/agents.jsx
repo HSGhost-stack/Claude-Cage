@@ -4,7 +4,7 @@ import { api } from "./api";
 import { AgentIcon } from "./agent-icon";
 import { InlineSelect } from "./inline-select";
 import { useTranslation } from "./interface-language.mjs";
-import { AGENT_ACCOUNT_AUTO, AGENT_ACCOUNT_DEFAULT, agentAccountChoices, can, handoffRequest, handoffTargets, needsLaunchForm, terminalAgents, tokenStatsAgents, tokenUsageEndpoint } from "./agents.mjs";
+import { AGENT_ACCOUNT_AUTO, AGENT_ACCOUNT_DEFAULT, agentAccountChoices, can, handoffRequest, handoffTargets, hasExactConversation, needsLaunchForm, terminalAgents, tokenStatsAgents, tokenUsageEndpoint } from "./agents.mjs";
 import { accountTitle } from "./app-accounts-state.mjs";
 import { TokenUsagePanel } from "./token-usage.jsx";
 import "./session-account.css";
@@ -25,11 +25,11 @@ export function useAgents(running) {
       const request = ++revision.current;
       const value = await api("/agents");
       if (request !== revision.current) return null;
-      setCLI(value?.cli || { default: "claude", disabled: [] });
+      setCLI(value?.cli || { default: value?.agents?.find(item => item.builtin)?.id || "", disabled: [] });
       setAgents(value?.agents || []);
       return value?.agents || [];
     } catch {
-      // An older or unreachable workbench: only Claude's own entry shows.
+      // A transient failure must not change the last known selection.
       return null;
     }
   }, []);
@@ -91,76 +91,112 @@ export function AgentLaunchForm({ menuRef, agent, apps, busy, onStart }) {
   );
 }
 
-// AgentTokenUsage is the token record of the account page: Claude's, and
-// that of every agent whose accounts plugin reads its counts, one at a
-// time. With no such agent it is Claude's panel as it always was.
+// Pick the user's preferred agent if it reports usage, otherwise the first
+// enabled provider. Disabled providers remain available for past statistics.
 export function AgentTokenUsage({ onConfirm }) {
   const tr = useTranslation();
-  const { agents } = useAgents(true);
-  const others = tokenStatsAgents(agents);
+  const { agents, cli } = useAgents(true);
+  const providers = tokenStatsAgents(agents);
   const [chosen, setChosen] = useState("");
-  const agent = others.find((entry) => entry.id === chosen);
-  const header = others.length > 0 && (
+  const agent = providers.find(item => item.id === (chosen || cli.default)) ||
+    providers.find(item => !cli.disabled.includes(item.id)) || providers[0];
+  if (!agent) return null;
+  const header = providers.length > 1 && (
     <div className="token-segments" role="group" aria-label={tr("统计对象")}>
-      <button type="button" aria-pressed={!agent} onClick={() => setChosen("")}>Claude</button>
-      {others.map((entry) => (
-        <button type="button" key={entry.id} aria-pressed={agent?.id === entry.id} onClick={() => setChosen(entry.id)}>{entry.title}</button>
+      {providers.map(entry => (
+        <button type="button" key={entry.id} aria-pressed={agent.id === entry.id} onClick={() => setChosen(entry.id)}>{entry.title}</button>
       ))}
     </div>
   );
-  return <TokenUsagePanel key={agent?.id || ""} onConfirm={onConfirm} header={header || null}
-    endpoint={tokenUsageEndpoint(agent)} agentTitle={agent?.title || ""} />;
+  return <TokenUsagePanel key={agent.id} onConfirm={onConfirm} header={header || null}
+    endpoint={tokenUsageEndpoint(agent)} agentTitle={agent.title} builtin={agent.builtin} />;
 }
 
 // AgentHandoff continues an agent tab's conversation as another account,
 // where the agent's accounts plugin can move a conversation: the plugin
 // copies it to the chosen account, and a new terminal opens there on it.
 // The terminal it came from, and its account's history, stay as they are.
-export function AgentHandoff({ tab, agent, apps, onMoved }) {
+export function AgentHandoff({ tab, agent, apps, onMoved, dialog = false }) {
   const tr = useTranslation();
   const root = useRef(null);
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
+  const [confirmed, setConfirmed] = useState("");
+  const [selection, setSelection] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setConfirmed("");
+      setSelection(null);
+      setError("");
+      return;
+    }
+    // Show the reader's current title next to the bound ID. Do not use the
+    // terminal's display name or a different record from the same project.
+    const controller = new AbortController();
+    const { signal } = controller;
+    const account = tab.agent_account_source === AGENT_ACCOUNT_DEFAULT ? AGENT_ACCOUNT_DEFAULT : tab.agent_account_id;
+    api("/conversations?workspace=" + encodeURIComponent(tab.workspace), undefined, undefined, {}, { signal })
+      .then(value => {
+        if (signal.aborted) return;
+        const row = value.conversations?.find(item => item.agent === tab.agent && item.account === account &&
+          item.id === tab.conversation && item.source === tab.source && item.workspace === tab.workspace);
+        setSelection(row || { missing: true });
+      })
+      .catch(e => { if (!signal.aborted) setError(e.message); });
     const dismiss = (event) => { if (!root.current?.contains(event.target)) setOpen(false); };
     const onKey = (event) => { if (event.key === "Escape") { event.stopPropagation(); setOpen(false); } };
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("keydown", onKey);
     return () => {
+      controller.abort();
       document.removeEventListener("pointerdown", dismiss);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
-  if (!tab || !can(agent, "handoff")) return null;
+  }, [open, tab?.workspace, tab?.agent, tab?.agent_account_id, tab?.agent_account_source, tab?.conversation, tab?.source]);
+  if (!hasExactConversation(tab) || !can(agent, "handoff_by_id")) {
+    return dialog ? <p role="status">{tr("无可用账号")}</p> : null;
+  }
   const targets = handoffTargets(tab, apps);
+  if (!dialog && !targets.length) return null;
+  const ready = dialog || (selection && !selection.running && !selection.missing);
   const chosen = targets.some((account) => account.id === target) ? target : targets[0]?.id || "";
   const move = async () => {
-    if (busy || !chosen) return;
+    const body = handoffRequest(tab, chosen);
+    if (!ready || busy || !body || confirmed !== chosen) return;
     setBusy(true); setError("");
     try {
-      const result = await api("/app-accounts", handoffRequest(tab, chosen));
-      setOpen(false); setConfirmed(false);
+      const result = await api("/app-accounts", body);
+      setOpen(false); setConfirmed("");
       onMoved?.(result);
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   return (
-    <section ref={root} className="session-account session-account--inline" aria-label={tr("会话账号")}>
-      <button type="button" className="session-account-pill" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+    <section ref={root} className={dialog ? "session-account" : "session-account session-account--inline"} aria-label={tr("会话账号")}>
+      {!dialog && <button type="button" className="session-account-pill" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <span className="session-account-name">{tr("用其他账号继续")}</span><ChevronDown size={13} aria-hidden="true" />
-      </button>
-      {open && <div className="session-account-options">
-        <label>{tr("接续账号")}<InlineSelect aria-label={tr("接续账号")} value={chosen} disabled={busy || !targets.length}
-          onValueChange={(value) => { setTarget(value); setConfirmed(false); }}>
+      </button>}
+      {(dialog || open) && <div className="session-account-options">
+        {dialog ? <div className="handoff-summary">
+          <strong>{tab.title || tr("新会话")}</strong>
+          <p>{[agent.title, tab.accountTitle || tab.agent_account_id].filter(Boolean).join(" · ")}</p>
+        </div> : <div className="terminal-handoff-summary">
+          <p>{tr("打开终端时选择的会话")}</p>
+          {selection?.title && <strong>{selection.title}</strong>}
+          <p><bdi>{tab.conversation}</bdi></p>
+          {!selection && !error && <p role="status">{tr("正在读取会话…")}</p>}
+          {selection?.missing && <p role="alert">{tr("原终端正在处理其他任务或会话已变化，请检查原终端。")}</p>}
+          {selection?.running && <p role="status">{tr("会话正在运行")}</p>}
+        </div>}
+        <label>{tr("接续账号")}<InlineSelect aria-label={tr("接续账号")} value={chosen} disabled={!ready || busy || !targets.length}
+          onValueChange={(value) => { setTarget(value); setConfirmed(""); }}>
           {targets.length ? targets.map((account) => <option key={account.id} value={account.id}>{`#${account.number} ${accountTitle(account)}`}</option>)
             : <option value="">{tr("无可用账号")}</option>}
         </InlineSelect></label>
         <p>{tr("在所选账号下打开一个新终端并接着这段对话，原终端和原账号的历史保留不动。")}</p>
-        <label className="check-line"><input type="checkbox" checked={confirmed} disabled={!chosen} onChange={(event) => setConfirmed(event.target.checked)} />{tr("允许将此会话历史交给所选账号")}</label>
-        <button type="button" disabled={busy || !chosen || !confirmed} onClick={move}>{busy ? tr("正在交接…") : tr("用所选账号继续")}</button>
+        <label className="check-line"><input type="checkbox" checked={confirmed === chosen && !!chosen} disabled={!ready || busy || !chosen} onChange={(event) => setConfirmed(event.target.checked ? chosen : "")} />{tr("允许将此会话历史交给所选账号")}</label>
+        <button type="button" className={dialog ? "primary" : undefined} disabled={!ready || busy || !chosen || confirmed !== chosen} onClick={move}>{busy ? tr("正在交接…") : tr("用所选账号继续")}</button>
         {error && <p role="alert">{tr(error)}</p>}
       </div>}
     </section>

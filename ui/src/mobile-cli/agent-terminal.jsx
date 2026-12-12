@@ -5,27 +5,20 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { accessDenied, request } from "./transport.mjs";
-import { agentGroups, decodeOutput, hasAgents, inputPieces, nextPosition, retryDelay, terminalAccount, terminalKeys, terminalPath } from "./agent-terminal.mjs";
+import { agentGroups, decodeOutput, inputPieces, nextPosition, retryDelay, terminalAccount, terminalKeys, terminalPath } from "./agent-terminal.mjs";
 import "./agent-terminal.css";
 import { ConversationRows } from "./agent-conversation.jsx";
 
-// The terminals of the agents besides Claude, on the phone. Claude's
-// conversations reach the phone as structured records; another agent has
-// only its terminal program, so the phone shows that terminal itself. The
-// device link carries no stream: output is read piece by piece, each
-// request waiting at the position the last one ended.
-
-// AgentTerminalRows lists a project's other agents, each under its own
-// name as Claude's conversations are under Claude's: the agent's open
-// terminals (the computer's included), a row that starts a new one and,
-// for an agent that can, a row that continues its last conversation.
-export function AgentTerminalRows({ catalog, project, current, disabled, starting, onOpen, onNew, conversation, onConversation, formatTime }) {
+// The device link carries no stream. Read each terminal in pieces,
+// starting at the position where the last request ended.
+export function AgentTerminalRows({ catalog, project, current, disabled, starting, onOpen, onNew, conversation, onConversation, onAction, formatTime }) {
   const groups = agentGroups(catalog, project);
   if (!groups.length) return null;
   const blocked = disabled || !catalog.ready || starting;
   return <>{groups.map(group => <React.Fragment key={"agent:" + group.id}>
     <li className="agent-group-title"><span role="heading" aria-level="3">{group.title}</span></li>
-    {group.reader && <ConversationRows agent={group.reader} conversations={group.conversations} current={conversation} formatTime={formatTime} onOpen={onConversation} />}
+    {group.reader && <ConversationRows agent={group.reader} conversations={group.conversations} current={conversation} formatTime={formatTime} onOpen={onConversation}
+      workspace={project.path} disabled={disabled} onAction={catalog.management && catalog.ready ? onAction : undefined} />}
     {group.reader?.problem && <li className="tree-empty agent-group-note">{mobileBackendText(group.reader.problem)}</li>}
     {group.terminals.map(terminal => {
       const account = terminalAccount(group.agent || group.owner, terminal);
@@ -51,16 +44,10 @@ export function AgentTerminalRows({ catalog, project, current, disabled, startin
   </React.Fragment>)}</>;
 }
 
-// ClaudeGroupTitle names Claude's own conversations in a project's list
-// once the list holds other agents' too.
-export function ClaudeGroupTitle({ catalog }) {
-  return hasAgents(catalog) ? <li className="agent-group-title"><span role="heading" aria-level="3">{catalog?.conversationAgents?.find(a => a.builtin)?.title || "Claude Code"}</span></li> : null;
-}
-
 export const agentTreeTitle = () => mobileText("Agent 会话");
 
 // NewConversationDialog asks which agent a project's new conversation is
-// with, when there is more than Claude to choose from.
+// with, when there are multiple choices.
 export function NewConversationDialog({ project, choices = [], onCancel, onPick }) {
   const panel = useRef(null);
   useEffect(() => { panel.current.showModal(); }, []);
@@ -68,11 +55,11 @@ export function NewConversationDialog({ project, choices = [], onCancel, onPick 
     onCancel={event => { event.preventDefault(); onCancel(); }}>
     <h2>{mobileText("新建会话")}</h2>
     <p>{choices.length ? mobileText("在 {0} 里和哪个 Agent 开始？", project.name || project.path)
-      : mobileText("没有可新建的会话来源。请检查手机的会话来源和电脑上的 CLI 管理设置。")}</p>
+      : mobileText("没有可新建的会话来源。请检查手机的会话来源和电脑上的会话管理设置。")}</p>
     <ul className="agent-choice-list">
       {choices.map((choice, index) => <li key={choice.key}>
         <button type="button" autoFocus={index === 0} onClick={() => onPick(choice)}>
-          {choice.kind === "claude" ? <Sparkles size={17} /> : choice.kind === "terminal" ? <SquareTerminal size={17} /> : <MessageSquare size={17} />}
+          {choice.kind === "session" ? <Sparkles size={17} /> : choice.kind === "terminal" ? <SquareTerminal size={17} /> : <MessageSquare size={17} />}
           <span>{choice.title}</span>{choice.kind === "terminal" && <small>{mobileText("终端")}</small>}
         </button>
       </li>)}

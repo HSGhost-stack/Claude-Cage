@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/desktopreview"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 )
 
@@ -32,7 +33,7 @@ func TestDesktopInstallHostsRequireReviewedPluginContents(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := desktopAppTarget{plugin: manifest.Name, dir: dir, app: manifest.Contributes.DesktopApps[0], id: desktopAppInstance(manifest.Name, "antigravity")}
-	review := reviewedDesktopApps[target.plugin]
+	review := desktopreview.Builtin()
 	if plan, err := prepareDesktopAppInstall(target, review); err != nil || len(plan.httpsHosts) != 0 || plan.unreviewedPlugin != target.plugin {
 		t.Fatalf("unreviewed plugin with the official name received %+v (%v)", plan, err)
 	}
@@ -40,13 +41,14 @@ func TestDesktopInstallHostsRequireReviewedPluginContents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	review.digests = []string{digest}
+	hosts := []string{"dl.example.org"}
+	review.Grants = append(review.Grants, desktopreview.Grant{Plugin: target.plugin, App: target.app.ID, Digest: digest, Hosts: hosts})
 	// An earlier lookup may have seen a different manifest. The installer must
 	// use the same snapshot as the grant, including arguments and resolver.
 	target.app.Command = []string{"stale-command"}
 	target.app.Source.Resolve = []string{"stale.py"}
 	plan, err := prepareDesktopAppInstall(target, review)
-	if err != nil || !slices.Equal(plan.httpsHosts, review.httpsHosts) || plan.unreviewedPlugin != "" || plan.allowedAPTAppID != "" ||
+	if err != nil || !slices.Equal(plan.httpsHosts, hosts) || plan.unreviewedPlugin != "" || plan.allowedAPTAppID != "" ||
 		strings.Contains(plan.script, "stale-command") || !strings.Contains(plan.script, base64.StdEncoding.EncodeToString([]byte(program))) {
 		t.Fatalf("reviewed snapshot did not supply the script and hosts: %+v (%v)", plan, err)
 	}
@@ -74,10 +76,11 @@ func TestDesktopInstallPlanAllowsOwnAPTSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	review := reviewedDesktopApps[target.plugin]
-	review.digests = []string{digest}
+	review := desktopreview.Builtin()
+	hosts := []string{"persistent.oaistatic.com"}
+	review.Grants = append(review.Grants, desktopreview.Grant{Plugin: target.plugin, App: target.app.ID, Digest: digest, Hosts: hosts})
 	plan, err := prepareDesktopAppInstall(target, review)
-	if err != nil || plan.allowedAPTAppID != target.id || !slices.Equal(plan.httpsHosts, review.httpsHosts) || plan.unreviewedPlugin != "" {
+	if err != nil || plan.allowedAPTAppID != target.id || !slices.Equal(plan.httpsHosts, hosts) || plan.unreviewedPlugin != "" {
 		t.Fatalf("unexpected APT install plan: %+v (%v)", plan, err)
 	}
 }
@@ -106,7 +109,7 @@ func TestDesktopMaintenanceProxyReportsBlockedDestinations(t *testing.T) {
 	}
 	cause := errors.New("exit status 22")
 	err := maintenanceProxyFailure("安装或更新环境软件", cause, p.blockedDestinations(), "codex-app", "curl: (22) The requested URL returned error: 403")
-	if err == nil || !strings.Contains(err.Error(), "未经当前版本 Cage 审核") || !strings.Contains(err.Error(), "persistent.oaistatic.com:443") {
+	if err == nil || !strings.Contains(err.Error(), "与安装审核目录不匹配") || !strings.Contains(err.Error(), "persistent.oaistatic.com:443") {
 		t.Fatalf("unexpected unreviewed failure: %v", err)
 	}
 	err = maintenanceProxyFailure("安装或更新环境软件", cause, p.blockedDestinations(), "", "Tunnel connection failed: 403 Forbidden")
@@ -139,7 +142,13 @@ func TestDesktopMaintenanceProxyChecksOriginPerRequest(t *testing.T) {
 	} {
 		t.Run(tc.plugin+" "+tc.address, func(t *testing.T) {
 			dialed := false
-			p := maintenanceProxy{token: "fixture", ctx: context.Background(), installHTTPSHosts: reviewedDesktopApps[tc.plugin].httpsHosts, dial: func(_ context.Context, _, address string) (net.Conn, error) {
+			var hosts []string
+			for _, g := range desktopreview.Builtin().Grants {
+				if g.Plugin == tc.plugin {
+					hosts = g.Hosts
+				}
+			}
+			p := maintenanceProxy{token: "fixture", ctx: context.Background(), installHTTPSHosts: hosts, dial: func(_ context.Context, _, address string) (net.Conn, error) {
 				dialed = true
 				if address != tc.address {
 					t.Errorf("unexpected address %s", address)

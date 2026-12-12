@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/keepawake"
+	"github.com/kballard/go-shellquote"
 )
 
 func TestAgentAwakeSettingsAndPairing(t *testing.T) {
@@ -145,7 +148,7 @@ func TestAgentAwakeCodexPermissionFromSameLiveTerminal(t *testing.T) {
 	observe("\x1b]7501;state=idle:app=codex:id=startup/hooks\x07", now)
 	manager := terminalManager{sessions: map[string]*terminalSession{"test": session}}
 	key, child := strings.Repeat("1", 32), strings.Repeat("2", 32)
-	binding := awakeTerminalBinding{TerminalID: session.programStatus.id, TaskID: key, ProcessAge: 700, Unknown: true}
+	binding := awakeTerminalBinding{App: "codex", TerminalID: session.programStatus.id, TaskID: key, ProcessAge: 700, Unknown: true}
 	snapshot := func(b awakeTerminalBinding) keepawake.Snapshot {
 		s := keepawake.Snapshot{Tasks: []keepawake.Task{{ID: key, State: "running"}, {ID: child, State: "running"}}}
 		manager.applyAwakeTerminals(&s, []awakeTerminalBinding{b}, now)
@@ -189,7 +192,7 @@ func TestAgentAwakeCodexRelaunchInSameTerminal(t *testing.T) {
 			manager := terminalManager{sessions: map[string]*terminalSession{"tab": session}}
 			report := []byte("\x1b]7501;app=codex:" + tc.status + "\x07")
 			session.programStatus.observe(report, now.Add(-20*time.Minute))
-			binding := awakeTerminalBinding{TerminalID: session.programStatus.id, TaskID: strings.Repeat("b", 32), ProcessAge: 5, Unknown: true}
+			binding := awakeTerminalBinding{App: "codex", TerminalID: session.programStatus.id, TaskID: strings.Repeat("b", 32), ProcessAge: 5, Unknown: true}
 			snapshot := func(at time.Time) keepawake.Snapshot {
 				snap := keepawake.Snapshot{Tasks: []keepawake.Task{}}
 				manager.applyAwakeTerminals(&snap, []awakeTerminalBinding{binding}, at)
@@ -236,5 +239,73 @@ func TestAgentAwakeBelongsToLocalDesktop(t *testing.T) {
 	d.mu.Unlock()
 	if w := desktopRequestForTest(gateway, "POST", path, []byte(input)); w.Code != 403 || local.commands.Load() != 1 {
 		t.Fatal("remote selection reached workload power policy", w.Code)
+	}
+}
+
+func TestAgentAwakeDeclaredTerminal(t *testing.T) {
+	now := time.Now()
+	session := newTerminalSession(nil)
+	session.agent = "reader"
+	session.programStatus.id = strings.Repeat("d", 32)
+	manager := terminalManager{sessions: map[string]*terminalSession{"tab": session}}
+	binding := awakeTerminalBinding{TerminalID: session.programStatus.id, TaskID: strings.Repeat("e", 32), ProcessAge: 60}
+	check := func(want string) {
+		t.Helper()
+		if manager.hasAgentReport() != (want != "") {
+			t.Fatalf("unexpected generic observation for %q", want)
+		}
+		snap := keepawake.Snapshot{}
+		manager.applyAwakeTerminals(&snap, []awakeTerminalBinding{binding}, now)
+		if snap.Unknown || (want == "" && len(snap.Tasks) != 0) || (want != "" && (len(snap.Tasks) != 1 || snap.Tasks[0].State != want)) {
+			t.Fatalf("wanted %q, got %+v", want, snap)
+		}
+	}
+	emit := func(fields string) {
+		session.programStatus.observe([]byte("\x1b]7501;"+fields+"\x07"), now)
+	}
+	check("")
+	emit("app=other:state=working")
+	check("")
+	emit("app=reader:state=working")
+	check("running")
+	emit("app=reader:id=tool:state=done")
+	check("running")
+	emit("app=reader:state=blocked:kind=permission")
+	emit("app=other:state=done")
+	check("approval")
+	emit("app=reader:state=done")
+	check("")
+	emit("app=reader:state=working")
+	emit("app=reader:state=clear")
+	check("")
+	emit("app=reader:state=working")
+	session.closed = true
+	check("")
+}
+
+func TestAgentAwakeTerminalOwnerScript(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux guest script")
+	}
+	home := t.TempDir()
+	for _, keep := range []bool{false, true} {
+		command := []string{"/bin/bash", "-c", `[[ $WORKBENCH_AGENT_PID == "$BASHPID" && $TERM_SESSION_ID == sample ]] && echo owner`}
+		script := agentTerminalScript(pluginApp{}, home, home, command, nil, agentScriptOptions{statusID: "sample", keepShell: keep})
+		// Run the actual launch body without sourcing a login profile. Stand
+		// in for the interactive shell with a check that the marker has gone.
+		parts, err := shellquote.Split(script)
+		if err != nil || len(parts) != 4 {
+			t.Fatal(script, err)
+		}
+		body := strings.Replace(parts[3], "/bin/bash -i", `/bin/bash -c '[[ ! -v WORKBENCH_AGENT_PID ]] && echo clean'`, 1)
+		cmd := exec.Command("/bin/bash", "-c", body)
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		want := "owner\n"
+		if keep {
+			want += "clean\n"
+		}
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != want {
+			t.Fatalf("keep=%v: %q, %v", keep, out, err)
+		}
 	}
 }

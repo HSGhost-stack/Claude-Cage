@@ -1,4 +1,4 @@
-/* The phone's terminal of an agent besides Claude: the screen, then a row
+/* An agent terminal on the phone: the screen, then a row
    of the keys a phone's keyboard lacks. */
 .agent-terminal { display: flex; flex-direction: column; flex: 1; min-height: 0; background: #15171c; }
 .agent-terminal-note { margin: 0; padding: 6px 12px; font-size: 13px; color: #c9ccd6; background: #20232b; }

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Monitor, PanelLeftOpen, Pencil, Plus, Power, RefreshCw, SlidersHorizontal, TerminalSquare, UsersRound } from "lucide-react";
+import { nativeProvider } from "./native-session-adapter.mjs";
 import { api, nativeAvailable } from "./api";
 import { InlineSelect } from "./inline-select";
 import { DesktopAccountLabel, DesktopPane, DesktopRowAction } from "./account-desktops";
@@ -16,7 +17,7 @@ import { resetDisplaySizeWarning } from "./display-size-warnings.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
-import { accountTitle, appAccountDesktopPath, appDesktopGroups, commandLine, moved, pluginApps, refreshDue, windowRows } from "./app-accounts-state.mjs";
+import { accountTitle, appAccountActions, appAccountDesktopPath, appDesktopGroups, commandLine, moved, pluginApps, refreshDue, windowRows } from "./app-accounts-state.mjs";
 import "./claude-accounts.css";
 import "./app-accounts.css";
 
@@ -310,7 +311,7 @@ function DetectedCard({ app, view, busy, perform, change, onOpen }) {
 // AccountCard is one account of a plugin app, made of the same parts as a
 // Claude account's card (account-card.jsx): what differs is only what the
 // app has, its window or terminal program and its readings.
-function AccountCard({ app, access, account, index, total, busy, perform, change, proxySources, onDesktop, onTerminal, onDelete }) {
+function AccountCard({ app, access, actions, account, index, total, busy, perform, change, proxySources, onDesktop, onTerminal, onDelete }) {
   const tr = useTranslation();
   const [configOpen, setConfigOpen] = useState(false);
   const title = accountTitle(account);
@@ -319,7 +320,8 @@ function AccountCard({ app, access, account, index, total, busy, perform, change
   const egress = Boolean(app.egress) && !fromDefault;
   const accountLaunch = Boolean(app.desktop) && !fromDefault;
   const nodeName = useNodeName(proxySources, account.proxy_node_id);
-  const marked = Boolean((egress && nodeName) || account.handoff_group || (accountLaunch && account.launch_args?.length));
+  const group = actions.autoSwitch ? account.handoff_group : "";
+  const marked = Boolean((egress && nodeName) || group || (accountLaunch && account.launch_args?.length));
   const update = (fields) => perform(() => change({ app: app.app, action: "update", id: account.id, ...fields }));
   // saving reports whether the change went through, so a form closes only then.
   const saving = (fields) => perform(async () => { await change({ app: app.app, action: "update", id: account.id, ...fields }); return true; }).then((ok) => ok === true);
@@ -348,14 +350,14 @@ function AccountCard({ app, access, account, index, total, busy, perform, change
       />
       <AccountCommand command={app.command && account.name ? commandLine(app, account.name) : ""} />
       <Readings account={account} />
-      {!configOpen && <AccountConfigChips nodeName={egress ? nodeName : ""} group={account.handoff_group} launchArgs={accountLaunch ? account.launch_args : null} onOpen={() => setConfigOpen(true)} />}
+      {!configOpen && <AccountConfigChips nodeName={egress ? nodeName : ""} group={group} launchArgs={accountLaunch ? account.launch_args : null} onOpen={() => setConfigOpen(true)} />}
       {configOpen && (
         <div className="claude-profile-config">
           <AccountDetails number={account.number} id={account.id} email={account.email} emailLabel={tr("{0} 邮箱", app.title)} />
           <AccountNameForm name={account.name} busy={busy} onSave={(name) => saving({ name })} />
           {egress && <AccountEgressSelect proxySources={proxySources} nodeId={account.proxy_node_id} displayName={title} busy={busy}
             onChange={(node) => update({ proxy_node_id: node })} />}
-          <AccountGroupForm group={account.handoff_group} displayName={title} busy={busy} maxLength={40} onSave={(group) => update({ handoff_group: group })} />
+          {actions.autoSwitch && <AccountGroupForm group={group} displayName={title} busy={busy} maxLength={40} onSave={(value) => update({ handoff_group: value })} />}
           {accountLaunch && (
             <DesktopLaunchArgsForm
               args={account.launch_args || []}
@@ -372,7 +374,7 @@ function AccountCard({ app, access, account, index, total, busy, perform, change
       <div className="claude-profile-actions">
         {fromDefault && <span className="claude-profile-source">{app.desktop ? tr("应用默认窗口，用它自己的登录") : tr("普通终端账号")}</span>}
         {app.desktop && <button className="quiet-button" disabled={busy || !!app.problem || !(account.desktop_running ? access.view : access.start)} onClick={() => onDesktop(account)}><Monitor size={14} />{account.desktop_running ? tr("切换到窗口") : tr("打开应用")}</button>}
-        {app.cli && <button className="quiet-button" disabled={busy || !!app.problem} onClick={() => onTerminal(account)}><TerminalSquare size={14} />{tr("打开终端")}</button>}
+        {actions.terminal && <button className="quiet-button" disabled={busy || !!app.problem} onClick={() => onTerminal(account)}><TerminalSquare size={14} />{tr("打开终端")}</button>}
         <AccountConfigToggle open={configOpen} marked={marked} onToggle={() => setConfigOpen(!configOpen)} />
         <button className="icon-button" disabled={busy || !!app.problem} aria-label={tr("刷新")} title={tr("刷新")}
           onClick={() => perform(() => change({ app: app.app, action: "refresh", id: account.id }))}><RefreshCw size={14} /></button>
@@ -526,7 +528,7 @@ export function AppAccountWindow({ app, account, titleId, sidebarCollapsed = fal
   );
 }
 
-export function AppAccountsPanel({ appId, store, status, running, proxySources = [], onConfirm, onTerminal, onDesktop, onDefaultDesktop, visible = true }) {
+export function AppAccountsPanel({ appId, registry, store, status, running, proxySources = [], onConfirm, onTerminal, onDesktop, onDefaultDesktop, visible = true }) {
   const tr = useTranslation();
   const app = (store.apps || []).find((entry) => entry.app === appId);
   const [busy, setBusy] = useState(false);
@@ -563,6 +565,7 @@ export function AppAccountsPanel({ appId, store, status, running, proxySources =
   useEffect(() => { setNotice(""); setActionError(""); }, [appId]);
   if (!app) return <p role="status">{store.apps === null ? tr("正在读取账号…") : tr("没有这个应用，或提供它的插件没有启用")}</p>;
   const accounts = app.accounts || [];
+  const actions = appAccountActions(app, registry);
   const access = desktopAvailability(status, app.desktop_plugin, app.desktop_app_id);
   const problem = problemText(app, tr);
   const add = () => perform(async () => {
@@ -612,13 +615,15 @@ export function AppAccountsPanel({ appId, store, status, running, proxySources =
             <label>{tr("新会话分配")}<InlineSelect inline aria-label={tr("新会话分配")} value={scheduling.mode} disabled={busy} onValueChange={(mode) => setScheduling({ mode })}>
               <option value="balanced">{tr("均衡分配")}</option><option value="sequential">{tr("按列表顺序优先")}</option>
             </InlineSelect></label>
-            <label>{tr("新会话切换授权")}<InlineSelect inline aria-label={tr("新会话切换授权")} value={scheduling.switch_policy} disabled={busy} onValueChange={(switch_policy) => setScheduling({ switch_policy })}>
+            {actions.autoSwitch && <label>{tr("新会话切换授权")}<InlineSelect inline aria-label={tr("新会话切换授权")} value={scheduling.switch_policy} disabled={busy} onValueChange={(switch_policy) => setScheduling({ switch_policy })}>
               <option value="ask">{tr("每次询问")}</option><option value="allow">{tr("额度耗尽后自动接续")}</option><option value="wait">{tr("始终等待原账号")}</option>
-            </InlineSelect></label>
+            </InlineSelect></label>}
           </div>
-          <label className="app-account-toggle"><input type="checkbox" checked={Boolean(scheduling.close_exhausted)} disabled={busy}
-            onChange={(e) => setScheduling({ close_exhausted: e.target.checked })} />{tr("接续后关闭额度用完的账号窗口")}</label>
-          <p className="claude-order-hint">{tr("只在额度读数确认用完时接续；旧读数、服务繁忙和其他错误都不会切换。")}</p>
+          {actions.autoSwitch && <>
+            <label className="app-account-toggle"><input type="checkbox" checked={Boolean(scheduling.close_exhausted)} disabled={busy}
+              onChange={(e) => setScheduling({ close_exhausted: e.target.checked })} />{tr("接续后关闭额度用完的账号窗口")}</label>
+            <p className="claude-order-hint">{tr("只在额度读数确认用完时接续；旧读数、服务繁忙和其他错误都不会切换。")}</p>
+          </>}
           {app.desktop_plugin && app.desktop_app_id && (
             <div className="app-accounts-launch-args">
               <DesktopLaunchArgsForm
@@ -644,14 +649,16 @@ export function AppAccountsPanel({ appId, store, status, running, proxySources =
       {app.unknown_fields?.length > 0 && <p className="claude-profile-note" role="status">{tr("这个应用的账号文件里有本版本无法识别的内容（{0}），已原样保留，未作修改。", app.unknown_fields.join(", "))}</p>}
       {notice && <p className="claude-profile-note" role="status">{notice}</p>}
       {!running && <p className="claude-profile-note">{tr("启动 Cage 环境后可添加和打开账号。")}</p>}
-      {lastSwitch && <p className="claude-profile-note" role="status">{tr("最近一次自动接续：{0} → {1}（{2}）", named(lastSwitch.from), named(lastSwitch.to), timeLabel(lastSwitch.at))}</p>}
+      {lastSwitch && <p className="claude-profile-note" role="status">{lastSwitch.reason === "manual"
+        ? tr("最近一次手动接续：{0} → {1}（{2}）", named(lastSwitch.from), named(lastSwitch.to), timeLabel(lastSwitch.at))
+        : tr("最近一次自动接续：{0} → {1}（{2}）", named(lastSwitch.from), named(lastSwitch.to), timeLabel(lastSwitch.at))}</p>}
       {app.command && <p className="claude-profile-note">{tr("终端命令")}: <code>{commandLine(app, `<${tr("账号名称")}>`)}</code>
-        {app.command_shadowed && <> {tr("同名的 Claude 账号优先，所以这里要加 --app。")}</>}</p>}
+        {app.command_shadowed && <> {tr("同名的 {0} 账号优先，所以这里要加 --app。", nativeProvider(registry?.agents).title)}</>}</p>}
       <div className="claude-profile-list" role="region" aria-label={tr("账号列表")} tabIndex={0}>
         {detected && <DetectedCard app={app} view={app.default} busy={busy} perform={perform} change={store.change} onOpen={openDefault} />}
         {accounts.length === 0 && !detected && <div className="claude-profile-empty"><p>{tr("尚未添加账号")}</p><small>{tr("每个账号用自己的窗口和目录，应用默认窗口的登录不受影响。")}</small></div>}
         {accounts.map((account, index) => (
-          <AccountCard key={account.id} access={access} app={app} account={account} index={index} total={accounts.length} busy={busy} perform={perform} change={store.change} proxySources={proxySources}
+          <AccountCard key={account.id} access={access} actions={actions} app={app} account={account} index={index} total={accounts.length} busy={busy} perform={perform} change={store.change} proxySources={proxySources}
             onDesktop={(a) => a.source === "default" ? openDefault?.() : onDesktop?.(app.app, a.id)} onTerminal={openTerminal} onDelete={remove} />
         ))}
       </div>

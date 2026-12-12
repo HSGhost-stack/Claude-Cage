@@ -14,8 +14,8 @@ func linuxLoginPreferences(reuse bool) string {
 	return "if test -f /etc/workbench/login-browser-mode; then sudo unlink /etc/workbench/login-browser-mode || exit 1; fi"
 }
 
-func (s *Server) syncLoginPreferences(ctx context.Context, reuse bool) error {
-	script := linuxLoginPreferences(reuse)
+func (s *Server) syncLoginPreferences(ctx context.Context, prefs Preferences) error {
+	script := linuxLoginPreferences(prefs.ReuseClaudeLogin) + "\n" + s.linuxAgentLoginPreferences(prefs.AgentPreferences)
 	if _, err := s.guest(ctx, script); err != nil {
 		return errors.New("未能将登录浏览器设置同步到环境，请重新连接后重试")
 	}

@@ -31,11 +31,23 @@ type mobileUIFixture struct {
 
 func mobileUIRelease(t *testing.T, key *ecdsa.PrivateKey, release, minimum string) mobileUIFixture {
 	t.Helper()
-	list := mobilelink.UIManifest{Version: 1, PluginVersion: release, MinCage: minimum}
+	return signedUIRelease(t, key, release, minimum, "")
+}
+
+func signedUIRelease(t *testing.T, key *ecdsa.PrivateKey, release, minimum, target string) mobileUIFixture {
+	t.Helper()
+	list := mobilelink.UIManifest{Version: 1, Target: target, App: "0.2.14", PluginVersion: release, MinCage: minimum}
+	entry := "mobile.html"
+	if target == "desktop" {
+		entry = "index.html"
+	}
 	var b bytes.Buffer
 	w := gzip.NewWriter(&b)
-	for _, name := range []string{"mobile.html", "assets/app.js"} {
+	for _, name := range []string{entry, "assets/app.js"} {
 		body := []byte(name + release)
+		if name == "index.html" {
+			body = []byte(`<head><script src="/desktop-ui/` + release + `/assets/app.js"></script></head>`)
+		}
 		sum := sha256.Sum256(body)
 		list.Files = append(list.Files, mobilelink.UIFile{Path: name, Size: int64(len(body)), SHA256: hex.EncodeToString(sum[:])})
 		if _, err := w.Write(body); err != nil {
@@ -60,11 +72,11 @@ func mobileUIRelease(t *testing.T, key *ecdsa.PrivateKey, release, minimum strin
 	}
 }
 
-func testMobileUIFeed(t *testing.T, key *ecdsa.PrivateKey, handler http.HandlerFunc) mobileUIFeedClient {
+func testMobileUIFeed(t *testing.T, key *ecdsa.PrivateKey, handler http.HandlerFunc) workbenchUIFeedClient {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	return mobileUIFeedClient{
+	return workbenchUIFeedClient{
 		base: server.URL + "/", host: "0.2.14", bundled: "1.0.0", cache: filepath.Join(t.TempDir(), "workbench.pack"),
 		client: server.Client(),
 		verify: func(raw, sig []byte) error {
@@ -191,7 +203,7 @@ func TestMobileUIPluginSlowFeedAndConcurrentPhones(t *testing.T) {
 		}
 		_, _ = w.Write(release.payload)
 	})
-	var u mobileUIUpdates
+	var u workbenchUIUpdates
 	early := u.selectPlugin(t.Context(), t.Context(), feed, time.Millisecond)
 	close(allow)
 	if early != nil {
@@ -233,7 +245,7 @@ func TestMobileUIPluginRoutesPinFilesPerPhone(t *testing.T) {
 		return w.Body.String()
 	}
 	get("first", "manifest")
-	u.current = &mobileUIPlugin{mobileUICandidate: mobileUICandidate{reply: mobilelink.UIManifestReply{Manifest: "updated"}}, files: map[string][]byte{"mobile.html": []byte("plugin")}}
+	u.current = &workbenchUIPlugin{workbenchUICandidate: workbenchUICandidate{reply: mobilelink.UIManifestReply{Manifest: "updated"}}, files: map[string][]byte{"mobile.html": []byte("plugin")}}
 	var reply mobilelink.UIManifestReply
 	if json.Unmarshal([]byte(get("second", "manifest")), &reply) != nil || reply.Manifest != "updated" {
 		t.Fatal("wrong manifest")

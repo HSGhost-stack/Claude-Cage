@@ -126,6 +126,14 @@ func run() int {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case egress.HelperCommand:
+			// The installer runs setup as the installing user. Only the existing
+			// backend helper may elevate, after reading that user's settings.
+			if len(os.Args) == 3 && os.Args[2] == "setup" {
+				if err := workbench.SetupWindowsEgress(os.Getenv(cage.ConfigEnv)); err != nil {
+					return fail(err)
+				}
+				return 0
+			}
 			return egress.HelperMain(os.Args[2:])
 		case egress.CanaryCommand:
 			return egress.CanaryMain(os.Args[2:])

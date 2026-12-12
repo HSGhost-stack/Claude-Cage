@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ChevronDown, CircleAlert, LoaderCircle, MessageSquare, Monitor, Plus, SquareTerminal } from "lucide-react";
+import { ChevronDown, CircleAlert, LoaderCircle, MessageSquare, Monitor, Pin, Plus, SquareTerminal } from "lucide-react";
 import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
 import { startSessionPolling } from "./cli-session-state.mjs";
 import { previewSessionRows, SESSION_PREVIEW_LIMIT } from "./session-order.mjs";
 import { chatChoices, chatKey, projectGroupsBySource } from "./project-agents.mjs";
+import { SessionRowActions } from "./workspace-tabs";
 import "./project-agents.css";
 
 const read = (path, signal) => api(path, undefined, undefined, {}, { signal });
@@ -22,13 +23,18 @@ export function useProjectAgents(scope, active, registry) {
   useEffect(() => {
     if (!active) return;
     return startSessionPolling(signal => read("/conversation-agents", signal), {
-      onResult: value => setCatalog({ scope, readers: value.agents || [] }),
+      onResult: value => setCatalog({ scope, management: value.management, readers: value.agents || [] }),
       onError: error => setCatalog({ scope, readers: [], error: error.message }),
     }, { interval: 30000 });
   }, [scope, active, revision]);
+  useEffect(() => {
+    const refresh = () => setRevision(value => value + 1);
+    window.addEventListener("cage-cli-sessions-changed", refresh);
+    return () => window.removeEventListener("cage-cli-sessions-changed", refresh);
+  }, []);
   const readers = catalog?.scope === scope ? catalog.readers : [];
   return {
-    scope, active, revision, readers, error: catalog?.scope === scope ? catalog.error : "",
+    scope, active, revision, readers, management: catalog?.scope === scope && catalog.management, error: catalog?.scope === scope ? catalog.error : "",
     refresh: () => setRevision(value => value + 1),
     target: chat?.scope === scope ? chat.target : null,
     setTarget: target => setChat({ scope, target }), drafts: drafts.current,
@@ -37,9 +43,7 @@ export function useProjectAgents(scope, active, registry) {
   };
 }
 
-// A separate panel for each source keeps plugin history out of Claude's
-// pin/archive/rename actions. Live terminals retain their original controls.
-function ProjectSource({ group, active, current, busy, onOpen, renderTabs }) {
+function ProjectSource({ group, active, current, busy, model, renderTabs }) {
   const tr = useTranslation();
   const [all, setAll] = useState(false);
   const Icon = group.kind === "desktop" ? Monitor : SquareTerminal;
@@ -56,11 +60,24 @@ function ProjectSource({ group, active, current, busy, onOpen, renderTabs }) {
       const key = chatKey(chat);
       const label = chat.account_title || (chat.account === "default" ? tr("默认账号") : chat.account);
       const title = chat.title || tr("新会话");
-      return <button type="button" key={key} className="project-chat-link" onClick={() => onOpen(chat)}
-        aria-current={current === key ? "page" : undefined} disabled={busy} title={[title, label].filter(Boolean).join(" · ")}>
-        {chat.running ? <LoaderCircle className="spin" size={14} aria-label={tr("正在运行")} /> : <MessageSquare size={14} />}
-        <span>{title}</span><small>{label}</small>
-      </button>;
+      const handoff = model.handoff(chat);
+      return <div key={key} className={"sidebar-tab" + (current === key ? " active" : "")}>
+        <button type="button" className="project-chat-link sidebar-session" onClick={() => model.onOpen(chat)}
+          aria-keyshortcuts={model.management ? "F2" : undefined} onKeyDown={event => {
+            if (model.management && event.key === "F2" && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+              event.preventDefault();
+              model.rename(chat);
+            }
+          }}
+          aria-current={current === key ? "page" : undefined} disabled={busy} title={[title, label].filter(Boolean).join(" · ")}>
+          {chat.running ? <LoaderCircle className="spin" size={14} aria-label={tr("正在运行")} /> : <MessageSquare size={14} />}
+          <span>{title}</span><small>{label}</small>
+          {chat.pinned && <Pin size={11} className="tab-pin" aria-label={tr("已置顶")} />}
+        </button>
+        {model.management && <SessionRowActions title={title} pinned={chat.pinned} busy={busy} running={chat.running}
+          onAccount={handoff ? () => model.onAccount(handoff) : null}
+          onPin={() => model.pin(chat)} onRename={() => model.rename(chat)} archive onClose={anchor => model.archive(chat, anchor)} />}
+      </div>;
     })}</div>}
     {extra && <button className="project-session-toggle" aria-expanded={all} onClick={() => setAll(value => !value)}>
       {all ? tr("收起显示") : tr("展开显示")}</button>}
@@ -73,7 +90,7 @@ export function ProjectSources({ workspace, expanded, rows, sessions, model, act
   const [retry, setRetry] = useState(0);
   const marker = useRef(null);
   const [nearby, setNearby] = useState(typeof IntersectionObserver === "undefined");
-  const { scope, active: visible, readers, revision, agents, current, onOpen } = model;
+  const { scope, active: visible, readers, revision, agents, current } = model;
   const available = JSON.stringify(readers.filter(reader => !reader.builtin && !reader.problem).map(reader => reader.id));
   // Projects start expanded. Only ask each plugin about folders that are
   // near the viewport, including a folder with no local terminal rows yet.
@@ -93,12 +110,12 @@ export function ProjectSources({ workspace, expanded, rows, sessions, model, act
     }, { interval: 15000 });
   }, [scope, workspace, revision, expanded, nearby, visible, available, retry]);
   const result = reply?.scope === scope && reply.workspace === workspace && available !== "[]" ? reply : null;
-  const groups = projectGroupsBySource(rows, sessions, readers, agents, result?.conversations);
+  const groups = projectGroupsBySource(rows, sessions, readers, agents, result?.conversations, model.hidden);
   const errors = result?.error || result?.problems?.map(problem => problem.agent + " · " + problem.message).join("\n");
   return <>
     <span ref={marker} hidden />
     {groups.map(group => <ProjectSource key={group.key} group={group} active={active} current={current}
-      busy={busy} onOpen={onOpen} renderTabs={renderTabs} />)}
+      busy={busy} model={model} renderTabs={renderTabs} />)}
     {errors && <button type="button" className="project-reader-error" title={errors} onClick={() => setRetry(value => value + 1)}>
       <CircleAlert size={13} />{tr("部分会话读取失败，点此重试")}</button>}
   </>;

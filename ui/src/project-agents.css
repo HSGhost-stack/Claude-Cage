@@ -16,7 +16,14 @@
 .project-chat-link svg, .project-source h4 svg, .project-reader-error svg { flex: none; color: var(--muted); }
 .project-chat-link span { flex: 1; }
 .project-chat-link small { color: var(--muted); max-width: 36%; font-size: 11px; }
-.project-chat-link[aria-current="page"], .project-chat-link:hover, .project-reader-error:hover {
+.sidebar-tab:has(.project-chat-link):has(.terminal-row-actions):is(:hover, :focus-within) .project-chat-link {
+  padding-inline-end: 88px;
+}
+.sidebar-tab:has(.terminal-row-actions > :nth-child(4)):is(:hover, :focus-within) .project-chat-link {
+  padding-inline-end: 112px;
+}
+.sidebar-tab:is(:hover, :focus-within):has(.terminal-row-actions) .project-chat-link :is(small, .tab-pin) { display: none; }
+.project-reader-error:hover {
   background: var(--hover); color: var(--strong);
 }
 .project-chat-link[aria-current="page"] { font-weight: 600; }

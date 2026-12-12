@@ -48,18 +48,22 @@ import { accountTitle, appAccountDesktopPath, appDesktopGroups } from "./app-acc
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
 import { SessionAccount } from "./session-account";
 import { TerminalMenu } from "./terminal-menu";
+import { useSessionVisibility } from "./session-visibility.jsx";
 import { useProjectAgents } from "./project-agents.jsx";
 import { ProjectChat } from "./project-chat.jsx";
-import { chatKey, defaultLaunch } from "./project-agents.mjs";
+import { conversationPath } from "./mobile-cli/agent-conversations.mjs";
+import { chatKey, defaultLaunch, desktopChoices, historyHandoff } from "./project-agents.mjs";
 import { AgentHandoff, useAgents } from "./agents.jsx";
-import { agentTabAccount, agentTerminalRequest, agentTitle, isAgentTab, withAgentLabels } from "./agents.mjs";
+import { usesDefaultAgentCommand } from "./agent-preferences.mjs";
+import { loginTerminal, nativeChat, nativeProvider, nativeTerminalRequest, terminalIdentity } from "./native-session-adapter.mjs";
+import { agentTerminalRequest, terminalPresentation, isAgentTab, withAgentLabels } from "./agents.mjs";
 import { TERMINAL_LIMIT, liveTerminalCount } from "./session-order.mjs";
 import { InitializationGate } from "./initialization";
 import { EnvironmentStorage } from "./environment-storage";
 import { ProjectRecovery } from "./project-recovery";
 import { DesktopPanes, useAccountDesktops } from "./account-desktops";
+import { desktopUpdatePrompt, nativeDesktopPath } from "./environment-desktops.mjs";
 import {
-  CLAUDE_DESKTOP_UPDATE_CONFIRM,
   claudeDesktopUpdateEventAction,
   desktopTitle,
   fallbackDesktopInstance,
@@ -406,6 +410,17 @@ function App() {
   const clientConnectionId = currentClient.connection_id || "local";
   const projectAgents = useProjectAgents(JSON.stringify([clientConnectionId, layoutScope]),
     running && windowVisible && !storageRecovery, agents);
+  const builtinAgent = agents.agents?.find(item => item.builtin);
+  const provider = nativeProvider(agents.agents, projectAgents.readers);
+  const builtinDesktop = claudeComponentShown(claudeComponents, "claude-desktop") &&
+    (!agents.agents || builtinAgent?.capabilities?.includes("desktop"));
+  const builtinAccounts = claudeComponentShown(claudeComponents, "claude-accounts") &&
+    (!agents.agents || builtinAgent?.accounts || builtinAgent?.capabilities?.includes("accounts"));
+  const desktopLabel = provider.desktop_title || provider.title + " Desktop";
+  const sessionApps = [...(appAccounts.plugins || []), ...(builtinAgent && claudeProfiles.accounts ? [
+    { app: builtinAgent.id, title: builtinAgent.title, accounts: claudeProfiles.accounts }] : [])];
+  const removedDesktop = !claudeComponents.components ? undefined : !builtinDesktop && builtinAgent ? builtinAgent.id : null;
+  const sessionVisibility = useSessionVisibility(status, agents, removedDesktop, sessionApps);
   const projectChat = managementPage === "project-chat" ? projectAgents.target : null;
   const [launchingDefault, setLaunchingDefault] = useState(false);
   useEffect(() => {
@@ -470,7 +485,7 @@ function App() {
       void claudeProfiles.load();
     }
   }, [terminalAccounts, claudeProfiles.load]);
-  const finishedLogins = tabs.filter((tab) => tab.terminalKind === "claude-login" && tab.closed).map((tab) => tab.id).sort().join(",");
+  const finishedLogins = tabs.filter((tab) => loginTerminal(tab) && tab.closed).map((tab) => tab.id).sort().join(",");
   useEffect(() => {
     if (finishedLogins) claudeProfiles.load();
   }, [finishedLogins, claudeProfiles.load]);
@@ -588,7 +603,7 @@ function App() {
   const shownAppDesktop = shownAppDesktopApp?.accounts?.find((account) => account.id === appDesktop?.id);
   const stopDefaultDesktop = async (entry, anchor = null) => {
     if (!(await confirm({
-      title: entry?.label ? tr("关闭 {0}？", desktopTitle(entry)) : "关闭 Claude Desktop？",
+      title: tr("关闭 {0}？", entry?.label ? desktopTitle(entry) : desktopLabel),
       body: "请先保存应用内的工作。浏览器和 Cage 终端会继续运行。",
       confirm: "关闭应用",
       anchor,
@@ -916,7 +931,9 @@ function App() {
     setHome(false);
     setDesktopOpen(true);
   };
+  const desktopOptions = desktopChoices(agents.agents, desktopAppPages, appAccounts.apps, builtinDesktop);
   const openChatWindow = target => {
+    setTerminalChoice(null);
     if (target.builtin) return openClaudeWindow(target.account);
     if (target.account !== "default") return openAppDesktop(target.agent, target.account);
     const agent = agents.agents?.find(item => item.id === target.agent);
@@ -927,14 +944,14 @@ function App() {
       openPluginView(page);
     } else notify(tr("未找到对应的桌面程序，请检查插件是否已启用。"));
   };
-  const usesOfficialCLI = (settings?.claude_terminal_command?.trim() || "claude") === "claude";
-  const claudeEnabled = !agents.cli?.disabled?.includes("claude");
+  const usesOfficialCLI = usesDefaultAgentCommand(builtinAgent, settings);
+  const builtinEnabled = !!builtinAgent?.terminal && !builtinAgent.problem && !agents.cli?.disabled?.includes(builtinAgent.id);
   const quick = defaultLaunch(agents, claudeProfiles, appAccounts.apps, usesOfficialCLI);
   const atTerminalLimit = liveTerminalCount(tabs) + (enrollmentID ? 1 : 0) >= TERMINAL_LIMIT;
   const startDefault = async (path, anchor) => {
     if (launchingDefault) return;
     if (!quick || atTerminalLimit) {
-      const empty = !claudeEnabled && !agents.terminal.length && !projectAgents.choices.length;
+      const empty = !builtinEnabled && !agents.terminal.length && !projectAgents.choices.length && !desktopOptions.length;
       const fallback = empty ? tr("没有可新建的 Agent 会话，请在设置中启用 CLI 或安装插件。")
         : !quick && agents.cli?.default ? tr("默认 CLI 暂不可用，请选择其他来源或账号。") : "";
       setTerminalChoice({ path, anchor, fallback });
@@ -949,15 +966,13 @@ function App() {
   };
   const createTerminal = async (path, kind, accountId, autoHandoff, split, agentOptions) => {
     setTerminalChoice(null);
-    const result = await api("/terminals", agentOptions ? agentTerminalRequest(path, agentOptions) : {
-      workspace: path, kind,
-      ...(accountId && { claude_account_id: accountId }),
-      ...(autoHandoff !== undefined && { auto_handoff: autoHandoff }),
-    });
+    const result = await api("/terminals", agentOptions ? agentTerminalRequest(path, agentOptions)
+      : nativeTerminalRequest(path, kind, accountId, autoHandoff));
     showTerminal(result, split);
     sessionsChanged();
-    if (kind === "claude" && result.claude_account_id &&
-        !claudeProfiles.accounts?.some((profile) => profile.id === result.claude_account_id)) {
+    const identity = terminalIdentity(result, provider);
+    if (identity?.id === provider.id && identity.account &&
+        !claudeProfiles.accounts?.some(profile => profile.id === identity.account)) {
       claudeProfiles.load();
     }
   };
@@ -1039,6 +1054,18 @@ function App() {
       }
     }
   };
+  const updateConversation = async (chat, action, patch = {}) => {
+    await api(conversationPath(chat) + "/" + action, { workspace: chat.workspace, source: chat.source, ...patch });
+    if (projectChat && chatKey(projectChat) === chatKey(chat)) {
+      if (action === "archive") projectAgents.setTarget(null);
+      else projectAgents.setTarget({ ...projectChat, ...patch });
+    }
+    projectAgents.refresh();
+  };
+  const archiveConversation = (chat, anchor) => confirm({
+    title: "归档这段会话？", body: "归档后可在设置中的已归档会话恢复。原始记录会保留。",
+    confirm: "归档会话", pendingLabel: "正在归档…", anchor, submit: () => updateConversation(chat, "archive"),
+  });
   const archiveSession = async (session, anchor) => {
     await confirm({title:"归档这段会话？", body:"归档会关闭关联终端。历史将保留，可从设置中的已归档会话恢复。", confirm:"归档会话", pendingLabel:"正在归档…", anchor,
       submit: async () => {
@@ -1061,10 +1088,10 @@ function App() {
       ? event.currentTarget : terminalTrigger.current);
   const terminalMenuAt = (location) => terminalChoice?.anchor?.dataset.terminalLocation === location && (
     <TerminalMenu choice={terminalChoice} busy={busy} profiles={claudeProfiles}
-      atLimit={atTerminalLimit} usesOfficialCLI={usesOfficialCLI} claudeEnabled={claudeEnabled}
+      atLimit={atTerminalLimit} usesOfficialCLI={usesOfficialCLI} builtinEnabled={builtinEnabled}
       chats={projectAgents.choices} onChat={openProjectChat}
       fallback={terminalChoice.fallback || (!terminalChoice.split && projectAgents.error)}
-      onDesktop={claudeComponentShown(claudeComponents, "claude-desktop") ? () => openClaudeWindow() : undefined}
+      builtinAgent={builtinAgent} desktops={desktopOptions} onDesktop={openChatWindow}
       agents={agents.terminal} appAccounts={appAccounts.apps}
       onClose={() => setTerminalChoice(null)}
       onSelect={(kind, accountId, autoHandoff, agentOptions) => createTerminal(terminalChoice.path, kind, accountId, autoHandoff, terminalChoice.split, agentOptions).catch((e) => notify(e.message))} />
@@ -1423,6 +1450,7 @@ function App() {
   const desktopUpdatePromptingRef = useRef(false);
   const notificationViewRef = useRef({});
   notificationViewRef.current = {
+    desktopLabel,
     settingsOpen,
     managementPage,
     desktopOpen,
@@ -1535,10 +1563,12 @@ function App() {
       }
       desktopUpdatePromptingRef.current = true;
       void confirm({
-        ...CLAUDE_DESKTOP_UPDATE_CONFIRM,
+        ...desktopUpdatePrompt(state.desktopLabel, state.tr),
         pendingLabel: "更新应用",
         submit: async () => {
-          await api("/claude-desktop/update", {});
+          // Guest requests always show the restart prompt. The job checks
+          // which instances are still running before stopping any of them.
+          await api(nativeDesktopPath + "/update", { restart_running: true });
           await refreshStatus.current?.();
         },
       }).finally(() => {
@@ -1895,13 +1925,8 @@ function App() {
       ...metadata[tab.id], title:tab.custom_title || tab.title, pinned:Boolean(tab.pinned),
     };
   }
-  const claudeLabels = new Map(claudeProfiles.accounts?.map((account) => [account.id, account.label || account.email]));
-  const claudeNumbers = new Map(claudeProfiles.accounts?.map(account => [account.id, account.number]));
-  const terminalAccountName = (tab) => claudeLabels.get(tab.claude_account_id) ||
-    (tab.terminalKind === "claude-login" ? tr("新账号登录") : tab.claude_account_id ? tr("Claude 账号") : "");
-  const displayTabs = withAgentLabels(orderedTabs(tabs, metadata).map((tab) =>
-    tab.claude_account_id || tab.terminalKind === "claude-login" ? { ...tab,
-      claudeLabel: terminalAccountName(tab), claudeAccountNumber: claudeNumbers.get(tab.claude_account_id) } : tab), appAccounts.apps);
+  const accountNumbers = new Map(claudeProfiles.accounts?.map(account => [account.id, account.number]));
+  const displayTabs = withAgentLabels(orderedTabs(tabs, metadata), sessionApps, agents.agents, tr);
   const browserTabs = displayTabs.filter((tab) => tab.kind !== "terminal");
   // Keep the ordinary browser view mounted across short terminal/settings
   // visits. Never retain private/login displays or an unhealthy environment.
@@ -2024,10 +2049,8 @@ function App() {
   const terminalAccountRequest = (path, options) => api("/cli" + path, options.body);
   const terminalHeader = (tab, firstSplitPane) => {
     const path = tab?.workspace || workspace;
-    const account = tab?.claude_account_id && terminalAccountName(tab);
-    const detail = tab?.terminalKind === "claude-login" ? tr("登录 · {0}", account || tr("新账号"))
-      : account ? tab.claude_account_source === "default" ? tr("Claude · {0}（启动时账号）", account) : `Claude · ${account}`
-      : isAgentTab(tab) ? [agentTitle(tab, agents.agents), agentTabAccount(tab, appAccounts.apps).label].filter(Boolean).join(" · ") : "";
+    const presentation = terminalPresentation(tab, sessionApps, agents.agents, tr);
+    const detail = presentation?.detail || "";
     const location = tab ? `heading-${tab.id}` : "heading";
     const accountControl = tab?.cli_session_id ? (
       <SessionAccount
@@ -2042,11 +2065,12 @@ function App() {
         }}
       />
     ) : isAgentTab(tab) ? (
-      <AgentHandoff tab={tab} agent={(agents.agents || []).find((entry) => entry.id === tab.agent)} apps={appAccounts.apps}
+      <AgentHandoff key={JSON.stringify([tab.id, tab.agent, tab.agent_account_id, tab.conversation, tab.source])}
+        tab={tab} agent={agents.terminal.find(entry => entry.id === tab.agent)} apps={appAccounts.apps}
         onMoved={(result) => { if (result?.id) showTerminal(result); void appAccounts.load?.(); }} />
     ) : null;
     return <TerminalHeader tab={tab} project={tr(projectName(path, groups, tr("新项目")))} metadata={metadata}
-      contentWorkspace={path} terminalDetail={detail} terminalDetailHint={tab?.claude_account_source === "default"
+      contentWorkspace={path} terminalDetail={detail} terminalDetailHint={presentation?.startup
         ? "此终端按启动时的普通终端登录标记。若普通终端已换号，请重新打开工作会话确认身份。" : detail}
       accountControl={accountControl}
       busy={busy} onHome={() => setHome(true)} canSplit={running && tab && !tab.closed}
@@ -2252,10 +2276,11 @@ function App() {
         {!sidebarCollapsed && (
           <>
           <WorkspaceSidebar
+            desktopLabel={desktopLabel} providerTitle={provider.title}
             onClaudeAccounts={() => setManagementPage("claude-accounts")}
             claudeAccountsOpen={managementPage === "claude-accounts"}
-            claudeDesktopHidden={!claudeComponentShown(claudeComponents, "claude-desktop")}
-            claudeAccountsHidden={!claudeComponentShown(claudeComponents, "claude-accounts")}
+            claudeDesktopHidden={!builtinDesktop}
+            claudeAccountsHidden={!builtinAccounts}
             appAccounts={{ apps: appAccounts.plugins, pages, selected: managementPage === "app-accounts" ? appAccountsApp : "",
               onOpen: (app) => { setAppAccountsApp(app); setManagementPage("app-accounts"); },
               desktop: {
@@ -2282,18 +2307,18 @@ function App() {
             projectAppearances={savedProjectAppearance[tabLayoutKey] || {}}
             tabs={displayTabs}
             sessions={cliSessions.sessions.map(session => ({ ...session,
-              claudeAccountNumber: claudeNumbers.get(session.account_id) }))}
+              accountNumber: accountNumbers.get(session.account_id), desktopLabel }))}
             sessionError={cliSessions.error || projectAgents.error}
             sessionRefreshing={cliSessions.loading}
             onSessionRefresh={() => { cliSessions.refresh(); projectAgents.refresh(); }}
             onProjectRefresh={projectFilesCached ? refreshProjectFiles : undefined}
             projectRefreshing={projectRefreshing}
             onSessionOpen={item => item.source === "desktop"
-              ? openProjectChat({ ...item, builtin: true, agent: "claude", account: item.account_id || "default",
-                account_title: item.account_label, kind: item.source }) : openSessionTerminal(item)}
+              ? openProjectChat(nativeChat(item, provider)) : openSessionTerminal(item)}
             openingSession={openingSession}
             sessionOpenError={sessionOpenError}
-            onSessionAccount={setSessionAccount}
+            onSessionAccount={builtinAccounts &&
+              builtinAgent?.capabilities?.includes("handoff") ? setSessionAccount : undefined}
             onSessionArchive={archiveSession}
             onSessionPin={pinSession}
             onSessionRename={session => setRename({id:session.id, title:session.title, session:true})}
@@ -2325,7 +2350,11 @@ function App() {
               sessionOrder: { ...metadata.sessionOrder, [path]: order } })}
             onProjectSelect={setSelectedProject}
             onNewTerminal={newTerminal}
-            projectAgents={{ ...projectAgents, onOpen: openProjectChat, quick, launching: launchingDefault, onQuick: startDefault,
+            projectAgents={{ ...projectAgents, hidden: sessionVisibility.hidden, onOpen: openProjectChat, quick, launching: launchingDefault, onQuick: startDefault,
+              handoff: chat => historyHandoff(chat, agents, appAccounts.apps),
+              onAccount: setSessionAccount, archive: archiveConversation,
+              pin: chat => updateConversation(chat, "metadata", { pinned: !chat.pinned }).catch(e => notify(e.message)),
+              rename: chat => setRename({ chat, title: chat.title || "" }),
               current: projectChat && chatKey(projectChat), activeSession: projectChat?.builtin ? "session:" + projectChat.id : "" }}
             terminalMenuAt={terminalMenuAt}
             onBrowser={openBrowser}
@@ -2395,13 +2424,14 @@ function App() {
               {!pluginDesktopOpen && !(managementPage === "app-desktop" && shownAppDesktop) && (
                 <header className="chrome management-header">
                   {sidebarButton()}
-                  <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "project-chat" ? projectChat?.title || tr("新会话") : managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : managementPage === "app-accounts" ? tr("{0} 账号管理", appAccounts.plugins.find(a => a.app === appAccountsApp)?.title || appAccountsApp) : managementPage === "app-desktop" ? shownAppDesktopApp?.title || appDesktop?.app || "" : tr("Claude 账号管理")}</h1>
+                  <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "project-chat" ? projectChat?.title || tr("新会话") : managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : managementPage === "app-accounts" ? tr("{0} 账号管理", appAccounts.plugins.find(a => a.app === appAccountsApp)?.title || appAccountsApp) : managementPage === "app-desktop" ? shownAppDesktopApp?.title || appDesktop?.app || "" : tr("{0} 账号管理", provider.title)}</h1>
                 </header>
               )}
               <div className="management-content">
                 {managementPage === "project-chat" ? projectChat && <ProjectChat key={chatKey(projectChat)}
                   target={projectChat} model={projectAgents} ready={running && !busy && !storageRecovery}
-                  visible={windowVisible && !settingsOpen} onDesktop={() => openChatWindow(projectChat)}
+                  visible={windowVisible && !settingsOpen} onDesktop={(projectChat.builtin ? builtinDesktop : desktopOptions.some(option =>
+                    option.agent === projectChat.agent && option.account === projectChat.account)) ? () => openChatWindow(projectChat) : undefined}
                   onResume={openSessionTerminal} onTerminal={showTerminal} onWeb={url => openBrowserPage(url, false)}
                   onCreated={item => { projectAgents.setTarget(item); projectAgents.refresh(); }} />
                 : pluginDesktopOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
@@ -2424,7 +2454,7 @@ function App() {
                   onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
                   onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }} />
                   : <p role="status">{appAccounts.apps === null ? tr("正在读取账号…") : localizeBackendMessage("账号不存在，请刷新后重试", tr)}</p>
-                : managementPage === "app-accounts" ? <AppAccountsPanel appId={appAccountsApp} store={appAccounts} status={status} running={status.vm_running} proxySources={proxy?.sources || []} onConfirm={confirm}
+                : managementPage === "app-accounts" ? <AppAccountsPanel registry={agents} appId={appAccountsApp} store={appAccounts} status={status} running={status.vm_running} proxySources={proxy?.sources || []} onConfirm={confirm}
                   onTerminal={showTerminal} onDesktop={openAppDesktop} visible={!settingsOpen && windowVisible}
                   onDefaultDesktop={(id) => { const group = appDesktopGroups(appAccounts.apps, pages).find((g) => g.app.app === id); if (group) openPluginView(group.page); }} />
                 : managementPage === "plugins" ? pluginPage && <HostPluginsPanel model={hostPlugins} page={pluginPage} onPage={openPluginPage} status={status} onConfirm={confirm} /> : managementPage === "tailscale" ? <TailscalePanel status={status}
@@ -2539,7 +2569,7 @@ function App() {
                       {visible && terminalHeader(tab, positions?.keys().next().value)}
                       <div className="pane-body">
                         <TerminalView
-                          session={{ ...tab, id: tab.sessionId, paused: !tab.closed && cliSessions.sessions.some(s => s.id === tab.cli_session_id && s.paused) }}
+                          session={{ ...tab, id: tab.sessionId, login_urls: agents.agents?.find(item => item.id === tab.agent)?.login_urls, paused: !tab.closed && cliSessions.sessions.some(s => s.id === tab.cli_session_id && s.paused) }}
                           onContinued={cliSessions.continued}
                           onLoginTab={showLoginTab}
                           onControls={(control) =>
@@ -2861,6 +2891,10 @@ function App() {
       <BrowserUploads requests={status.ready ? browser.uploads : []} onStatus={notify} />
       {settingsOpen && (
         <SettingsPanel
+          desktopPages={desktopAppPages} builtinDesktop={builtinDesktop}
+          sessionModel={{ defaultAgent: agents.cli?.default, visibility: sessionVisibility, agents: agents.agents, readers: projectAgents.readers,
+            apps: sessionApps,
+            sessions: cliSessions.sessions, tabs: displayTabs, refresh: () => { projectAgents.refresh(); cliSessions.refresh(); void appAccounts.load(); } }}
           current={settings}
           status={status}
           workspace={workspace}
@@ -2904,7 +2938,7 @@ function App() {
       <PluginRequestWindow ready={Boolean(status?.ready)} />
       {rename && (
         <Modal
-          title={rename.project ? tr("重命名项目") : rename.desktop ? tr("重命名 Desktop") : rename.appAccount ? tr("重命名账号") : tr("重命名标签")}
+          title={rename.chat || rename.session ? tr("重命名会话") : rename.project ? tr("重命名项目") : rename.desktop ? tr("重命名 Desktop") : rename.appAccount ? tr("重命名账号") : tr("重命名标签")}
           onClose={rename.saving ? undefined : () => setRename(null)}
           footer={
             <>
@@ -2964,11 +2998,19 @@ function App() {
                 }
                 return;
               }
-              if (rename.session) {
+              if (rename.session || rename.chat) {
+                setRename(current => current && { ...current, saving: true, error: "" });
                 try {
-                  await api("/cli/sessions/" + rename.id + "/metadata", {title:rename.title.trim()});
-                  sessionsChanged(); setRename(null);
-                } catch (error) { notify(error.message); }
+                  const patch = { title: rename.title.trim() };
+                  if (rename.chat) await updateConversation(rename.chat, "metadata", patch);
+                  else {
+                    await api("/cli/sessions/" + rename.id + "/metadata", patch);
+                    sessionsChanged();
+                  }
+                  setRename(null);
+                } catch (error) {
+                  setRename(current => current && { ...current, saving: false, error: error.message });
+                }
                 return;
               }
               const tab = tabs.find(tab => tab.id === rename.id);
@@ -2989,7 +3031,7 @@ function App() {
               setRename(null);
             }}
           >
-            <label htmlFor="tab-title">{rename.project ? tr("项目名称") : rename.desktop ? tr("Desktop 名称") : rename.appAccount ? tr("账号备注") : tr("标签名称")}</label>
+            <label htmlFor="tab-title">{rename.chat || rename.session ? tr("会话名称") : rename.project ? tr("项目名称") : rename.desktop ? tr("Desktop 名称") : rename.appAccount ? tr("账号备注") : tr("标签名称")}</label>
             <input
               id="tab-title"
               // Modal focuses this first field after recording the trigger
@@ -3016,7 +3058,14 @@ function App() {
           footer={<button onClick={() => setSessionAccount(null)}>{tr("关闭")}</button>}
         >
           <div className="modal-body">
-            <SessionAccount
+            {sessionAccount.conversation ? <AgentHandoff dialog tab={sessionAccount}
+              agent={agents.terminal.find(agent => agent.id === sessionAccount.agent)} apps={appAccounts.apps}
+              onMoved={result => {
+                setSessionAccount(null);
+                if (result?.id) showTerminal(result);
+                projectAgents.refresh();
+                void appAccounts.load();
+              }} /> : <SessionAccount
               id={sessionAccount.id}
               request={desktopSessionRequest}
               defaultOpen
@@ -3031,7 +3080,7 @@ function App() {
                   setSessionAccount(null);
                 }
               }}
-            />
+            />}
           </div>
         </Modal>
       )}
@@ -3081,6 +3130,7 @@ function App() {
       )}
       {safetyOpen && (
         <SafetyPanel
+          desktopPages={desktopAppPages} nativeDesktop={builtinDesktop ? desktopLabel : ""}
           status={
             connectionError
               ? {

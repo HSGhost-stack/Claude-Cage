@@ -21,7 +21,7 @@ function compare(a, b) {
 }
 
 // As in the Windows release build, accept a PEM copied from a note.
-function signingKey(file) {
+export function signingKey(file) {
   const bytes = readFileSync(file);
   const text = bytes[0] === 255 && bytes[1] === 254 ? bytes.subarray(2).toString("utf16le") : bytes.toString("utf8");
   const m = text.match(/-----BEGIN ((?:EC )?PRIVATE KEY)-----([\s\S]*?)-----END \1-----/);
@@ -31,10 +31,11 @@ function signingKey(file) {
   return createPrivateKey("-----BEGIN " + m[1] + "-----\n" + encoded.match(/.{1,64}/g).join("\n") + "\n-----END " + m[1] + "-----\n");
 }
 
-function verified(entry, publicKey) {
+function verified(entry, publicKey, desktop) {
   const raw = Buffer.from(entry.manifest, "base64");
-  if (!verify("sha256", raw, publicKey, Buffer.from(entry.signature, "base64"))) throw new Error("手机工作台签名与 Cage 内置公钥不匹配");
+  if (!verify("sha256", raw, publicKey, Buffer.from(entry.signature, "base64"))) throw new Error("工作台签名与 Cage 内置公钥不匹配");
   const m = JSON.parse(raw);
+  if ((m.target ?? "") !== (desktop ? "desktop" : "")) throw new Error("工作台目标平台不匹配");
   if (m.version !== 1 || !release.test(m.pluginVersion) || !release.test(m.minCage) || !Array.isArray(m.files)) {
     throw new Error("工作台清单缺少有效的插件版本或最低 Cage 版本");
   }
@@ -43,15 +44,21 @@ function verified(entry, publicKey) {
 
 // A release for a newer API must leave a working release for every older
 // compatibility floor. Never rewrite an already published plugin version.
-export function stageMobileUI({ directory, feed, publicKey, entry }) {
-  const manifest = verified(entry, publicKey);
+export function stageMobileUI(options) {
+  return stageWorkbenchUI(options, false);
+}
+
+export function stageWorkbenchUI({ directory, feed, publicKey, entry }, desktop) {
+  const manifest = verified(entry, publicKey, desktop);
+  const html = desktop ? "index.html" : "mobile.html";
   const { pluginVersion, minCage, files } = manifest;
   if (!release.test(manifest.app) || compare(manifest.app, minCage) < 0) throw new Error("构建所用的 Cage 版本低于工作台的最低版本");
-  if (!files.some(f => f.path === "mobile.html") || files.length > 512) throw new Error("工作台缺少入口或文件过多");
+  if (!files.some(f => f.path === html) || files.length > 512) throw new Error("工作台缺少入口或文件过多");
   let total = 0;
   const seen = new Set();
   const bytes = files.map(f => {
-    if (!/^(mobile\.html|assets\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$/.test(f.path) || f.path.includes("..") || seen.has(f.path)) {
+    const allowed = f.path === html || /^assets\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(f.path) || (desktop && ["cage.png", "cage.svg"].includes(f.path));
+    if (!allowed || f.path.includes("..") || seen.has(f.path)) {
       throw new Error("工作台文件路径无效");
     }
     seen.add(f.path);
@@ -66,9 +73,9 @@ export function stageMobileUI({ directory, feed, publicKey, entry }) {
   const index = existsSync(file) ? JSON.parse(read(file)) : { version: 1, releases: [] };
   if (index.version !== 1 || !Array.isArray(index.releases)) throw new Error("工作台插件索引无效");
   const keep = index.releases.filter(previous => {
-    const old = verified(previous, publicKey);
+    const old = verified(previous, publicKey, desktop);
     if (compare(old.pluginVersion, pluginVersion) >= 0 && previous.manifest !== entry.manifest) {
-      throw new Error("请先在 mobile/workbench.json 提高 pluginVersion，再发布新版本");
+      throw new Error("请先提高工作台 pluginVersion，再发布新版本");
     }
     return old.minCage !== minCage;
   });

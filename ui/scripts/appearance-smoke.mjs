@@ -181,6 +181,23 @@ try {
   checks.push(
     "820px 设置可滚动且无横向溢出、切换外观后接回原终端、未调用环境设置接口",
   );
+  // A palette supplied by an unrelated agent does not require a local
+  // importer. It must preserve non-theme preferences and the theme library.
+  state.appearanceSources = [{ id: "spruce", title: "Lumen", themes: {
+    lightTheme: { ...state.appearance.lightTheme, accent: "#19704a" },
+    darkTheme: { ...state.appearance.darkTheme, accent: "#92faab" },
+  } }];
+  const previous = structuredClone(state.appearance);
+  await showAppearance();
+  await page.getByRole("button", { name: "沿用 Lumen 的外观" }).click();
+  await page.getByRole("status").filter({ hasText: "已同步 Lumen 外观" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "从本机 Codex 同步" }).count(), 0);
+  assert.equal(state.appearance.lightTheme.accent, "#19704a");
+  assert.equal(state.appearance.darkTheme.accent, "#92faab");
+  for (const field of ["customThemes", "uiFontSize", "codeFontSize", "mode", "syncGuestTheme"]) {
+    assert.deepEqual(state.appearance[field], previous[field]);
+  }
+  checks.push("仅展示可用来源，导入其他 Agent 的配色保留用户设置");
   assert.deepEqual(errors, []);
   await fs.writeFile(
     output + "smoke-result.json",

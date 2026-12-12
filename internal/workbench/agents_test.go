@@ -89,8 +89,8 @@ func TestAgentRegistryWithoutPlugins(t *testing.T) {
 	}
 }
 
-// An accounts plugin's application replaces the declaration of the same
-// name whole, and a plugin's client declaration adds an agent of its own.
+// When both declare an ordinary CLI, the active accounts provider wins.
+// The client can still add an agent of its own.
 func TestAgentRegistryWithPlugins(t *testing.T) {
 	f := newAppAccountsFixture(t, false)
 	s := f.s
@@ -325,5 +325,30 @@ func TestAgentCLIWords(t *testing.T) {
 	}
 	if app, ok := s.hostCLIApp(hostCLIRequest{Action: "run-by-name", Name: "codex"}); !ok || app.app.App != "codex" || !app.accountless {
 		t.Fatalf("cage codex: %v %+v", ok, app)
+	}
+}
+
+func TestAgentTerminalSummaryKeepsExactResume(t *testing.T) {
+	var manager terminalManager
+	t.Cleanup(manager.close)
+	for _, tc := range []struct{ id, source string }{{"older", "desktop"}, {"", ""}, {"missing-source", ""}} {
+		file := newControlledTerminal()
+		close(file.waitRelease)
+		request := terminalRequest{Agent: "sample", agentAccount: "joined", agentDefault: true, conversation: agentTerminalConversation{ID: tc.id, Source: tc.source}}
+		session, err := manager.startReplacing(request, nil, "/project", agentTerminalKind, claudeSelection{}, nil, func() (terminalPTY, error) { return file, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := session.summary()
+		if got["agent_account_source"] != "default" || got["agent_account_id"] != "joined" {
+			t.Fatal(got)
+		}
+		if tc.source != "" {
+			if got["conversation"] != tc.id || got["source"] != tc.source {
+				t.Fatal(got)
+			}
+		} else if got["conversation"] != nil || got["source"] != nil {
+			t.Fatal(got)
+		}
 	}
 }

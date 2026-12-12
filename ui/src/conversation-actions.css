@@ -1,0 +1,22 @@
+dialog.conversation-actions {
+  width: min(380px, calc(100% - 32px)); padding: 20px; margin: auto;
+  border: 1px solid var(--line); border-radius: 16px; color: var(--ink, inherit);
+  background: var(--paper, Canvas); overflow-wrap: anywhere;
+}
+.conversation-actions::backdrop { background: #0006; }
+dialog.conversation-actions form {
+  display: grid; align-items: stretch; gap: 14px; margin: 0; border: 0; padding: 0;
+}
+.conversation-actions :is(h2, p) { margin: 0; }
+.conversation-actions h2 { font-size: 18px; }
+.conversation-actions :is(p, label, b) { font-size: 14px; line-height: 1.6; }
+.conversation-actions p { white-space: pre-wrap; }
+.conversation-actions small { display: block; color: var(--muted); margin-top: 4px; }
+.conversation-actions :is(input, select, button) {
+  min-height: 38px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft, transparent);
+  color: inherit; font: inherit; padding: 7px 10px;
+}
+.conversation-actions :is(input, select) { width: 100%; min-width: 0; font-size: 16px; }
+.conversation-actions footer { display: flex; justify-content: flex-end; gap: 10px; }
+.conversation-actions button.primary { background: var(--accent, #2563eb); color: white; }
+.conversation-actions [role="alert"] { color: var(--danger, #c43333); }

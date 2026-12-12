@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Folder, ListFilter, RefreshCw, Search, Trash2 } from "lucide-react";
+import { nativeProvider, sessionAgent } from "./native-session-adapter.mjs";
 import { api } from "./api";
 import { InlineSelect } from "./inline-select";
 import "./cli-sessions.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
-import { reconcileSessionSnapshot, retainArchivedSelection, startSessionPolling } from "./cli-session-state.mjs";
+import { archiveRows, changeArchive, reconcileSessionSnapshot, retainArchivedSelection, startSessionPolling } from "./cli-session-state.mjs";
 
 export const desktopSessionRequest = (path, options = {}) => api("/cli" + path, options.body, undefined, {}, options);
 export const sessionsChanged = () => window.dispatchEvent(new Event("cage-cli-sessions-changed"));
@@ -60,7 +61,8 @@ export function useCLISessions(enabled, visible) {
   return { sessions, error, loading, refresh, continued };
 }
 
-export function ArchivedSessions({ request = desktopSessionRequest, ready, onRestored }) {
+const desktopConversationRequest = (path, options) => api(path, options.body);
+export function ArchivedSessions({ request = desktopSessionRequest, conversationRequest = desktopConversationRequest, ready, onRestored, agents }) {
   const tr = useTranslation();
   const [sessions, setSessions] = useState(null);
   const [error, setError] = useState("");
@@ -79,7 +81,7 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, onRes
     if (busy) return;
     return startSessionPolling(signal => request("/sessions?archived=true", { signal }), {
       onResult: result => {
-        const list = result.sessions || [];
+        const list = archiveRows(result);
         setSessions(previous => reconcileSessionSnapshot(previous, list));
         setSelected(previous => retainArchivedSelection(previous, list));
         setReadError(result.notice || "");
@@ -95,7 +97,7 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, onRes
     try {
       for (const session of items) {
         try {
-          await request("/sessions/" + session.id + "/" + operation, {body:operation === "purge" ? {confirm:true} : {}});
+          await changeArchive(session, operation, request, conversationRequest);
           completed.add(session.id);
         } catch (error) { failures.push({session, message:error.message}); }
         setProgress({done:completed.size + failures.length, total:items.length});
@@ -127,16 +129,26 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, onRes
   const projects = [...new Set(sessions?.map(session => session.workspace) || [])];
   const selectedProject = projects.includes(project) ? project : "";
   const search = query.trim().toLocaleLowerCase();
+  const provider = nativeProvider(agents);
+  const titles = new Map((agents || []).map(item => [item.id, item.title]));
+  const origin = session => {
+    const id = sessionAgent(session, provider);
+    return [titles.get(id) || (id === provider.id ? provider.title : id),
+      (session.kind || session.source) === "desktop" ? tr("桌面版") : "CLI",
+      session.account_title || session.account_label || tr("默认账号"),
+    ].join(" · ");
+  };
   const groups = new Map();
   for (const session of sessions || []) {
     if (selectedProject && session.workspace !== selectedProject) continue;
     if (filter === "pinned" && !session.pinned || filter === "deleting" && !session.deleting) continue;
-    if (search && !(session.title + " " + session.workspace).toLocaleLowerCase().includes(search)) continue;
+    if (search && !(session.title + " " + session.workspace + " " + origin(session)).toLocaleLowerCase().includes(search)) continue;
     if (!groups.has(session.workspace)) groups.set(session.workspace, []);
     groups.get(session.workspace).push(session);
   }
   const visible = [...groups.values()].flat();
   const selectedItems = visible.filter(session => selected.has(session.id));
+  const canDelete = visible.some(item => !item.pluginHistory) && !selectedItems.some(item => item.pluginHistory);
   const hasDeleting = selectedItems.some(session => session.deleting);
   return <section className="archived-sessions" aria-label={tr("已归档会话")}>
     <h2 className="archive-page-title">{tr("已归档会话")}</h2>
@@ -160,7 +172,7 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, onRes
       <div className="archived-session-actions">
         <button className="archive-button" disabled={busy || !selectedItems.length} onClick={() => resetSelection(setSelected, new Set())}>{tr("清空选择")}</button>
         <button className="archive-restore" disabled={busy || !selectedItems.length || hasDeleting} onClick={() => change(selectedItems, "restore")}>{tr("批量取消归档")}</button>
-        <button className="archive-button archive-delete" disabled={busy || !ready || !selectedItems.length} onClick={() => { setConfirming(""); setBulkConfirm(selectedItems); }}>{tr("批量删除")}</button>
+        {canDelete && <button className="archive-button archive-delete" disabled={busy || !ready || !selectedItems.length} onClick={() => { setConfirming(""); setBulkConfirm(selectedItems); }}>{tr("批量删除")}</button>}
       </div>
       {hasDeleting && <p className="archive-note archive-bulk-note">{tr("所选会话包含删除未完成项，请取消选择这些会话后再取消归档。")}</p>}
     </div>}
@@ -187,12 +199,14 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, onRes
           <div className="archived-session-row">
             <ArchiveSelection items={[session]} selected={selected} onToggle={toggleSelection} disabled={busy} label={tr("选择会话 {0}", (session.title || tr("新会话")))} />
             <div className="archived-session-title"><h4>{session.title || tr("新会话")}</h4>
-              {!Number.isNaN(date.valueOf()) && <time dateTime={session.updated_at}>{formatArchiveDate(date)}</time>}
+              <span className="archive-note">{origin(session)}
+                {!Number.isNaN(date.valueOf()) && <time dateTime={session.updated_at}> · {formatArchiveDate(date)}</time>}
+              </span>
             </div>
             <div className="archived-session-actions">
-              <button className="archive-icon-button" aria-label={session.deleting ? tr("重试删除") : tr("删除会话")} title={session.deleting ? tr("重试删除") : tr("删除会话")}
+              {!session.pluginHistory && <button className="archive-icon-button" aria-label={session.deleting ? tr("重试删除") : tr("删除会话")} title={session.deleting ? tr("重试删除") : tr("删除会话")}
                 disabled={busy || !ready} onClick={() => { setBulkConfirm(null); session.deleting ? change([session], "purge") : setConfirming(session.id); }}>
-                {session.deleting ? <RefreshCw size={16}/> : <Trash2 size={16}/>}</button>
+                {session.deleting ? <RefreshCw size={16}/> : <Trash2 size={16}/>}</button>}
               <button className="archive-restore" disabled={busy || session.deleting} onClick={() => change([session], "restore")}>{tr("取消归档")}</button>
             </div>
           </div>
@@ -205,6 +219,6 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, onRes
         </article>;
       })}</div>
     </section>)}
-    {!ready && <p className="archive-note">{tr("启动主机环境后可以永久删除 Agent 原始记录。")}</p>}
+    {!ready && sessions?.some(item => !item.pluginHistory) && <p className="archive-note">{tr("启动主机环境后可以永久删除 Agent 原始记录。")}</p>}
   </section>;
 }

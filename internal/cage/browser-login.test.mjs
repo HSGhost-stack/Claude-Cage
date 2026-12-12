@@ -223,3 +223,27 @@ test("a signed-in Claude homepage can resume its own Code authorization in the s
   await browser.finish(id);
   await assert.rejects(browser.resumeAuthorization("tab-1", async () => "original"));
 });
+
+test("plugin login rules isolate only exact declared authorization endpoints", async () => {
+  const { agentLoginMode } = await import("./browser-login.mjs");
+  const endpoint = "https://example.org/login/authorize";
+  const address = endpoint + "?state=synthetic";
+  const rules = { [endpoint]: true, "https://claude.ai/oauth/authorize": false };
+  assert.equal(agentLoginMode(address, rules), true);
+  assert.equal(agentLoginMode(endpoint + "/?state=test", { [endpoint]: false }), false);
+  for (const url of [endpoint, endpoint + "/next?state=test", "https://example.org@other.test/login/authorize?x=1",
+    "https://claude.ai/oauth/authorize?x=1", "http://example.org/login/authorize?x=1"]) {
+    assert.equal(agentLoginMode(url, rules), undefined);
+  }
+  const browser = new LoginBrowser(async method => {
+    if (method === "Target.createBrowserContext") return { browserContextId: "example-context" };
+    if (method === "Target.createTarget") return { targetId: "example-tab" };
+  });
+  const id = "a".repeat(24);
+  await assert.rejects(browser.open(id, address, () => {}));
+  await browser.open(id, address, () => "session", { private: true, agentLogin: true });
+  const tab = browser.tab({ targetId: "example-tab", url: address });
+  assert.equal(tab.url, "https://example.org");
+  assert.ok(tab.login && tab.incognito);
+  await browser.finish(id);
+});

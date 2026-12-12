@@ -38,7 +38,7 @@ func validPhoneDesktopApp(app, account string) bool {
 	if app == "" {
 		return account == ""
 	}
-	return phoneAppName.MatchString(app) && (account == "" || validClaudeID(account))
+	return phoneAppName.MatchString(app) && (account == "" || validClaudeID(account) || app == claudeAgentID && account == appDefaultID)
 }
 
 // resolvePhoneDesktopApp turns the agent (and account) a phone named into the
@@ -46,9 +46,11 @@ func validPhoneDesktopApp(app, account string) bool {
 func (s *Server) resolvePhoneDesktopApp(app, account string) (phoneDesktopApp, int, string) {
 	if app == "" || app == claudeAgentID {
 		if account != "" {
-			// Claude's own account Desktops keep their display in a private
-			// /tmp; the phone view attaches to the default one only.
-			return phoneDesktopApp{}, http.StatusBadRequest, "手机暂时只能打开默认的 Claude Desktop"
+			// Recheck the binding after the phone's catalog snapshot. The
+			// default window may since have been removed or changed owners.
+			if desktop, ok := s.nativePhoneDesktop(); !ok || desktop.DefaultAccountID != account {
+				return phoneDesktopApp{}, http.StatusBadRequest, "此账号的桌面窗口暂不可用，请刷新后重试"
+			}
 		}
 		return phoneDesktopApp{}, 0, ""
 	}

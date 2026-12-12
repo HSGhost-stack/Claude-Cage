@@ -63,7 +63,14 @@ func checkHandoffResume(args []string) error {
 // project folder when workspace (its path in the environment) is given,
 // to the account to.
 func (s *Server) handoffConversation(ctx context.Context, p pluginApp, from, to appAccountRecord, workspace string) (agentHandoff, error) {
-	if !handoffSupported(p) {
+	return s.moveConversation(ctx, p, from, to, workspace, "")
+}
+
+// Only automatic switches may request the latest history.
+// A history row always specifies an ID. Check the adapter's answer before
+// allowing it to write anything to another account.
+func (s *Server) moveConversation(ctx context.Context, p pluginApp, from, to appAccountRecord, workspace, requested string) (agentHandoff, error) {
+	if !handoffSupported(p) || (requested != "" && !handoffByIDSupported(p)) {
 		return agentHandoff{}, errors.New(p.app.Title + " 不支持把对话交接到另一个账号")
 	}
 	if p.problem != "" {
@@ -77,8 +84,15 @@ func (s *Server) handoffConversation(ctx context.Context, p pluginApp, from, to 
 		Conversation string `json:"conversation"`
 		Title        string `json:"title"`
 	}
-	if err := call(ctx, p, accounts.ToolHandoffPrepare, from.roleAccount(), map[string]any{"workspace": workspace}, &prepared); err != nil {
+	args := map[string]any{"workspace": workspace}
+	if requested != "" {
+		args["conversation"] = requested
+	}
+	if err := call(ctx, p, accounts.ToolHandoffPrepare, from.roleAccount(), args, &prepared); err != nil {
 		return agentHandoff{}, err
+	}
+	if requested != "" && requested != prepared.Conversation {
+		return agentHandoff{}, errors.New("账号插件找不到选中的会话，请刷新后重试")
 	}
 	if prepared.Conversation == "" {
 		return agentHandoff{}, errors.New("这个账号在此项目下没有可交接的对话")
@@ -102,6 +116,9 @@ func (s *Server) handoffConversation(ctx context.Context, p pluginApp, from, to 
 	}
 	if err := checkHandoffResume(applied.Resume); err != nil {
 		return agentHandoff{}, err
+	}
+	if requested != "" && !slices.Contains(applied.Resume, requested) {
+		return agentHandoff{}, errors.New("账号插件未返回指定会话的续聊参数，未启动终端")
 	}
 	return agentHandoff{Conversation: prepared.Conversation, Title: prepared.Title, Resume: applied.Resume}, nil
 }
@@ -139,55 +156,6 @@ func (s *Server) handoffAccounts(p pluginApp, source, target string) (from, to a
 		return from, to, errors.New("接续的账号需要已启用并已登录")
 	}
 	return from, to, nil
-}
-
-// handoffAppAccount serves the handoff action of the accounts route: it
-// moves the conversation, then opens the account it went to where the
-// user can continue it: a terminal that resumes it when the application
-// has a terminal program, else that account's window.
-func (s *Server) handoffAppAccount(ctx context.Context, p pluginApp, source, target, workspace string) (any, error) {
-	from, to, err := s.handoffAccounts(p, source, target)
-	if err != nil {
-		return nil, err
-	}
-	folder := ""
-	if p.app.CLI != nil && workspace != "" {
-		// The plugin gets the folder as the environment names it.
-		connected, err := s.connectProject(workspace, false)
-		if err != nil {
-			return nil, err
-		}
-		if connected != "" {
-			folder = guestPath(connected)
-		}
-	}
-	moved, err := s.handoffConversation(ctx, p, from, to, folder)
-	if err != nil {
-		return nil, err
-	}
-	s.noteAppSwitch(p.app.App, from.ID, to.ID, "manual")
-	if p.app.CLI != nil {
-		// A plugin that names no arguments leaves it to the program's own
-		// "continue the last conversation", which now finds the one moved
-		// in.
-		session, err := s.startAgentTerminal(ctx, p, agentLaunch{account: to.ID, workspace: workspace,
-			resume: len(moved.Resume) == 0 && len(p.app.CLI.Resume) > 0, args: moved.Resume})
-		if err != nil {
-			return nil, err
-		}
-		return session.summary(), nil
-	}
-	if p.desktop == nil {
-		return map[string]any{"ok": true, "conversation": moved.Conversation}, nil
-	}
-	desktop, err := s.appAccountDesktopTarget(p, to.ID)
-	if err != nil {
-		return nil, err
-	}
-	reply, _, err := s.desktopAppOps.start(s, desktop, "start", func(ctx context.Context) error {
-		return s.runDesktopAppSession(ctx, desktop, "start")
-	})
-	return reply, err
 }
 
 // noteAppSwitch records the last move of an application's work, for the

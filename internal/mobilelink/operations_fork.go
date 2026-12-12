@@ -11,7 +11,7 @@ import (
 // and what plugins add to the phone. allowed asks forkAllowed first.
 
 var (
-	conversationRoute = regexp.MustCompile(`^/api/mobile/conversations/[A-Za-z0-9][A-Za-z0-9_-]{0,63}/[A-Za-z0-9][A-Za-z0-9_-]{0,63}/[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}(/send|/stop|/respond|/terminal)?$`)
+	conversationRoute = regexp.MustCompile(`^/api/mobile/conversations/[A-Za-z0-9][A-Za-z0-9_-]{0,63}/[A-Za-z0-9][A-Za-z0-9_-]{0,63}/[A-Za-z0-9][A-Za-z0-9_.:~-]{0,127}(/send|/stop|/respond|/terminal|/handoff|/metadata|/archive|/restore|/action)?$`)
 	knownQuery        = regexp.MustCompile(`^known=[A-Za-z0-9_.:%-]{1,256}$`)
 	workspaceQuery    = regexp.MustCompile(`^workspace=[A-Za-z0-9_.~%-]+$`)
 	viewFileRoute     = regexp.MustCompile(`^/api/mobile/views/files/[a-z0-9][a-z0-9-]{0,63}/[a-z0-9][a-z0-9-]{0,39}/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$`)

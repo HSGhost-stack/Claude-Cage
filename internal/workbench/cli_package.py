@@ -55,7 +55,10 @@ def discard(path):
 
 
 def main(action, plugin, *args):
-    root = Path.home() / ".local/share/agent-cli"
+    # Only the package lives in the original home. The program sees
+    # the selected account's HOME and no installer-specific variable.
+    home = os.environ.pop("CAGE_CLI_HOME", None) if action == "run" else None
+    root = (Path(home) if home else Path.home()) / ".local/share/agent-cli"
     folder = root / plugin
     if root.is_symlink() or folder.is_symlink():
         sys.exit("Invalid CLI installation directory")

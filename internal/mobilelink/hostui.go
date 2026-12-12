@@ -48,11 +48,12 @@ const (
 	UIReasonNotConfigured = "not_configured" // no cache folder was given
 )
 
-var uiAsset = regexp.MustCompile(`^(?:mobile\.html|assets/[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$`)
+var uiAsset = regexp.MustCompile(`^assets/[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 var uiDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // UIManifest lists the files of a computer's phone interface.
 type UIManifest struct {
+	Target  string   `json:"target,omitempty"`
 	Version int      `json:"version"`
 	App     string   `json:"app"`
 	Files   []UIFile `json:"files"`
@@ -83,20 +84,31 @@ var verifyUISignature = catalog.VerifyChecksums
 // ParseUIManifest checks a manifest's shape: version 1, plain paths, the
 // page among them, sizes and digests that can be checked.
 func ParseUIManifest(raw []byte) (UIManifest, error) {
+	return parseUIManifest(raw, "", "mobile.html")
+}
+
+// ParseDesktopUIManifest checks the signed target as well as the entry.
+// A phone update can never be selected as the privileged desktop UI.
+func ParseDesktopUIManifest(raw []byte) (UIManifest, error) {
+	return parseUIManifest(raw, "desktop", "index.html")
+}
+
+func parseUIManifest(raw []byte, target, entry string) (UIManifest, error) {
 	var m UIManifest
-	if err := json.Unmarshal(raw, &m); err != nil || m.Version != 1 || len(m.Files) == 0 || len(m.Files) > uiMaxFiles {
+	if err := json.Unmarshal(raw, &m); err != nil || m.Target != target || m.Version != 1 || len(m.Files) == 0 || len(m.Files) > uiMaxFiles {
 		return UIManifest{}, errors.New("invalid interface manifest")
 	}
 	seen := map[string]bool{}
 	var total int64
 	for _, f := range m.Files {
-		if !uiAsset.MatchString(f.Path) || strings.Contains(f.Path, "..") || seen[f.Path] || f.Size <= 0 || f.Size > uiMaxFile || !uiDigest.MatchString(f.SHA256) {
+		valid := f.Path == entry || uiAsset.MatchString(f.Path) || (target == "desktop" && (f.Path == "cage.png" || f.Path == "cage.svg"))
+		if !valid || strings.Contains(f.Path, "..") || seen[f.Path] || f.Size <= 0 || f.Size > uiMaxFile || !uiDigest.MatchString(f.SHA256) {
 			return UIManifest{}, errors.New("invalid interface manifest")
 		}
 		seen[f.Path] = true
 		total += f.Size
 	}
-	if !seen["mobile.html"] || total > uiMaxTotal {
+	if !seen[entry] || total > uiMaxTotal {
 		return UIManifest{}, errors.New("invalid interface manifest")
 	}
 	return m, nil

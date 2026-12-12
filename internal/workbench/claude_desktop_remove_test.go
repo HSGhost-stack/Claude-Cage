@@ -125,9 +125,18 @@ func TestClaudeDesktopRemoveScriptRemovesAnInstalledApplication(t *testing.T) {
 		// Other applications' windows and a browser-only one do not hold it back.
 		f.window("desktop-"+strings.Repeat("a", 24), false)
 		f.window("desktop-"+strings.Repeat("b", 24), true)
+		pluginID := strings.Repeat("c", 24)
+		f.window("desktop-"+pluginID, false)
+		pluginDir := filepath.Join(f.dir, "home", ".local", "share", "desktop-apps", pluginID)
+		if err := os.MkdirAll(pluginDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pluginDir, "launch.lock"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
 		f.window("desktop-session", false)
 		f.window("desktop-not-an-instance", false)
-		out, log, err := f.run("TEST_ACTIVE=desktop-" + strings.Repeat("b", 24) + ".service desktop-not-an-instance.service")
+		out, log, err := f.run("TEST_ACTIVE=desktop-" + strings.Repeat("b", 24) + ".service desktop-not-an-instance.service desktop-" + pluginID + ".service")
 		if err != nil {
 			t.Fatalf("%s: %v %s", state, err, out)
 		}

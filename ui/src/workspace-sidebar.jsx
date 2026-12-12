@@ -268,6 +268,7 @@ export function WorkspaceSidebar({
   onTailscale,
   tailscaleOpen,
   plugins,
+  desktopLabel, providerTitle,
   onClaudeAccounts,
   claudeAccountsOpen,
   claudeDesktopHidden = false,
@@ -399,7 +400,7 @@ export function WorkspaceSidebar({
           </button>
         </div>
         {claudeDesktopHidden ? null : accountDesktops ? (
-          <DesktopList
+          <DesktopList desktopLabel={desktopLabel}
             model={accountDesktops}
             access={access}
             selected={desktopOpen}
@@ -416,12 +417,12 @@ export function WorkspaceSidebar({
               disabled={!(defaultDesktopRunning ? access.view : access.start)}
             >
               <Monitor size={17} />
-              Claude Desktop
+              {desktopLabel}
               {defaultDesktopRunning ? <span className="account-desktop-status" aria-hidden="true">●</span> : null}
             </button>
-            <DisplaySizeWarning keys={[claudeDesktopSizeKey]} label="Claude Desktop" />
+            <DisplaySizeWarning keys={[claudeDesktopSizeKey]} label={desktopLabel} />
             {defaultDesktopRunning && onDefaultDesktopStop && (
-              <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", "Claude Desktop")}>
+              <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", desktopLabel)}>
                 <button
                   type="button"
                   className="icon-button"
@@ -438,7 +439,7 @@ export function WorkspaceSidebar({
         )}
         {!claudeAccountsHidden && <button className={`sidebar-link ${claudeAccountsOpen ? "selected" : ""}`} onClick={onClaudeAccounts}
           aria-current={claudeAccountsOpen ? "page" : undefined}>
-          <UsersRound size={17} />{tr("Claude 账号管理")}
+          <UsersRound size={17} />{tr("{0} 账号管理", providerTitle)}
         </button>}
         {appAccounts?.apps?.length > 0 && <AppAccountsNav apps={appAccounts.apps} pages={appAccounts.pages} selected={appAccounts.selected}
           onOpen={appAccounts.onOpen} desktop={appAccounts.desktop} />}

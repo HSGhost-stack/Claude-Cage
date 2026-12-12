@@ -35,6 +35,8 @@ type terminalSession struct {
 	// agent and agentAccountID are a declared agent's terminal
 	// (agent_terminal.go): the application and the account it runs as.
 	agent, agentAccountID string
+	agentDefault          bool
+	conversation          agentTerminalConversation
 	loginGuestID          string
 	physicalProfile       string
 	loginRequested        time.Time
@@ -114,10 +116,17 @@ func (t *terminalSession) summary() map[string]any {
 			closed = false
 		}
 	}
-	return map[string]any{"id": t.id, "title": t.title, "closed": closed, "workspace": t.workspace, "kind": t.kind,
+	view := map[string]any{"id": t.id, "title": t.title, "closed": closed, "workspace": t.workspace, "kind": t.kind,
 		"claude_account_id": t.claudeAccountID, "claude_account_source": t.claudeAccountSource, "cli_session_id": t.sharedID, "paused": t.paused,
 		"background_login": t.backgroundLogin, "login_notice": t.loginNotice, "cli_starting": t.cliStartupPendingLocked(), "host_input": t.hostInput,
 		"agent": t.agent, "agent_account_id": t.agentAccountID}
+	if t.agentDefault {
+		view["agent_account_source"] = appDefaultID
+	}
+	if !closed && t.conversation.ID != "" && t.conversation.Source != "" {
+		view["conversation"], view["source"] = t.conversation.ID, t.conversation.Source
+	}
+	return view
 }
 
 func (t *terminalSession) cliStartupPendingLocked() bool {

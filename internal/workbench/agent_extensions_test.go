@@ -240,3 +240,67 @@ func TestAgentHandoffMovesTheConversation(t *testing.T) {
 	// does not declare the extension.
 	f.post(t, `{"app":"excli","action":"handoff","id":"`+two+`","target":"`+one+`"}`, http.StatusBadRequest)
 }
+
+func TestAgentHandoffSelectedConversation(t *testing.T) {
+	t.Setenv("ADAPTER_SELECTED_CONVERSATION", "1")
+	f := newAppAccountsFixture(t, false)
+	s := f.s
+	p, _ := s.pluginApp("excli")
+	if has(s.agentInfoOf(p), agentCapHandoffByID) {
+		t.Fatal("handoff advertised without the extension")
+	}
+	p.app.Extensions = []string{accounts.ExtensionHandoff}
+	if !has(s.agentInfoOf(p), agentCapHandoffByID) {
+		t.Fatal("the running adapter's optional conversation argument was not detected")
+	}
+	from, to := defaultAppRecord(), appAccountRecord{ID: strings.Repeat("1", 24), Enabled: true, Status: "ready"}
+	for _, tc := range []struct {
+		name, prepared string
+		resume         []string
+		apply, success bool
+	}{
+		{"selected", "selected", []string{"resume", "selected"}, true, true},
+		{"other record", "latest", []string{"resume", "latest"}, false, false},
+		{"missing", "", nil, false, false},
+		{"no arguments", "selected", nil, true, false},
+		{"latest only", "selected", []string{"resume", "--last"}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := answerRoleCalls(s, func(tool, account string, extra map[string]any) (any, error) {
+				if extra["conversation"] != "selected" || extra["workspace"] != "/project" {
+					t.Fatalf("selection lost: %+v", extra)
+				}
+				if tool == accounts.ToolHandoffPrepare && account == "" {
+					return map[string]any{"conversation": tc.prepared}, nil
+				}
+				if tool != accounts.ToolHandoffApply || account != to.ID {
+					t.Fatalf("unexpected call: %s %s", tool, account)
+				}
+				return map[string]any{"resume": tc.resume}, nil
+			})
+			moved, err := s.moveConversation(context.Background(), p, from, to, "/project", "selected")
+			if (err == nil) != tc.success || (len(*calls) == 2) != tc.apply || (tc.success && moved.Conversation != "selected") {
+				t.Fatalf("moved: %+v, err: %v, calls: %+v", moved, err, *calls)
+			}
+		})
+	}
+	p.app.CLI = nil
+	if handoffByIDSupported(p) {
+		t.Fatal("adapter without a terminal advertised selected handoff")
+	}
+}
+
+func TestAgentHandoffOldAdapterCannotMoveSelectedConversation(t *testing.T) {
+	f := newAppAccountsFixture(t, false)
+	s := f.s
+	p, _ := s.pluginApp("excli")
+	p.app.Extensions = []string{accounts.ExtensionHandoff}
+	if !has(s.agentInfoOf(p), agentCapHandoff) || has(s.agentInfoOf(p), agentCapHandoffByID) {
+		t.Fatal("legacy adapter advertised handoff by ID")
+	}
+	calls := answerRoleCalls(s, func(string, string, map[string]any) (any, error) { return nil, nil })
+	if _, err := s.moveConversation(context.Background(), p, defaultAppRecord(), appAccountRecord{ID: "two"}, "/project", "selected"); err == nil || len(*calls) != 0 {
+		t.Fatalf("legacy adapter received a selected conversation: %v %+v", err, *calls)
+	}
+	f.post(t, `{"app":"excli","action":"handoff_by_id","id":"default","target":"two","source":"desktop","workspace":"/project","conversation":"selected"}`, http.StatusBadRequest)
+}

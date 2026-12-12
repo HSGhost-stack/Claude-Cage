@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import time
 import uuid
 
@@ -202,12 +203,15 @@ def rollout_status(stream, process_started):
     return (sid, kind), "idle", None
 
 
-def session_terminal(proc, fields):
+def session_terminal(proc, fields, *, require_owner=False):
     # A background process inherits this variable too. Require the actual TTY
     # foreground group, then bind the report to the current process generation.
     if int(fields[4]) == 0 or fields[2] != fields[5]:
         return None
-    for item in (proc / "environ").read_bytes().split(b"\0"):
+    entries = (proc / "environ").read_bytes().split(b"\0")
+    if require_owner and b"WORKBENCH_AGENT_PID=" + proc.name.encode() not in entries:
+        return None
+    for item in entries:
         if item.startswith(b"TERM_SESSION_ID="):
             value = item[16:].decode("ascii")
             if TERMINAL_ID.fullmatch(value):
@@ -215,7 +219,27 @@ def session_terminal(proc, fields):
     return None
 
 
-def observe_codex_process(proc, now, uptime):
+def observe_terminal(proc, uptime):
+    """A declared CLI owns its launch PID, not its children or the shell left on exit."""
+    fields = process_stat(proc)
+    if fields is None:
+        return None
+    terminal = session_terminal(proc, fields, require_owner=True)
+    if not terminal:
+        return None
+    current = process_stat(proc)
+    if not current or current[19] != fields[19] or current[2:6] != fields[2:6]:
+        return None
+    age = max(0, uptime - int(fields[19]) / TICKS)
+    return {"terminalId": terminal, "taskId": opaque(terminal, proc.name, fields[19].decode()),
+            "processAgeSeconds": age}
+
+
+def codex_program(exe):
+    return exe.name == "codex" or re.fullmatch(r"codex-(?:aarch64|x86_64)-unknown-linux-(?:musl|gnu)", exe.name)
+
+
+def observe_codex_process(proc, now, uptime, registered=None):
     fields = process_stat(proc)
     if fields is None:
         return [], [], False
@@ -264,7 +288,8 @@ def observe_codex_process(proc, now, uptime):
             and not auxiliary and not any(arg in cli_args for arg in (b"exec", b"e", b"review"))):
         # No rollout is materialized before the first turn or with --ephemeral.
         key = cli_sessions[0][0] if cli_sessions else process_key
-        binding = {"terminalId": terminal, "taskId": key, "processAgeSeconds": age, "unknown": cli_unknown}
+        binding = {"app": "codex", "terminalId": terminal, "taskId": key,
+                   "processAgeSeconds": age, "unknown": cli_unknown}
         ended = cli_sessions[0][2] if cli_sessions else None
         if ended is not None and ended <= now:
             binding["idleSinceSeconds"] = now - ended
@@ -280,12 +305,30 @@ def observe_codex_process(proc, now, uptime):
     return tasks, terminals, unknown
 
 
-def snapshot():
+def observe_claude_process(proc, now, uptime, registered):
+    if proc.name in registered:
+        return [], [], False
+    # A live but unregistered session cannot renew the lease by itself.
+    unknown = bool(process_stat(proc) and not mobile_runner((proc / "cmdline").read_bytes().split(b"\0")))
+    return [], [], unknown
+
+
+# Legacy native adapters can observe work outside a managed terminal too.
+# A plugin using OSC status needs no file parser or executable-name match.
+NATIVE_READERS = (
+    (claude_program, observe_claude_process, observe_claude, None),
+    (codex_program, observe_codex_process, None, "codex"),
+)
+
+
+def snapshot(with_terminals=False):
     result = {"bootId": str(uuid.UUID((PROC / "sys/kernel/random/boot_id").read_text().strip())),
               "tasks": [], "terminals": [], "unknown": False}
     now = time.time()
     uptime = float((PROC / "uptime").read_text().split()[0])
-    registered = observe_claude(Path.home(), result, now)
+    registrations = {reader: register(Path.home(), result, now) if register else set()
+                     for _, reader, register, _ in NATIVE_READERS}
+    declared = []
     for proc in PROC.iterdir():
         if not proc.name.isdecimal():
             continue
@@ -293,14 +336,12 @@ def snapshot():
             if proc.stat().st_uid != os.getuid():
                 continue
             exe = Path(os.readlink(proc / "exe").removesuffix(" (deleted)"))
-            if proc.name not in registered and claude_program(exe) and process_stat(proc):
-                args = (proc / "cmdline").read_bytes().split(b"\0")
-                if not mobile_runner(args):
-                    result["unknown"] = True
-            program = exe.name
-            if program != "codex" and not re.fullmatch(r"codex-(?:aarch64|x86_64)-unknown-linux-(?:musl|gnu)", program):
+            reader = next((fn for matches, fn, _, _ in NATIVE_READERS if matches(exe)), None)
+            if not reader:
+                if with_terminals and (binding := observe_terminal(proc, uptime)):
+                    declared.append(binding)
                 continue
-            tasks, terminals, unknown = observe_codex_process(proc, now, uptime)
+            tasks, terminals, unknown = reader(proc, now, uptime, registrations[reader])
             result["tasks"].extend(tasks)
             result["terminals"].extend(terminals)
             result["unknown"] |= unknown
@@ -308,18 +349,23 @@ def snapshot():
             continue
         except (OSError, IndexError, ValueError):
             # Linux can deny access to unrelated user processes' executable links.
-            if program_is_codex(proc):
+            if may_be_native(proc):
                 result["unknown"] = True
+    # A launcher may wrap a native reader. Keep its authoritative binding
+    # (including the last durable completion) instead of counting it twice.
+    native = {binding["terminalId"] for binding in result["terminals"]}
+    result["terminals"].extend(b for b in declared if b["terminalId"] not in native)
     result["tasks"] = list({t["id"]: t for t in result["tasks"]}.values())
     return result
 
 
-def program_is_codex(proc):
+def may_be_native(proc):
     try:
-        return (proc / "comm").read_text().strip().startswith("codex")
+        name = (proc / "comm").read_text().strip()
+        return any(prefix and name.startswith(prefix) for _, _, _, prefix in NATIVE_READERS)
     except OSError:
         return False
 
 
 if __name__ == "__main__":
-    print(json.dumps(snapshot(), separators=(",", ":")))
+    print(json.dumps(snapshot("--terminal-status" in sys.argv), separators=(",", ":")))

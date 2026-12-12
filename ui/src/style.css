@@ -2349,6 +2349,9 @@ svg {
   transform: translateY(-50%) translateX(4px);
   transition: opacity 140ms ease, transform 140ms ease;
 }
+.sidebar-tab.session-occupied > .terminal-row-actions {
+  inset-inline-end: 32px;
+}
 .sidebar-tab.active .terminal-row-actions {
   background: linear-gradient(90deg, transparent, var(--selected) 16px);
 }
@@ -2364,7 +2367,7 @@ svg {
   opacity: 1;
   transform: translateY(-50%);
 }
-.sidebar-tab:is(:hover, :focus-within, :has([aria-expanded="true"])) :is(.tab-pin, .session-activity, .session-owner) {
+.sidebar-tab:is(:hover, :focus-within, :has([aria-expanded="true"])) :is(.tab-pin, .session-activity) {
   opacity: 0;
   pointer-events: none;
 }

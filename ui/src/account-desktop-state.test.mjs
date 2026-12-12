@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  CLAUDE_DESKTOP_UPDATE_CONFIRM,
   canDeleteDesktop,
   claudeDesktopUpdateEventAction,
   desktopClipboardState,
@@ -199,7 +198,6 @@ test("single desktop uses flat mode and switches to tree mode only with multiple
 });
 
 test("claudeDesktopUpdateEventAction deduplicates prompts and respects active jobs", () => {
-  assert.equal(CLAUDE_DESKTOP_UPDATE_CONFIRM.title, "更新 Claude Desktop？");
   assert.equal(claudeDesktopUpdateEventAction({ job: null, dialogOpen: false, prompting: false }), "prompt");
   assert.equal(claudeDesktopUpdateEventAction({ job: { running: false, kind: "claude-desktop-update" }, dialogOpen: false, prompting: false }), "prompt");
   assert.equal(claudeDesktopUpdateEventAction({ job: null, dialogOpen: true, prompting: false }), "ignore");

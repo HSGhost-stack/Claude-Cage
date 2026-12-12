@@ -334,12 +334,12 @@ func maintenanceProxyFailure(action string, cause error, blocked []string, unrev
 	}
 	hosts := strings.Join(blocked, "、")
 	if unreviewedPlugin != "" {
-		reason := "该插件版本未经当前版本 Cage 审核，额外下载源未开放"
-		detail := fmt.Sprintf("安装代理已拒绝未放行的下载源（%s）。插件 %s 的当前版本或文件与本版 Cage 已审核内容不一致。请在插件市场更新或重新安装该插件，或升级 Cage 后重试。", hosts, unreviewedPlugin)
+		reason := "该插件与安装审核目录不匹配，额外下载源未开放"
+		detail := fmt.Sprintf("安装代理已拒绝未放行的下载源（%s）。插件 %s 的当前文件未匹配已审核版本。请联网重试以刷新审核目录，或在插件市场更新或重新安装该插件。", hosts, unreviewedPlugin)
 		return usererror.New(action, reason, detail, cause)
 	}
 	reason := "安装代理已拦截未放行的下载源"
-	detail := fmt.Sprintf("安装代理已拒绝访问 %s（这是 Cage 的安装代理策略限制，而非上游网络故障）。请升级 Cage 或确认插件的官方下载源是否已变更。", hosts)
+	detail := fmt.Sprintf("安装代理已拒绝访问 %s（这是 Cage 的安装代理策略限制，而非上游网络故障）。请确认插件的官方下载源是否已变更。", hosts)
 	return usererror.New(action, reason, detail, cause)
 }
 

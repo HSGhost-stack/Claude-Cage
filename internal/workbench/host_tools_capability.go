@@ -60,10 +60,19 @@ func (h *hostCapabilities) read() hostCapabilityFile {
 }
 
 func (h *hostCapabilities) load() hostCapabilityFile {
+	file, _ := h.loadChecked()
+	return file
+}
+
+// A setup failure must not be interpreted as a request for empty rules.
+func (h *hostCapabilities) loadChecked() (hostCapabilityFile, error) {
 	var file hostCapabilityFile
 	data, err := os.ReadFile(h.path)
-	if err != nil || json.Unmarshal(data, &file) != nil {
-		return hostCapabilityFile{}
+	if err != nil {
+		return hostCapabilityFile{}, err
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		return hostCapabilityFile{}, err
 	}
 	// Whatever the file says, a red line stays refused and a mode is one
 	// the table offers.
@@ -79,7 +88,7 @@ func (h *hostCapabilities) load() hostCapabilityFile {
 	}
 	file.Ports = slices.DeleteFunc(file.Ports, func(p int) bool { return p < 1 || p > 65535 })
 	file.LANHosts = slices.DeleteFunc(file.LANHosts, func(h string) bool { return validLANHost(h) != nil })
-	return file
+	return file, nil
 }
 
 func (h *hostCapabilities) update(change func(*hostCapabilityFile) error) error {

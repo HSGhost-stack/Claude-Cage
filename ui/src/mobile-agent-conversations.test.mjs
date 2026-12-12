@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { continueOptions, conversationPath, sourceGroups, validTarget } from "./mobile-cli/agent-conversations.mjs";
+import { continueOptions, conversationPath, desktopOrigin, newChoices, sourceGroups, validTarget, visibleReader, visibleSessions } from "./mobile-cli/agent-conversations.mjs";
 import { resultText, viewKey } from "./mobile-cli/plugin-views.mjs";
 import { agentGroups, hasAgents } from "./mobile-cli/agent-terminal.mjs";
 
@@ -47,37 +47,46 @@ test("shows what a quick action answered", () => {
   assert.equal(resultText(null), "");
 });
 
-test("lists Claude's conversations by where they began", async () => {
-  const { claudeGroups, desktopOrigin } = await import("./mobile-cli/agent-conversations.mjs");
-  const both = claudeGroups([{ id: "a" }, { id: "b", source: "desktop" }, { id: "c", source: "cli" }]);
+const native = { id: "workbench", title: "Workbench", builtin: true, sources: [
+  { id: "shell", kind: "cli", send: true }, { id: "window", kind: "desktop" },
+] };
+
+test("lists host sessions by declared source, including old summaries", () => {
+  const sessions = [{ id: "a" }, { id: "b", source: "desktop" }, { id: "c", source: "shell", agent_id: native.id }];
+  const rows = visibleSessions({ conversationAgents: [native], sessions }, {});
+  const both = sourceGroups(native, rows);
   assert.equal(both.headings, true);
-  assert.deepEqual(both.groups.map(g => [g.id, g.items.map(i => i.id)]), [["cli", ["a", "c"]], ["desktop", ["b"]]]);
-  assert.equal(claudeGroups([{ id: "a" }]).headings, false);
+  assert.deepEqual(both.groups.map(g => [g.source.id, g.items.map(i => i.id)]), [["shell", ["a", "c"]], ["window", ["b"]]]);
+  assert.equal(sourceGroups(native, rows.slice(0, 1)).headings, false);
   assert.equal(desktopOrigin({ source: "desktop" }), true);
   assert.equal(desktopOrigin({ source: "desktop", also: "cli" }), false);
   assert.equal(desktopOrigin({ source: "cli" }), false);
+  assert.equal(desktopOrigin(rows[1], native), true);
+  assert.equal(desktopOrigin({ ...rows[1], also: "shell" }, native), false);
 });
 
-test("a project's new offers Claude Code, sendable agent sources and terminals", async () => {
-  const { newChoices, isNewTarget } = await import("./mobile-cli/agent-conversations.mjs");
+test("a project's new offers only declared sessions, sendable agent sources and terminals", async () => {
+  const { isNewTarget } = await import("./mobile-cli/agent-conversations.mjs");
   const catalog = {
-    conversationAgents: [{ id: "claude", builtin: true }, codex, { id: "antigravity", title: "Antigravity", sources: [{ id: "desktop", title: "桌面版", send: true }] },
+    conversationAgents: [native, codex, { id: "antigravity", title: "Antigravity", sources: [{ id: "desktop", title: "桌面版", send: true }] },
       { id: "broken", title: "Broken", problem: "not running", sources: [{ id: "cli", send: true }] }],
     agents: [{ id: "codex", title: "Codex" }],
   };
   assert.deepEqual(newChoices(catalog).map(c => [c.kind, c.title]),
-    [["claude", "Claude Code"], ["conversation", "Codex"], ["conversation", "Antigravity"], ["terminal", "Codex"]]);
-  assert.equal(newChoices({}).length, 1);
+    [["session", "Workbench"], ["conversation", "Codex"], ["conversation", "Antigravity"], ["terminal", "Codex"]]);
+  assert.deepEqual(newChoices({}), []);
+  assert.deepEqual(newChoices({conversationAgents: []}), []);
+  assert.deepEqual(newChoices({conversationAgents: [codex]}).map(c => c.title), ["Codex"]);
   assert.equal(isNewTarget({ id: "new" }), true);
   assert.equal(isNewTarget({ id: "abc" }), false);
 });
 
-test("sources kept out of the list leave the list and the new choices", async () => {
-  const { claudeShown, newChoices, visibleClaudeSessions, visibleReader } = await import("./mobile-cli/agent-conversations.mjs");
-  const hidden = ["claude:desktop", "codex:cli"];
-  assert.deepEqual(visibleClaudeSessions([{ id: "a" }, { id: "b", source: "desktop" }], hidden).map(s => s.id), ["a"]);
-  assert.equal(claudeShown(hidden), true);
-  assert.equal(claudeShown(["claude:cli", "claude:desktop"]), false);
+test("sources kept out of the list leave the list and the new choices", () => {
+  const hidden = ["workbench:window", "codex:cli"];
+  const sessions = [{ id: "a" }, { id: "b", source: "desktop" }];
+  assert.deepEqual(visibleSessions({ conversationAgents: [native], sessions, hiddenSources: hidden }, {}).map(s => s.id), ["a"]);
+  assert.ok(visibleReader(native, hidden));
+  assert.equal(visibleReader(native, ["workbench:shell", "workbench:window"]), null);
   assert.deepEqual(visibleReader(codex, hidden).sources.map(s => s.id), ["desktop"]);
   assert.equal(visibleReader(codex, ["codex:cli", "codex:desktop"]), null);
   const catalog = { conversationAgents: [codex], agents: [], hiddenSources: ["claude:cli", "codex:cli"] };
@@ -86,8 +95,7 @@ test("sources kept out of the list leave the list and the new choices", async ()
   assert.equal(groups.length, 0);
 });
 
-test("new chat keeps the chosen account and source, including when sources are hidden", async () => {
-  const { newChoices } = await import("./mobile-cli/agent-conversations.mjs");
+test("new chat keeps the chosen account and source, including when sources are hidden", () => {
   const agent = { ...codex, accounts: [{ id: "default" }, { id: "work", title: "工作" }],
     sources: codex.sources.map(s => ({ ...s, send: true })) };
   const catalog = { conversationAgents: [agent], hiddenSources: ["claude:cli"] };

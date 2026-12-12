@@ -24,7 +24,7 @@ const dark = (accent, surface, ink, colors = {}, terminal = {}) => ({
 export const themeCatalog = [
   {
     id: "codex",
-    name: "Codex",
+    name: "Cage",
     group: "经典",
     description: "中性背景与蓝色强调，保持 Cage 的默认外观。",
     light: light("#339cff", "#ffffff", "#1a1c1f"),

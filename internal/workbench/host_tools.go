@@ -188,6 +188,19 @@ func (s *Server) ensureHostTools() {
 
 func (s *Server) startHostTools(serving bool) error {
 	s.cleanRemovedCLIApps()
+	// Installing, disabling or updating a plugin can change its browser
+	// authorization endpoints while the environment stays up.
+	s.mu.Lock()
+	ready, preferences := s.ready, s.preferences
+	s.mu.Unlock()
+	if ready {
+		syncCtx, finish := context.WithTimeout(s.lifetimeContext(), 8*time.Second)
+		_, err := s.guest(syncCtx, s.linuxAgentLoginPreferences(preferences.AgentPreferences))
+		finish()
+		if err != nil {
+			diagnostics.Log("warn", "host-tools", "无法更新 Agent 登录浏览器设置")
+		}
+	}
 	token, err := s.hostToolsToken()
 	if err != nil {
 		return err

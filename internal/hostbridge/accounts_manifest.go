@@ -240,6 +240,9 @@ func pathsOverlap(a, b string) bool {
 	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
+// ValidAgentCommand validates user overrides just like declarations.
+func ValidAgentCommand(args []string) bool { return checkProgram(args, "command") == nil }
+
 // checkProgram validates a terminal program and its arguments.
 func checkProgram(command []string, where string) error {
 	switch {

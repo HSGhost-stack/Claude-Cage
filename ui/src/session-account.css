@@ -17,3 +17,16 @@
 .session-account-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--green); }
 .session-account-dot.bad { background: var(--error); }
 .session-account > button:not(.session-account-pill) { display: inline-flex; align-items: center; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: inherit; font: inherit; cursor: pointer; }
+
+.session-account-options:has(.handoff-summary) {
+  border: 0;
+  padding: 0;
+  font-size: var(--s-sm);
+  gap: 14px;
+}
+.handoff-summary { overflow-wrap: anywhere; }
+.handoff-summary strong { font-size: var(--s-md); }
+.handoff-summary p { margin-top: 4px; }
+.session-account-options:has(.handoff-summary) label.check-line { margin-block: 0; min-height: 0; }
+.terminal-handoff-summary { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.terminal-handoff-summary bdi { font-size: .92em; }

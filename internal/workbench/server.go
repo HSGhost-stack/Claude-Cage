@@ -124,6 +124,7 @@ type Server struct {
 	terminals                                        terminalManager
 	notifications                                    notificationHub
 	mobileCLI                                        mobileCLIStore
+	conversationPrefMu                               sync.Mutex
 	conversationMu                                   sync.Mutex
 	conversationDiscovered                           conversationDiscovery       // guarded by conversationMu
 	conversationViews                                map[string]conversationView // guarded by conversationMu
@@ -585,6 +586,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/favorites", s.serveFavorites)
 	mux.HandleFunc("POST /api/favorites", s.serveFavorites)
 	mux.HandleFunc("POST /api/appearance", s.saveAppearance)
+	mux.HandleFunc("GET /api/appearance/sources", s.appearanceSources)
 	mux.HandleFunc("GET /api/appearance/codex", s.codexAppearance)
 	mux.HandleFunc("POST /api/appearance/guest-theme", s.syncGuestAppearance)
 	mux.HandleFunc("POST /api/settings/probe", s.probe)
@@ -664,7 +666,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/terminals/{id}/metadata", s.terminalSessionMetadata)
 	mux.HandleFunc("GET /api/terminals/{id}/stream", s.terminalStream)
 	web, _ := fs.Sub(assets, "web")
-	mux.Handle("GET /", http.FileServer(http.FS(web)))
+	mux.Handle("GET /", s.desktopWorkbench(http.FileServer(http.FS(web))))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin, err := url.Parse(s.origin)
 		if err != nil || r.Host != origin.Host {
@@ -999,7 +1001,7 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	input.MobileRelay = s.preferences.MobileRelay
 	input.BalancedDisplay = s.preferences.BalancedDisplay
 	input.ProjectFileCache = s.preferences.ProjectFileCache
-	input.ReuseClaudeLogin = s.preferences.ReuseClaudeLogin
+	input.loadAgentPreferences(s.preferences)
 	input.TransferAllowUnclean = s.preferences.TransferAllowUnclean
 	hostTools, hostPluginsOff := s.preferences.HostTools, s.preferences.HostPluginsOff
 	approvalPreferences := s.preferences

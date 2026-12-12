@@ -153,11 +153,11 @@ func (s *Server) connectTerminal(w http.ResponseWriter, r *http.Request, automat
 				jsonReply(w, view)
 				return
 			}
-			http.Error(w, "原会话仍在电脑终端运行，请先退出其中的 Claude Code，再接续同一段历史", 409)
+			http.Error(w, "原会话仍在电脑终端运行，请先退出原会话再接续", 409)
 			return
 		}
 	}
-	terminal, err := s.createTerminal(terminalRequest{Workspace: view.Workspace, Kind: "claude", sharedID: view.ID, requestContext: r.Context()})
+	terminal, err := s.createTerminal(terminalRequest{Workspace: view.Workspace, Kind: claudeAgentInfo().Terminal.Kind, sharedID: view.ID, requestContext: r.Context()})
 	if err != nil {
 		http.Error(w, err.Error(), 409)
 		return
@@ -330,8 +330,42 @@ func (s *Server) mobileSessions(w http.ResponseWriter, r *http.Request) {
 			sessions[i].Paused = false
 		}
 	}
-	jsonReply(w, map[string]any{"sessions": sessions, "notice": notice})
+	reply := map[string]any{"sessions": nativeSessionRows(sessions, claudeAgentInfo().ID), "notice": notice}
+	if archived {
+		list, err := s.archivedConversations(granted)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		reply["conversations"] = list
+	}
+	jsonReply(w, reply)
 }
+
+// The adapter, not the transcript, owns the agent ID. Keep the wire
+// field distinct from "agent", which older phones use to route plugin
+// records to /conversations instead of /cli/sessions.
+type nativeSessionRow struct {
+	mobileSummary
+	AgentID       string `json:"agent_id"`
+	RunningSource string `json:"running_source,omitempty"`
+}
+
+func nativeSessionRows(sessions []mobileSummary, agent string) []nativeSessionRow {
+	rows := make([]nativeSessionRow, len(sessions))
+	for i, session := range sessions {
+		row := nativeSessionRow{mobileSummary: session, AgentID: agent}
+		if session.Running {
+			row.RunningSource = "cli"
+			if session.ClaudeDesktop {
+				row.RunningSource = "desktop"
+			}
+		}
+		rows[i] = row
+	}
+	return rows
+}
+
 func (s *Server) mobileNewSession(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		ID        string `json:"id"`
@@ -377,7 +411,7 @@ func (s *Server) mobileNewSession(w http.ResponseWriter, r *http.Request) {
 	// Older phones do not send shared. The host chooses the common session
 	// implementation, so updating only the computer still fixes new sessions.
 	if len(view.Turns) == 0 {
-		if _, err := s.createTerminal(terminalRequest{Workspace: workspace, Kind: "claude", sharedID: view.ID, requestContext: r.Context()}); err != nil {
+		if _, err := s.createTerminal(terminalRequest{Workspace: workspace, Kind: claudeAgentInfo().Terminal.Kind, sharedID: view.ID, requestContext: r.Context()}); err != nil {
 			http.Error(w, err.Error(), 409)
 			return
 		}

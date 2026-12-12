@@ -22,10 +22,11 @@ import (
 )
 
 type Preferences struct {
-	ReuseClaudeLogin     bool `json:"reuse_claude_login"`
-	TransferAllowUnclean bool `json:"transfer_allow_unclean"`
-	BalancedDisplay      bool `json:"balanced_display"`
-	ProjectFileCache     bool `json:"project_file_cache"`
+	AgentPreferences     agentPreferences `json:"agent_preferences"`
+	ReuseClaudeLogin     bool             `json:"reuse_claude_login"`
+	TransferAllowUnclean bool             `json:"transfer_allow_unclean"`
+	BalancedDisplay      bool             `json:"balanced_display"`
+	ProjectFileCache     bool             `json:"project_file_cache"`
 	// HostTools lets Claude in the environment run commands on this computer.
 	HostTools bool `json:"host_tools,omitempty"`
 	// HostPluginsOff names the plugins the user turned off, separated by
@@ -79,7 +80,7 @@ const defaultBrowserHomeURL = "https://www.bing.com/"
 
 func claudeTerminalCommand(p Preferences) string {
 	if strings.TrimSpace(p.ClaudeTerminalCommand) == "" {
-		return "claude"
+		return claudeAgentInfo().Terminal.Command
 	}
 	return strings.TrimSpace(p.ClaudeTerminalCommand)
 }
@@ -166,7 +167,8 @@ func (s *Server) prepareEnvironment() error {
 
 type Settings struct {
 	Preferences
-	DNSURL string `json:"dns_url"`
+	originalBuiltin agentPreference
+	DNSURL          string `json:"dns_url"`
 	// Backup DoH endpoints tried through the selected proxy after dns_url,
 	// the opt-in second public provider, and numeric DoH endpoints that
 	// resolve proxy server names on the host network.
@@ -244,8 +246,9 @@ func settingsView(c cage.Config, p Preferences) Settings {
 		p.MobileRelay = ""
 	}
 	p.BrowserHomeURL = browserHomeURL(p)
-	p.ClaudeTerminalCommand = claudeTerminalCommand(p)
-	return Settings{Preferences: p, DNSURL: c.DNSURL, DNSFallbackURLs: nonNil(c.DNS.FallbackURLs()), DNSPublicFallback: c.DNS.PublicFallback, DNSBootstrapURLs: nonNil(c.DNS.BootstrapURLs()), Timezone: c.Timezone, Locale: c.Locale, BrowserLanguage: c.BrowserLanguage, ExitPolicy: c.ExitPolicy.Normalized()}
+	view := Settings{Preferences: p, DNSURL: c.DNSURL, DNSFallbackURLs: nonNil(c.DNS.FallbackURLs()), DNSPublicFallback: c.DNS.PublicFallback, DNSBootstrapURLs: nonNil(c.DNS.BootstrapURLs()), Timezone: c.Timezone, Locale: c.Locale, BrowserLanguage: c.BrowserLanguage, ExitPolicy: c.ExitPolicy.Normalized()}
+	view.loadAgentPreferences(p)
+	return view
 }
 func proposedSettings(input Settings, old cage.Config, profile string) (cage.Config, Preferences, error) {
 	if input.ExitPolicy == (cage.ExitPolicy{}) {
@@ -261,13 +264,13 @@ func proposedSettings(input Settings, old cage.Config, profile string) (cage.Con
 	if input.DebianMirror != "" && !cage.ValidDebianMirror(input.DebianMirror) {
 		return c, input.Preferences, errors.New("Debian 软件源只能选择官方源优先、指定国内镜像优先或固定官方源")
 	}
-	p := input.Preferences
+	p := input.profilePreferences()
 	p.MobileRelay = strings.TrimSuffix(strings.TrimSpace(p.MobileRelay), "/")
 	if p.MobileRelay != "" && (!strings.HasPrefix(p.MobileRelay, "https://") || !mobilelink.ValidRelayOrigin(p.MobileRelay)) {
 		return c, p, errors.New("中继地址须为 HTTPS 地址，只包含主机和可选端口")
 	}
 	if len(p.ClaudeTerminalCommand) > 4096 || strings.ContainsAny(p.ClaudeTerminalCommand, "\x00\r\n") {
-		return c, p, errors.New("Claude 终端命令必须为一行，且不超过 4096 字节")
+		return c, p, errors.New("Agent 终端命令必须为一行，且不超过 4096 字节")
 	}
 	p.ClaudeTerminalCommand = claudeTerminalCommand(p)
 	p.BrowserHomeURL = strings.TrimSpace(browserHomeURL(p))

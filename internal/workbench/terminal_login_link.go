@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -28,16 +29,20 @@ func claudeAuthorizationURL(raw string) bool {
 	return false
 }
 
+func agentAuthorizationURL(raw string, endpoints []string) bool {
+	if len(raw) > 8192 || strings.ContainsAny(raw, "\r\n\t \\") {
+		return false
+	}
+	base, query, ok := strings.Cut(raw, "?")
+	return ok && query != "" && slices.Contains(endpoints, strings.TrimSuffix(base, "/"))
+}
+
 func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		URL  string `json:"url"`
 		Open bool   `json:"open,omitempty"`
 	}
 	if !readJSON(w, r, &input) {
-		return
-	}
-	if !claudeAuthorizationURL(input.URL) {
-		http.Error(w, "请选择 Claude 官方授权链接", 400)
 		return
 	}
 	terminal := s.terminals.get(r.PathValue("id"))
@@ -64,10 +69,43 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.op.Unlock()
-	a, err := s.accountForRoute(terminal.accountID())
-	if err != nil {
-		requestError(w, err)
-		return
+	terminal.mu.Lock()
+	agent, account := terminal.agent, terminal.agentAccountID
+	terminal.mu.Unlock()
+	s.mu.Lock()
+	preferences := s.preferences
+	s.mu.Unlock()
+	reuse := preferences.ReuseClaudeLogin
+	var a claudeAccount
+	if agent != "" {
+		p, ok := s.agentApp(agent)
+		if !ok || !agentAuthorizationURL(input.URL, s.agentLoginURLs(p)) {
+			http.Error(w, "请选择当前 Agent 的授权链接", 400)
+			return
+		}
+		if account == "" {
+			account = appDefaultID
+		}
+		record, _, err := s.agentTerminalAccount(p, account)
+		if err != nil {
+			requestError(w, err)
+			return
+		}
+		if !record.isDefault() {
+			a.ID, a.ProxyNodeID, a.Source = record.ID, record.ProxyNodeID, "agent"
+		}
+		reuse = preferences.AgentPreferences.values()[agent].ReuseLogin
+	} else {
+		if !claudeAuthorizationURL(input.URL) {
+			http.Error(w, "请选择当前 Agent 的授权链接", 400)
+			return
+		}
+		var err error
+		a, err = s.accountForRoute(terminal.accountID())
+		if err != nil {
+			requestError(w, err)
+			return
+		}
 	}
 	login := terminal.id
 	if terminal.loginGuestID != "" {
@@ -88,9 +126,6 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	s.mu.Lock()
-	reuse := s.preferences.ReuseClaudeLogin
-	s.mu.Unlock()
 	open := map[string]any{"login": login, "url": input.URL, "private": !reuse}
 	if a.Source != "" {
 		open["account"] = a.ID

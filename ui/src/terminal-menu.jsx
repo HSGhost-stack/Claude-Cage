@@ -14,7 +14,7 @@ import {
 } from "./terminal-menu-state.mjs";
 
 export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOfficialCLI, agents, appAccounts, onClose, onSelect,
-  claudeEnabled = true, chats = [], onChat, onDesktop, fallback = "" }) {
+  builtinEnabled, builtinAgent, chats = [], onChat, desktops = [], onDesktop, fallback = "" }) {
   const tr = useTranslation();
   const accounts = useMemo(() => profiles.accounts?.filter(profile => !profile.browser_profile || profile.email) ?? null, [profiles.accounts]);
   const menu = useRef(null);
@@ -94,7 +94,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
     if (next !== account) applyAccount(next);
   }, [configuring, account, accounts, profiles.scheduling?.switch_policy]);
   const configureCode = () => {
-    if (!usesOfficialCLI) { onSelect("claude"); return; }
+    if (!usesOfficialCLI) { onSelect(builtinAgent.terminal.kind); return; }
     manualAccount.current = false;
     manualHandoff.current = false;
     applyAccount(defaultTerminalAccount(accounts));
@@ -105,7 +105,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
   if (launching) {
     return <AgentLaunchForm menuRef={menu} agent={launching} apps={appAccounts} busy={busy} onStart={startAgent} />;
   }
-  if (configuring) {
+  if (configuring && builtinEnabled) {
     const eligible = eligibleAutoAccounts(accounts);
     const autoDisabled = autoSelectionUnavailable(accounts);
     const sources = account === "auto" ? eligible : (accounts || []).filter(a => a.id === account);
@@ -115,7 +115,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
       : hasBackup ? "使用同一接续分组内的可用账号。"
       : "目前没有同组备用账号。在账号管理中设置接续分组并启用备用账号后生效。";
     return <div ref={menu} id="terminal-create-menu" className="terminal-create-menu terminal-create-form"
-      role="group" aria-label={tr("新建 Claude Code 终端")}>
+      role="group" aria-label={tr("{0} 终端", builtinAgent?.title)}>
       <label>{tr("启动账号")}
         <InlineSelect inline aria-label={tr("启动账号")} value={account} disabled={busy} onValueChange={selectAccount}>
           <option value="auto" disabled={autoDisabled}>{tr("自动选择账号")}</option>
@@ -128,7 +128,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
       <label className="check-line"><input type="checkbox" checked={handoff} disabled={busy}
         onChange={e => { manualHandoff.current = true; setHandoff(e.target.checked); }} />{tr("额度用尽后自动接续")}</label>
       {handoff && <small>{tr(handoffNote)}</small>}
-      <button className="primary" disabled={busy || (autoDisabled && account === "auto")} onClick={() => onSelect("claude", account, handoff)}>{tr("创建 Claude Code 终端")}</button>
+      <button className="primary" disabled={busy || (autoDisabled && account === "auto")} onClick={() => onSelect(builtinAgent.terminal.kind, account, handoff)}>{tr("打开终端")}</button>
     </div>;
   }
   return (
@@ -138,14 +138,14 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
         {tr("最多同时运行 {0} 个终端，请先关闭或归档不用的会话", TERMINAL_LIMIT)}
       </p>}
       {fallback && <p className="terminal-limit-note" role="status">{fallback}</p>}
-      {claudeEnabled && <button role="menuitem" disabled={busy || atLimit} onClick={configureCode}>
-        <AgentIcon />{tr("Claude 终端")}
+      {builtinEnabled && <button role="menuitem" disabled={busy || atLimit} onClick={configureCode}>
+        <AgentIcon />{tr("{0} 终端", builtinAgent.title)}
       </button>}
       <AgentMenuItems agents={agents} apps={appAccounts} disabled={busy || atLimit} onStart={startAgent} onConfigure={setLaunching} />
       <button role="menuitem" disabled={busy || atLimit} onClick={() => onSelect("shell")}>
         <TerminalSquare size={16} />{tr("普通终端")}
       </button>
-      {!choice.split && (chats.length > 0 || onDesktop) && <>
+      {!choice.split && (chats.length > 0 || desktops.length > 0) && <>
         <div className="menu-separator" role="separator" />
         {chats.map(chat => {
           const label = [chat.agentTitle, chat.sourceTitle || chat.kind, chat.account_title ||
@@ -155,8 +155,13 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
             <MessageSquare size={15} /><span className="project-chat-option">{label}</span>
           </button>;
         })}
-        {onDesktop && <button type="button" role="menuitem" disabled={busy} onClick={onDesktop}>
-          <Monitor size={15} />{tr("打开 Claude Desktop")}</button>}
+        {desktops.map(item => {
+          const label = tr("打开 {0}", [item.title, tr("桌面版"), item.label].filter(Boolean).join(" · "));
+          return <button key={item.agent + "/" + item.account} type="button" role="menuitem" disabled={busy}
+            title={label} onClick={() => onDesktop(item)}>
+            <Monitor size={15} /><span className="project-chat-option">{label}</span>
+          </button>;
+        })}
       </>}
     </div>
   );

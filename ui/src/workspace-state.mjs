@@ -1,3 +1,5 @@
+import { loginTerminal } from "./native-session-adapter.mjs";
+
 export function readLocal(key, fallback) {
   try {
     return JSON.parse(localStorage.getItem(key)) ?? fallback;
@@ -150,8 +152,7 @@ export function projectName(path, groups = [], fallback = "新项目") {
 }
 
 export function tabName(tab, saved, project, localize = value => value) {
-  const title = tab.terminalKind === "claude-login" && tab.title === "Claude 账号登录"
-    ? localize("Claude 账号登录") : tab.title;
+  const title = loginTerminal(tab) ? localize(tab.title) : tab.title;
   const name = saved[tab.id]?.title || (tab.kind === "editor"
     ? `${localize("文件")} · ${tab.workspace ? localize(projectName(tab.workspace)) : project}`
     : title) || localize("新标签页");

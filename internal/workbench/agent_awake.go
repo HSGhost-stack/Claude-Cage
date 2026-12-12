@@ -202,7 +202,11 @@ func (s *Server) sampleAgentAwake(ctx context.Context) agentAwakeSample {
 	}
 	// The fork's shared guest connection carries no stdin, so the probe
 	// travels as a heredoc; guestQuick keeps the same 64 KiB answer limit.
-	raw, err := s.guestQuick(ctx, "exec /usr/bin/python3 -I - <<'CAGE_AGENT_AWAKE_PROBE'\n"+string(agentActivityProbe)+"\nCAGE_AGENT_AWAKE_PROBE")
+	probe := "exec /usr/bin/python3 -I -"
+	if s.terminals.hasAgentReport() {
+		probe += " --terminal-status"
+	}
+	raw, err := s.guestQuick(ctx, probe+" <<'CAGE_AGENT_AWAKE_PROBE'\n"+string(agentActivityProbe)+"\nCAGE_AGENT_AWAKE_PROBE")
 	var sample struct {
 		keepawake.Snapshot
 		Terminals []awakeTerminalBinding `json:"terminals"`

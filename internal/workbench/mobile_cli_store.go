@@ -72,6 +72,7 @@ type mobileDecision struct {
 	reply chan bool
 }
 type mobileSession struct {
+	DefaultHome     bool              `json:"default_home,omitempty"`
 	SwitchPolicy    string            `json:"switch_policy,omitempty"`
 	AccountFailure  string            `json:"account_failure,omitempty"`
 	AccountSwitch   *claudeSwitchView `json:"account_switch,omitempty"`
@@ -177,6 +178,10 @@ func (record *mobileRecord) summary() mobileSummary {
 func (record *mobileRecord) snapshot() mobileSession {
 	view := record.mobileSession
 	view.AccountID = record.Account.ID
+	// An absent account ID can also mean an old or unrecognized profile.
+	// Mark only a known default home without exposing its path to the phone.
+	config := strings.TrimSuffix(strings.ReplaceAll(record.GuestConfig, "\\", "/"), "/")
+	view.DefaultHome = view.AccountID == "" && record.Account.GuestID == "default" && strings.HasSuffix(config, "/.claude")
 	if sw := record.Switch; sw != nil {
 		view.AccountSwitch = &claudeSwitchView{ID: sw.ID, Phase: sw.Phase, TargetLabel: sw.TargetLabel, Error: sw.Error}
 	}

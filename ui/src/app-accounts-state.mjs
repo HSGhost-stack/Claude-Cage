@@ -12,6 +12,16 @@ export function pluginApps(apps) {
   return (apps || []).filter((app) => !app.builtin);
 }
 
+// Keep account maintenance available when CLI launches are disabled.
+// A desktop whose adapter lacks quota readings cannot switch automatically.
+export function appAccountActions(app, registry) {
+  const agent = registry?.agents?.find(entry => entry.id === app.app);
+  return {
+    terminal: Boolean(app.cli && !registry?.cli?.disabled?.includes(app.app)),
+    autoSwitch: Boolean(app.desktop && agent?.capabilities?.includes("auto_switch")),
+  };
+}
+
 // windowRows are an account's readings in display order: time windows
 // first, then models, the model in use first among them.
 export function windowRows(account, now) {

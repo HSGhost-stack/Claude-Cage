@@ -1,11 +1,12 @@
 import { mobileText } from "./language.mjs";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { LoaderCircle, PanelLeft, Zap } from "lucide-react";
 import { accessDenied, mobileRequest } from "./transport.mjs";
 import { loadShellInfo, pluginViewsBase } from "./device-shell.mjs";
 import { createPluginViewHost, ERRORS, ProtocolError } from "../plugin-view-host.mjs";
 import "./plugin-views.css";
-import { resultText, viewKey } from "./plugin-views.mjs";
+import { conversationViews, resultText, viewKey } from "./plugin-views.mjs";
 
 export { viewKey };
 
@@ -48,16 +49,20 @@ function saveState(view, state) {
 }
 
 // PluginFrame frames one page or card and answers its requests.
-export function PluginFrame({ view, base, presentation = "page", height, onOpenUrl, onNotify, onConfirm, onDenied }) {
+export function PluginFrame({ view, base, presentation = "page", height, conversation, onUnavailable, onOpenUrl, onNotify, onConfirm, onDenied }) {
   const frame = useRef(null);
   const actions = useRef({});
-  actions.current = { onOpenUrl, onNotify, onConfirm, onDenied };
+  actions.current = { onOpenUrl, onNotify, onConfirm, onDenied, onUnavailable };
+  const openUrls = JSON.stringify(view.open_urls || []);
+  const context = JSON.stringify(conversation);
   const source = base && view.entry ? base + view.plugin + "/" + view.id + "/" + view.entry : "";
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!source) return undefined;
+    let live = true;
+    const timeout = context && setTimeout(() => actions.current.onUnavailable?.(), 8000);
     const send = message => frame.current?.contentWindow?.postMessage(message, "*");
     const host = createPluginViewHost({
-      plugin: view.plugin, view: view.id, presentation, openUrls: view.open_urls || [], hasServer: Boolean(view.server),
+      plugin: view.plugin, view: view.id, presentation, openUrls: JSON.parse(openUrls), hasServer: Boolean(view.server),
       locale: document.documentElement.lang || "zh-CN",
       call: async request => {
         try { return await mobileRequest("/views/call", { body: { plugin: view.plugin, view: view.id, ...request } }); }
@@ -77,14 +82,64 @@ export function PluginFrame({ view, base, presentation = "page", height, onOpenU
     });
     const receive = event => {
       if (!frame.current || event.source !== frame.current.contentWindow) return;
-      void host.handle(event.data).then(reply => { if (reply) send(reply); });
+      void host.handle(event.data).then(reply => {
+        if (!live || !reply) return;
+        if (context && event.data?.method === "ui/initialize" && reply.result) {
+          clearTimeout(timeout);
+          reply.result.capabilities.conversation = true;
+          reply.result.conversation = JSON.parse(context);
+        }
+        send(reply);
+      });
     };
     window.addEventListener("message", receive);
-    return () => window.removeEventListener("message", receive);
-  }, [source, view.plugin, view.id, view.server, presentation, view.open_urls]);
+    return () => { live = false; clearTimeout(timeout); window.removeEventListener("message", receive); };
+  }, [source, view.plugin, view.id, view.server, presentation, openUrls, context]);
   if (!source) return <div className="plugin-frame-empty"><PanelLeft size={22} /><p>{mobileText("这个插件页面只能在 Cage 手机 App 里打开。")}</p></div>;
-  return <iframe ref={frame} className={"plugin-frame plugin-frame-" + presentation} src={source} title={view.title}
+  return <iframe ref={frame} className={"plugin-frame plugin-frame-" + presentation} src={source} title={view.title} onError={onUnavailable}
     style={height ? { height: height + "px" } : undefined} sandbox="allow-scripts" referrerPolicy="no-referrer" />;
+}
+
+// Preserve a draft when users switch back from a custom conversation view.
+// The key supplied by the caller scopes consent to this conversation.
+export function ConversationPage({ catalog, row, base, headerSlot, onConfirm, onNotify, onOpenUrl, onDenied, children }) {
+  const options = conversationViews(catalog, row, base);
+  const [choice, choose] = useState(null);
+  const pageKey = page => JSON.stringify([viewKey(page), options.owner, options.context, page.entry, page.server, page.open_urls]);
+  const view = options?.pages.find(page => choice === null ? viewKey(page) === options.automatic : pageKey(page) === choice);
+  const key = view && pageKey(view);
+  useEffect(() => {
+    if (key && choice === null) choose(key);
+    if (choice && !key) choose("");
+  }, [choice, key]);
+  const open = async page => {
+    if (page.plugin !== options.owner && !await onConfirm({
+      title: mobileText("用插件打开会话"),
+      message: mobileText("插件 {0} 将获得本次会话的标识、来源和账号标识。", page.plugin),
+      confirmLabel: mobileText("打开"),
+    })) return;
+    choose(pageKey(page));
+  };
+  const header = view && <div className="chat-header chat-header--inline">
+    <h1>{row.title || view.title}</h1>
+    <button type="button" className="quick-action" onClick={() => choose("")}>{mobileText("标准视图")}</button>
+  </div>;
+  return <>
+    {view ? <>
+      {headerSlot ? createPortal(header, headerSlot) : <section className="chat-header chat-header--bar">{header}</section>}
+      <section className="plugin-page" aria-label={view.title}>
+        <PluginFrame key={key} view={view} base={base} onOpenUrl={onOpenUrl} onNotify={onNotify} onConfirm={onConfirm}
+          onDenied={onDenied} conversation={options.context} onUnavailable={() => {
+            choose(""); onNotify(mobileText("插件页面未响应，已切回标准视图。"), "error");
+          }} />
+      </section>
+    </> : options && <div className="quick-actions" role="group" aria-label={mobileText("会话视图")}>
+      {options.pages.map(page => <button key={viewKey(page)} type="button" className="quick-action" onClick={() => open(page)}>
+        <PluginIcon view={page} />{page.title}
+      </button>)}
+    </div>}
+    <React.Activity mode={view ? "hidden" : "visible"}>{children}</React.Activity>
+  </>;
 }
 
 // PluginPageTools lists the plugins' pages among the side panel's tools,

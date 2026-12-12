@@ -54,7 +54,7 @@ export function DiagnosticSettings() {
 export class DiagnosticBoundary extends React.Component {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch(error, info) { reportDiagnostic("react", new Error(`${error.message}\n${error.stack || ""}\n${info.componentStack || ""}`)); }
+  componentDidCatch(error, info) { window.dispatchEvent(new Event("cage-ui-failed")); reportDiagnostic("react", new Error(`${error.message}\n${error.stack || ""}\n${info.componentStack || ""}`)); }
   render() {
     if (!this.state.failed) return this.props.children;
     return <main style={{ padding: 32 }}>

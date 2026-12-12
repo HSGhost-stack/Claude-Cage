@@ -224,9 +224,9 @@ func (s *Server) attach() error {
 		return errors.New("环境尚未启动")
 	}
 	s.mu.Lock()
-	reuseLogin := s.preferences.ReuseClaudeLogin
+	loginPreferences := s.preferences
 	s.mu.Unlock()
-	snapshot := linuxLoginPreferences(reuseLogin) + "\n" + guestConnectionSnapshot
+	snapshot := linuxLoginPreferences(loginPreferences.ReuseClaudeLogin) + "\n" + s.linuxAgentLoginPreferences(loginPreferences.AgentPreferences) + "\n" + guestConnectionSnapshot
 	b, err := s.guest(ctx, snapshot)
 	if err != nil && ctx.Err() == nil && guestProbeTransportLost(classifyGuestProbeError(ctx, err)) {
 		// The login preference is idempotent. A new connection can read the
@@ -908,13 +908,13 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 		}
 	}
 	loginPrefsCommitted := false
-	if !changed && oldPrefs.ReuseClaudeLogin != v.Preferences.ReuseClaudeLogin && s.vmRunning() {
-		if err := s.syncLoginPreferences(s.operationContext(), v.Preferences.ReuseClaudeLogin); err != nil {
+	if !changed && (oldPrefs.ReuseClaudeLogin != v.Preferences.ReuseClaudeLogin || oldPrefs.AgentPreferences != v.Preferences.AgentPreferences) && s.vmRunning() {
+		if err := s.syncLoginPreferences(s.operationContext(), v.Preferences); err != nil {
 			return err
 		}
 		defer func() {
 			if !loginPrefsCommitted {
-				_ = s.syncLoginPreferences(s.operationContext(), oldPrefs.ReuseClaudeLogin)
+				_ = s.syncLoginPreferences(s.operationContext(), oldPrefs)
 			}
 		}()
 	}

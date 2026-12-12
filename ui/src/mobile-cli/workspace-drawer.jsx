@@ -1,19 +1,18 @@
 import { mobileText } from "./language.mjs";
 import React, { useEffect, useRef } from "react";
-import { Folder, FolderOpen, Globe2, LoaderCircle, LogOut, Monitor, Plus, Settings, Sparkles } from "lucide-react";
+import { Folder, FolderOpen, Globe2, LoaderCircle, LogOut, Plus, Settings } from "lucide-react";
 import { InlineSelect } from "./inline-select";
 import { SessionRow, sortSessions } from "./session-row";
-import { AgentTerminalRows, ClaudeGroupTitle, agentTreeTitle } from "./agent-terminal.jsx";
+import { AgentTerminalRows, agentTreeTitle } from "./agent-terminal.jsx";
 import { DeviceHeading, InterfaceNotice } from "./device-switcher.jsx";
 import { PluginPageTools } from "./plugin-views.jsx";
-import { ClaudeSessionRows } from "./agent-conversation.jsx";
+import { SessionRows } from "./agent-conversation.jsx";
 import { AppTools } from "./desktop-apps.jsx";
-import { claudeShown, visibleClaudeSessions } from "./agent-conversations.mjs";
+import { hasAgents } from "./agent-terminal.mjs";
+import { canStartTerminal, sourceTitle, visibleReader, visibleSessions } from "./agent-conversations.mjs";
 
 export const workspaceTools = [
   {id:"browser", name:mobileText("浏览器"), icon:Globe2},
-  {id:"claude", name:"Claude.ai", icon:Sparkles},
-  {id:"desktop", name:"Claude Desktop", icon:Monitor},
 ];
 
 export function CodeNavigation({catalog, project, sessions, current, creating, onProject, onSession, onNew, onAction, formatTime, terminals}) {
@@ -37,17 +36,16 @@ export function CodeNavigation({catalog, project, sessions, current, creating, o
 
 export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, creating, onNew, onSession, onAction, formatTime, terminals}) {
   const projects = catalog?.projects || [];
+  const reader = visibleReader(catalog?.conversationAgents?.find(agent => agent.builtin), catalog?.hiddenSources);
   return <section className="project-tree" aria-label={mobileText("项目和会话")}>
     <h2>{agentTreeTitle(catalog)}</h2>
-    {catalog?.shared_sessions === false && <p className="nav-note">{mobileText("当前启动配置使用独立移动会话。共享电脑终端需要使用 claude 启动命令。")}</p>}
+    {reader && catalog.shared_sessions === false && canStartTerminal(catalog, reader.id) && <p className="nav-note">{mobileText("{0} 当前使用独立移动会话。要共享电脑终端，请在电脑上恢复默认启动命令。", reader.title || reader.id)}</p>}
     {!catalog ? <p className="nav-note" role="status">{mobileText("正在读取项目…")}</p> :
       !projects.length ? <p className="nav-note">{mobileText("请在电脑 Cage 打开项目。")}</p> : projects.map((project, index) => {
         const path = project.path;
         const open = expanded.get(path) ?? (path === projectPath || index === 0);
         const name = projects.some(other => other !== project && other.name === project.name) ? path : project.name;
-        const sessions = visibleClaudeSessions(catalog.sessions.filter(s => (project.folders || [path]).includes(s.workspace)), catalog.hiddenSources)
-          .sort(sortSessions);
-        const showClaude = claudeShown(catalog.hiddenSources);
+        const sessions = visibleSessions(catalog, project).sort(sortSessions);
         return <div className="tree-project" key={path}>
           <div className="tree-row">
             <button type="button" className="tree-folder" title={path} aria-label={mobileText("项目 {0}", name)}
@@ -61,10 +59,10 @@ export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, 
             </button>
           </div>
           {open && <ul className="tree-sessions" aria-label={mobileText("{0}的会话", name)}>
-            {terminals && showClaude && <ClaudeGroupTitle catalog={catalog} />}
-            {!showClaude ? null : sessions.length ? <ClaudeSessionRows sessions={sessions} renderRow={s => <SessionRow key={s.id} session={s} current={s.id === sessionID} disabled={creating}
-              detail={[s.paused && formatTime(s.updated_at), s.claude_desktop && mobileText("桌面版运行中"),
-                s.also && mobileText("也在{0}中用过", s.also === "desktop" ? mobileText("桌面版") : "CLI")].filter(Boolean).join(" · ")}
+            {terminals && reader && hasAgents(catalog) && <li className="agent-group-title"><span role="heading" aria-level="3">{reader.title || reader.id}</span></li>}
+            {!reader ? null : sessions.length ? <SessionRows reader={reader} sessions={sessions} renderRow={s => <SessionRow key={s.id} session={s} current={s.id === sessionID} disabled={creating}
+              detail={[s.paused && formatTime(s.updated_at), s.running_source === "desktop" && mobileText("桌面版运行中"),
+                s.also && mobileText("也在{0}中用过", sourceTitle(reader, s.also))].filter(Boolean).join(" · ")}
               onSelect={() => onSession(s.workspace, s.id)} onAction={onAction}/>} /> : <li className="tree-empty">{mobileText("暂无会话")}</li>}
             {terminals && <AgentTerminalRows catalog={catalog} project={project} disabled={creating} {...terminals} />}
           </ul>}
@@ -78,7 +76,7 @@ function WorkspaceSidebarBody({active, name, onTool, onExit, onSettings, nativeP
     <DeviceHeading name={name} />
     <InterfaceNotice />
     <div className="drawer-content">
-      <nav className="workspace-tools" aria-label={mobileText("远程工具")}>{workspaceTools.filter(tool => tool.id === "browser").map(({id, name:toolName, icon:Icon}) =>
+      <nav className="workspace-tools" aria-label={mobileText("远程工具")}>{workspaceTools.map(({id, name:toolName, icon:Icon}) =>
         <button key={id} type="button" className="tool-link" aria-current={id === active ? "page" : undefined} onClick={() => onTool(id)}>
           <Icon size={19} /><span>{toolName}</span>
         </button>)}

@@ -9,12 +9,12 @@ import { ProjectDialog } from "./project-dialog";
 import { SafetyMessage } from "./safety-message";
 import { useWindowVisibility } from "./window-visibility";
 import { useTranslation } from "./interface-language.mjs";
-import { derivePluginDesktopAppState } from "./plugin-desktop-app-state.mjs";
+import { derivePluginDesktopAppState, desktopAppPath } from "./plugin-desktop-app-state.mjs";
+import { requestDesktopUpdate } from "./environment-desktops.mjs";
 import { resetDisplaySizeWarning } from "./display-size-warnings.mjs";
 import "./claude-desktop.css";
 
-export const desktopAppPath = (plugin, app) =>
-  `/desktop-apps/${encodeURIComponent(plugin)}/${encodeURIComponent(app)}`;
+export { desktopAppPath };
 
 // PluginDesktopApp is a vendor's application that a plugin runs in the
 // environment: installed from the vendor's source at its latest release,
@@ -72,7 +72,9 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
     setSubmitting(true);
     setError("");
     try {
-      const job = await api(`${path}/${action}`, {});
+      const job = action === "update"
+        ? await requestDesktopUpdate({ path, status: path + "/status", title: app.title }, api, onConfirm, tr)
+        : await api(`${path}/${action}`, {});
       if (job?.local) {
         setState((prev) => prev
           ? { ...prev, busy: true, action, message: job.message || prev.message, error: "" }
@@ -147,7 +149,7 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
         setError(status.job.error);
         return;
       }
-      if (["desktop-app-install", "desktop-app-update"].includes(status.job.kind)) run("start");
+      if (status.job.kind === "desktop-app-install" && !status.job.canceled) run("start");
       else refresh();
       return;
     }
@@ -168,10 +170,6 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
   }, [runningInstance]);
   const appUploads = uploads.filter((item) => state?.id && item.desktop === state.id);
   const directoryRequest = appUploads.find((item) => item.directory && item.id !== closedChooser);
-  const update = async () => {
-    if (state?.running && !await onConfirm({ title: tr("更新 {0}？", app.title), body: tr("请先保存应用内的工作。更新会关闭应用，安装官方最新版本后重新打开；登录与设置继续保留。"), confirm: tr("更新应用") })) return;
-    run("update");
-  };
   const remove = async () => {
     if (!await onConfirm({ title: tr("卸载 {0}？", app.title), body: tr("卸载会删除应用文件。登录、设置和项目留在环境中，重新安装后继续使用。"), confirm: tr("卸载应用") })) return;
     run("remove");
@@ -268,7 +266,7 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
                     <button className="primary" disabled={sessionBusy || !status?.vm_running} onClick={() => run("start")}>
                       <Monitor size={16} />{tr("打开应用")}
                     </button>
-                    <button className="quiet-button" disabled={maintenanceBusy} title={maintenanceHint} onClick={update}>
+                    <button className="quiet-button" disabled={maintenanceBusy} title={maintenanceHint} onClick={() => run("update")}>
                       {tr("更新应用")}
                     </button>
                     <button type="button" className={`quiet-button claude-config-toggle ${launchOpen ? "open" : ""}`} aria-expanded={launchOpen} onClick={() => { setLaunchOpen(!launchOpen); setLaunchSaved(false); }}>

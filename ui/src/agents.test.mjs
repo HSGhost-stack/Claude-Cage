@@ -64,8 +64,8 @@ test("an agent's tab carries its account's label and number, as Claude's tabs do
   assert.equal(agentTitle(tab, [claude, codex]), "Codex");
   assert.equal(agentTitle(tab, null), "codex");
   const [first, second, third] = withAgentLabels([tab, own, shell], apps);
-  assert.deepEqual([first.agentTab, first.claudeLabel, first.claudeAccountNumber], [true, "spare", 2]);
-  assert.deepEqual([second.agentTab, second.claudeLabel, second.claudeAccountNumber], [true, undefined, undefined]);
+  assert.deepEqual([first.agentTab, first.accountLabel, first.accountNumber], [true, "spare", 2]);
+  assert.deepEqual([second.agentTab, second.accountLabel, second.accountNumber], [true, undefined, undefined]);
   assert.equal(third, shell);
 });
 
@@ -75,8 +75,9 @@ test("token counts are offered for the agents whose plugin reads them", () => {
     { id: "codex", title: "Codex", capabilities: ["terminal", "token_stats"] },
     { id: "other", capabilities: ["terminal"] },
   ];
-  assert.deepEqual(tokenStatsAgents(agents).map((agent) => agent.id), ["codex"]);
+  assert.deepEqual(tokenStatsAgents(agents).map((agent) => agent.id), ["claude", "codex"]);
   assert.deepEqual(tokenStatsAgents(null), []);
+  assert.equal(tokenUsageEndpoint(agents[0]), "/token-usage");
   assert.equal(tokenUsageEndpoint(undefined), "/token-usage");
   assert.equal(tokenUsageEndpoint({ id: "codex" }), "/agents/codex/token-usage");
   assert.equal(tokenUsageEndpoint({ id: "a b" }), "/agents/a%20b/token-usage");
@@ -90,13 +91,19 @@ test("a conversation moves to the agent's other signed-in accounts", () => {
     { id: "four", number: 4, enabled: true, status: "login" },
     { id: "five", number: 5, enabled: true, status: "ready", source: "default" },
   ] }];
-  const tab = { terminalKind: "agent", agent: "codex", agent_account_id: "one", workspace: "/p" };
+  const tab = { terminalKind: "agent", agent: "codex", agent_account_id: "one", workspace: "/p", conversation: "older", source: "desktop" };
   assert.deepEqual(handoffTargets(tab, apps).map((account) => account.id), ["two", "five"]);
   // The application's own sign-in is not its own target.
-  const own = { ...tab, agent_account_id: "" };
+  const own = { ...tab, agent_account_id: "five", agent_account_source: "default" };
   assert.deepEqual(handoffTargets(own, apps).map((account) => account.id), ["one", "two"]);
   assert.deepEqual(handoffTargets({ ...tab, agent: "unknown" }, apps), []);
   assert.deepEqual(handoffTargets({ terminalKind: "claude", agent: "codex" }, apps), []);
-  assert.deepEqual(handoffRequest(tab, "two"), { app: "codex", action: "handoff", id: "one", target: "two", workspace: "/p" });
-  assert.deepEqual(handoffRequest({ ...own, workspace: undefined }, "two"), { app: "codex", action: "handoff", id: "default", target: "two", workspace: "" });
+  const exact = { app: "codex", action: "handoff_by_id", id: "one", target: "two", workspace: "/p", conversation: "older", source: "desktop" };
+  assert.deepEqual(handoffRequest(tab, "two"), exact);
+  assert.deepEqual(handoffRequest(own, "two"), { ...exact, id: "default" });
+  for (const missing of [{ workspace: "" }, { source: "" }, { conversation: undefined }, { conversation: "new" },
+    { closed: true }, { agent_account_id: "" }]) {
+    assert.deepEqual(handoffTargets({ ...tab, ...missing }, apps), []);
+    assert.equal(handoffRequest({ ...tab, ...missing }, "two"), null);
+  }
 });

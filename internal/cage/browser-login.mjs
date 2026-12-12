@@ -1,6 +1,17 @@
 import net from "node:net";
 
 const official = new Set(["claude.ai", "claude.com", "console.anthropic.com", "platform.claude.com", "platform.anthropic.com"]);
+// Match exact endpoints supplied by the host. Query parameters belong to
+// the provider and must never be included in the rule file.
+export function agentLoginMode(address, rules) {
+  let url;
+  try { url = new URL(address); } catch { return; }
+  if (url.protocol !== "https:" || url.username || url.password || url.port ||
+      !url.search || isClaudeSignIn(address)) return;
+  const key = url.origin + url.pathname.replace(/\/$/, "");
+  if (Object.hasOwn(rules, key) && typeof rules[key] === "boolean") return rules[key];
+}
+
 export function isClaudeSignIn(address, explicitLogin = false) {
   let url;
   try { url = new URL(address); } catch { return false; }
@@ -86,11 +97,11 @@ export class LoginBrowser {
     return { ...raw, login: true, resumeAuthorization, incognito: entry?.private ?? previous?.incognito, url: origin, title: "账号授权" };
   }
 
-  async open(login, address, activate, { private: privateLogin = true, route, account, external = false } = {}) {
+  async open(login, address, activate, { private: privateLogin = true, route, account, external = false, agentLogin = false } = {}) {
     if (typeof login !== "string" || !/^[a-f0-9-]{16,64}$/.test(login)) throw new Error("登录任务无效");
     const url = new URL(address);
     if (url.protocol !== "https:" || url.username || url.password || url.port ||
-        !(external && route || official.has(url.hostname) || isClaudeSignIn(address, true))) throw new Error("仅可打开官方登录地址");
+        !(agentLogin || external && route || official.has(url.hostname) || isClaudeSignIn(address, true))) throw new Error("仅可打开官方登录地址");
     // Reuse the regular browser for the default route. A bound account can
     // restore only the selected account's cookies.
     const key = account || route;

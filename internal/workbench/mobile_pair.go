@@ -59,7 +59,7 @@ type phoneSlot struct {
 	roomProof string
 	roomCtx   context.Context
 	browser   phoneSurfaceState
-	ui        *mobileUIPlugin // pinned from the manifest request through its file requests
+	ui        *workbenchUIPlugin // pinned from the manifest request through its file requests
 }
 
 func (slot *phoneSlot) peer() string {
@@ -71,7 +71,7 @@ func (slot *phoneSlot) peer() string {
 }
 
 type mobilePairing struct {
-	uiUpdates    mobileUIUpdates
+	uiUpdates    workbenchUIUpdates
 	mu           sync.Mutex
 	desktop      phoneSurfaceState
 	pending      context.CancelFunc

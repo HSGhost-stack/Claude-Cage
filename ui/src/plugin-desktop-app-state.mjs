@@ -1,3 +1,6 @@
+export const desktopAppPath = (plugin, app) =>
+  `/desktop-apps/${encodeURIComponent(plugin)}/${encodeURIComponent(app)}`;
+
 const vmLifecycleJobKinds = new Set([
   "rebuild",
   "start",

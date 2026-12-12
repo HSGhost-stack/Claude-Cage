@@ -21,6 +21,8 @@ test("a quick launch respects each agent's account scheduler", () => {
   const multi = { ...registry, agents: [{ ...terminal, accounts: true }] };
   const apps = [{ app: terminal.id, accounts: [{ enabled: true, status: "changed" }] }];
   assert.equal(defaultLaunch(multi, {}, apps), null);
+  // An offline adapter can still have saved accounts in /app-accounts.
+  assert.equal(defaultLaunch(registry, {}, apps).options.account, "default");
   apps[0].accounts[0].status = "ready";
   assert.equal(defaultLaunch(multi, {}, apps).options.account, "");
   const claude = { ...registry, cli: { default: "claude" } };
@@ -47,6 +49,6 @@ test("the project keeps history, live terminals, desktop sessions and shell dist
   assert.deepEqual(groups.map(group => [group.id, group.kind, group.rows.length, group.conversations.length]),
     [["claude", "desktop", 1, 0], ["example", "cli", 1, 0], ["example", "desktop", 0, 2], ["", "", 1, 0]]);
   assert.equal(groups[0].rows[0].sessionRunningElsewhere, true);
-  assert.equal(groups[0].rows[0].claudeLabel, "work");
+  assert.equal(groups[0].rows[0].accountLabel, "work");
   assert.equal(rows[2].sessionRunningElsewhere, true);
 });

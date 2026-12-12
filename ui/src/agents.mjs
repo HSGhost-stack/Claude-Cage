@@ -3,6 +3,7 @@
 // kept apart so they can be tested without a browser. Nothing here names
 // an application: what an agent offers comes from its capabilities.
 
+import { loginTerminal, nativeProvider, terminalIdentity } from "./native-session-adapter.mjs";
 import { accountTitle } from "./app-accounts-state.mjs";
 
 // The kind of a terminal that runs a declared agent's program.
@@ -63,31 +64,42 @@ export function agentTerminalRequest(workspace, { agent, account, resume } = {})
   };
 }
 
-// tokenStatsAgents are the agents besides Claude whose token counts Cage
-// collects: those whose accounts plugin reads them.
+// Providers opt in independently of their CLI and desktop capabilities.
 export function tokenStatsAgents(agents) {
-  return (agents || []).filter((agent) => !agent.builtin && can(agent, "token_stats"));
+  return (agents || []).filter((agent) => can(agent, "token_stats"));
 }
 
 // tokenUsageEndpoint is where an agent's counts are read; Claude's own
 // record has no agent in its path.
 export function tokenUsageEndpoint(agent) {
-  return agent ? "/agents/" + encodeURIComponent(agent.id) + "/token-usage" : "/token-usage";
+  return agent && !agent.builtin ? "/agents/" + encodeURIComponent(agent.id) + "/token-usage" : "/token-usage";
 }
 
-// handoffTargets are the accounts a tab's conversation can move to: the
-// agent's other accounts that are enabled and signed in.
+// A terminal's scheduling ID can refer to the default home joined to
+// the account list. Readers always address that home as "default".
+function handoffSource(tab) {
+  return tab.agent_account_source === AGENT_ACCOUNT_DEFAULT ? AGENT_ACCOUNT_DEFAULT : tab.agent_account_id;
+}
+
+export function hasExactConversation(tab) {
+  return Boolean(isAgentTab(tab) && !tab.closed && tab.workspace && handoffSource(tab) &&
+    tab.source && tab.conversation && tab.conversation !== "new");
+}
+
 export function handoffTargets(tab, apps) {
-  if (!isAgentTab(tab)) return [];
+  if (!hasExactConversation(tab)) return [];
   const app = (apps || []).find((entry) => entry.app === tab.agent);
-  const current = tab.agent_account_id || AGENT_ACCOUNT_DEFAULT;
+  const current = handoffSource(tab);
   return (app?.accounts || []).filter((account) => account.enabled && account.status === "ready" &&
-    account.id !== current && !(current === AGENT_ACCOUNT_DEFAULT && account.source === AGENT_ACCOUNT_DEFAULT));
+    account.id !== current && account.id !== tab.agent_account_id &&
+    !(current === AGENT_ACCOUNT_DEFAULT && account.source === AGENT_ACCOUNT_DEFAULT));
 }
 
-// handoffRequest is the body that moves a tab's conversation to target.
+// Never ask a plugin to guess the conversation from its most recent file.
 export function handoffRequest(tab, target) {
-  return { app: tab.agent, action: "handoff", id: tab.agent_account_id || AGENT_ACCOUNT_DEFAULT, target, workspace: tab.workspace || "" };
+  if (!hasExactConversation(tab) || !target) return null;
+  return { app: tab.agent, action: "handoff_by_id", id: handoffSource(tab),
+    target, workspace: tab.workspace, conversation: tab.conversation, source: tab.source };
 }
 
 // isAgentTab reports whether a terminal tab runs a declared agent.
@@ -110,12 +122,26 @@ export function agentTitle(tab, agents) {
   return (agents || []).find((agent) => agent.id === tab?.agent)?.title || tab?.agent || "";
 }
 
-// withAgentLabels gives each agent tab the label and number the tab strip
-// shows for an account, as Claude's tabs carry theirs.
-export function withAgentLabels(tabs, apps) {
-  return tabs.map((tab) => {
-    if (!isAgentTab(tab)) return tab;
-    const { label, number } = agentTabAccount(tab, apps);
-    return { ...tab, agentTab: true, ...(label && { claudeLabel: label }), ...(number && { claudeAccountNumber: number }) };
+// Both protocols share one display model. Keep the raw tab untouched so
+// relabeling a tab cannot change which host endpoint receives its actions.
+export function terminalPresentation(tab, apps, agents, tr) {
+  const native = nativeProvider(agents);
+  const identity = terminalIdentity(tab, native);
+  if (!identity) return null;
+  const { id, account, source } = identity;
+  const title = agents?.find(agent => agent.id === id)?.title || (id === native.id ? native.title : id);
+  const profile = account && apps?.find(app => app.app === id)?.accounts?.find(item => item.id === account);
+  const login = loginTerminal(tab);
+  const label = accountTitle(profile) || (login ? tr("新账号登录") : account && id === native.id ? tr("{0} 账号", title) : "");
+  const startup = source === "default";
+  const detail = login ? tr("登录 · {0}", label) : startup && label ? tr("{0} · {1}（启动时账号）", title, label)
+    : [title, label].filter(Boolean).join(" · ");
+  return { label, number: profile?.number, detail, startup };
+}
+
+export function withAgentLabels(tabs, apps, agents, tr) {
+  return tabs.map(tab => {
+    const info = terminalPresentation(tab, apps, agents, tr);
+    return info ? { ...tab, agentTab: true, accountLabel: info.label || undefined, accountNumber: info.number } : tab;
   });
 }

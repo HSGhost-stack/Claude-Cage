@@ -29,61 +29,68 @@ import (
 // manifests, one per compatibility floor. The package is the gzip of each
 // listed file in order, with no paths to extract or programs to install.
 const (
-	mobileUIFeed          = "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/mobile-ui/"
-	mobileUIIndexLimit    = 2 << 20
-	mobileUIPackageLimit  = 20 << 20
-	mobileUICheckInterval = 15 * time.Minute
-	mobileUIWait          = 2 * time.Second
+	mobileUIFeed             = "https://raw.githubusercontent.com/HSGhost-stack/cage-plugins/main/mobile-ui/"
+	workbenchUIIndexLimit    = 2 << 20
+	workbenchUIPackageLimit  = 20 << 20
+	workbenchUICheckInterval = 15 * time.Minute
+	mobileUIWait             = 2 * time.Second
 )
 
-var mobileUIVersion = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
+var workbenchUIVersion = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
 
-type mobileUICandidate struct {
+type workbenchUICandidate struct {
 	reply  mobilelink.UIManifestReply
 	list   mobilelink.UIManifest
 	digest string
 }
 
-// The immutable verified snapshot stays pinned to each phone until its
-// next handshake. A concurrent download cannot mix releases on a phone.
-type mobileUIPlugin struct {
-	mobileUICandidate
+// Verified snapshots are immutable. Consumers pin them across asset requests.
+type workbenchUIPlugin struct {
+	workbenchUICandidate
 	files map[string][]byte
 }
 
-type mobileUIUpdates struct {
+type workbenchUIUpdates struct {
 	mu       sync.Mutex
 	loaded   bool
-	current  *mobileUIPlugin
+	current  *workbenchUIPlugin
 	checking chan struct{}
 	next     time.Time
 }
 
-type mobileUIFeedClient struct {
+type workbenchUIFeedClient struct {
+	desktop                    bool
 	base, host, bundled, cache string
 	client                     *http.Client
 	verify                     func([]byte, []byte) error
 }
 
-func (f mobileUIFeedClient) candidate(reply mobilelink.UIManifestReply, installed string) (mobileUICandidate, bool) {
+func (f workbenchUIFeedClient) candidate(reply mobilelink.UIManifestReply, installed string) (workbenchUICandidate, bool) {
 	raw, err := base64.StdEncoding.DecodeString(reply.Manifest)
 	if err != nil || len(raw) == 0 {
-		return mobileUICandidate{}, false
+		return workbenchUICandidate{}, false
 	}
 	signature, err := base64.StdEncoding.DecodeString(reply.Signature)
 	if err != nil || f.verify(raw, signature) != nil {
-		return mobileUICandidate{}, false
+		return workbenchUICandidate{}, false
 	}
-	m, err := mobilelink.ParseUIManifest(raw)
-	if err != nil || !mobileUIVersion.MatchString(m.PluginVersion) || !mobileUIVersion.MatchString(m.MinCage) ||
+	parse := mobilelink.ParseUIManifest
+	if f.desktop {
+		parse = mobilelink.ParseDesktopUIManifest
+	}
+	m, err := parse(raw)
+	if err != nil || !workbenchUIVersion.MatchString(m.PluginVersion) || !workbenchUIVersion.MatchString(m.MinCage) ||
 		!version.AtLeast(f.host, m.MinCage) || version.AtLeast(installed, m.PluginVersion) {
-		return mobileUICandidate{}, false
+		return workbenchUICandidate{}, false
+	}
+	if f.desktop && (!workbenchUIVersion.MatchString(m.App) || !version.AtLeast(m.App, m.MinCage)) {
+		return workbenchUICandidate{}, false
 	}
 	hash := sha256.Sum256(raw)
-	return mobileUICandidate{reply: reply, list: m, digest: hex.EncodeToString(hash[:])}, true
+	return workbenchUICandidate{reply: reply, list: m, digest: hex.EncodeToString(hash[:])}, true
 }
 
-func (candidate mobileUICandidate) unpack(data []byte) (*mobileUIPlugin, error) {
+func (candidate workbenchUICandidate) unpack(data []byte) (*workbenchUIPlugin, error) {
 	reader, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -98,40 +105,46 @@ func (candidate mobileUICandidate) unpack(data []byte) (*mobileUIPlugin, error) 
 		}
 		hash := sha256.Sum256(body)
 		if hex.EncodeToString(hash[:]) != item.SHA256 {
-			return nil, errors.New("手机工作台插件文件校验失败")
+			return nil, errors.New("工作台插件文件校验失败")
 		}
 		files[item.Path] = body
 	}
+	if html, desktop := files["index.html"]; desktop {
+		base := []byte(`src="/desktop-ui/` + candidate.list.PluginVersion + "/assets/")
+		if !bytes.Contains(html, []byte("<head>")) || !bytes.Contains(html, base) {
+			return nil, errors.New("桌面工作台的入口与清单版本不一致")
+		}
+	}
 	// Read through the gzip footer to verify its checksum.
 	if n, err := reader.Read(make([]byte, 1)); n != 0 || err != io.EOF {
-		return nil, errors.New("手机工作台插件包内容不完整或超出清单")
+		return nil, errors.New("工作台插件包内容不完整或超出清单")
 	}
-	return &mobileUIPlugin{mobileUICandidate: candidate, files: files}, nil
+	return &workbenchUIPlugin{workbenchUICandidate: candidate, files: files}, nil
 }
 
-func readMobileUIData(r io.Reader, limit int64) ([]byte, error) {
+func readWorkbenchUIData(r io.Reader, limit int64) ([]byte, error) {
 	body, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil || int64(len(body)) > limit {
-		return nil, errors.New("手机工作台插件读取失败或超出大小限制")
+		return nil, errors.New("工作台插件读取失败或超出大小限制")
 	}
 	return body, nil
 }
 
 // One atomically replaced cache file: the signed manifest envelope, a
 // newline, and the gzip. Reverify it after every restart or host upgrade.
-func (f mobileUIFeedClient) cached() *mobileUIPlugin {
+func (f workbenchUIFeedClient) cached() *workbenchUIPlugin {
 	file, err := os.Open(f.cache)
 	if err != nil {
 		return nil
 	}
 	defer file.Close()
-	data, err := readMobileUIData(file, mobileUIIndexLimit+mobileUIPackageLimit)
+	data, err := readWorkbenchUIData(file, workbenchUIIndexLimit+workbenchUIPackageLimit)
 	if err != nil {
 		return nil
 	}
 	header, payload, ok := bytes.Cut(data, []byte{'\n'})
 	var reply mobilelink.UIManifestReply
-	if !ok || len(header) > mobileUIIndexLimit || len(payload) > mobileUIPackageLimit || json.Unmarshal(header, &reply) != nil {
+	if !ok || len(header) > workbenchUIIndexLimit || len(payload) > workbenchUIPackageLimit || json.Unmarshal(header, &reply) != nil {
 		return nil
 	}
 	candidate, ok := f.candidate(reply, f.bundled)
@@ -142,7 +155,7 @@ func (f mobileUIFeedClient) cached() *mobileUIPlugin {
 	return plugin
 }
 
-func (f mobileUIFeedClient) get(ctx context.Context, name string, limit int64) ([]byte, error) {
+func (f workbenchUIFeedClient) get(ctx context.Context, name string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.base+name, nil)
 	if err != nil {
 		return nil, err
@@ -153,13 +166,13 @@ func (f mobileUIFeedClient) get(ctx context.Context, name string, limit int64) (
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("手机工作台插件源 HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("工作台插件源 HTTP %d", resp.StatusCode)
 	}
-	return readMobileUIData(resp.Body, limit)
+	return readWorkbenchUIData(resp.Body, limit)
 }
 
-func (f mobileUIFeedClient) update(ctx context.Context, installed string) (*mobileUIPlugin, error) {
-	raw, err := f.get(ctx, "index.json", mobileUIIndexLimit)
+func (f workbenchUIFeedClient) update(ctx context.Context, installed string) (*workbenchUIPlugin, error) {
+	raw, err := f.get(ctx, "index.json", workbenchUIIndexLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -168,9 +181,9 @@ func (f mobileUIFeedClient) update(ctx context.Context, installed string) (*mobi
 		Releases []mobilelink.UIManifestReply
 	}
 	if json.Unmarshal(raw, &index) != nil || index.Version != 1 || len(index.Releases) > 128 {
-		return nil, errors.New("手机工作台插件索引无效")
+		return nil, errors.New("工作台插件索引无效")
 	}
-	var best mobileUICandidate
+	var best workbenchUICandidate
 	for _, entry := range index.Releases {
 		if candidate, ok := f.candidate(entry, installed); ok {
 			best, installed = candidate, candidate.list.PluginVersion
@@ -179,7 +192,7 @@ func (f mobileUIFeedClient) update(ctx context.Context, installed string) (*mobi
 	if best.digest == "" {
 		return nil, nil
 	}
-	payload, err := f.get(ctx, best.digest+".gz", mobileUIPackageLimit)
+	payload, err := f.get(ctx, best.digest+".gz", workbenchUIPackageLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -197,9 +210,9 @@ func (f mobileUIFeedClient) update(ctx context.Context, installed string) (*mobi
 	return plugin, nil
 }
 
-// Connects share a check. A slow or offline source never holds the phone
+// Clients share a check. A slow or offline source never holds the caller
 // past the wait budget. A later connection can use the finished download.
-func (u *mobileUIUpdates) selectPlugin(ctx, lifetime context.Context, feed mobileUIFeedClient, wait time.Duration) *mobileUIPlugin {
+func (u *workbenchUIUpdates) selectPlugin(ctx, lifetime context.Context, feed workbenchUIFeedClient, wait time.Duration) *workbenchUIPlugin {
 	u.mu.Lock()
 	if !u.loaded {
 		u.current = feed.cached()
@@ -216,14 +229,14 @@ func (u *mobileUIUpdates) selectPlugin(ctx, lifetime context.Context, feed mobil
 			defer cancel()
 			next, err := feed.update(check, installed)
 			if err != nil && check.Err() == nil {
-				diagnostics.Log("warn", "mobile-ui", "手机工作台更新失败，保留原有界面："+err.Error())
+				diagnostics.Log("warn", "workbench-ui", "工作台更新失败，保留原有界面："+err.Error())
 			}
 			u.mu.Lock()
 			defer u.mu.Unlock()
 			if next != nil {
 				u.current = next
 			}
-			u.next = time.Now().Add(mobileUICheckInterval)
+			u.next = time.Now().Add(workbenchUICheckInterval)
 			if err != nil {
 				u.next = time.Now().Add(time.Minute)
 			}
@@ -246,7 +259,7 @@ func (u *mobileUIUpdates) selectPlugin(ctx, lifetime context.Context, feed mobil
 	return current
 }
 
-func (s *Server) phoneUIPlugin(r *http.Request, manifest *mobilelink.UIManifest) *mobileUIPlugin {
+func (s *Server) phoneUIPlugin(r *http.Request, manifest *mobilelink.UIManifest) *workbenchUIPlugin {
 	p := &s.phones
 	p.mu.Lock()
 	slot := p.matchPhoneLocked(r)
@@ -259,10 +272,10 @@ func (s *Server) phoneUIPlugin(r *http.Request, manifest *mobilelink.UIManifest)
 	if manifest == nil {
 		return previous
 	}
-	if s.profile == "" || !mobileUIVersion.MatchString(manifest.PluginVersion) {
+	if s.profile == "" || !workbenchUIVersion.MatchString(manifest.PluginVersion) {
 		return nil
 	}
-	feed := mobileUIFeedClient{
+	feed := workbenchUIFeedClient{
 		base: mobileUIFeed, host: version.Version, bundled: manifest.PluginVersion,
 		cache:  filepath.Join(s.profile, "mobile-ui", "workbench.pack"),
 		client: hostMarketClient(), verify: catalog.VerifyChecksums,

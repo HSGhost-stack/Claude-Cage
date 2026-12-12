@@ -30,6 +30,7 @@ export async function createWorkbench({
   const page = await context.newPage();
   const state = {
     appearance: structuredClone(defaultAppearance),
+    appearanceSources: [{ id: "codex", title: "Codex" }],
     codexAppearance: {
       ...structuredClone(defaultAppearance),
       uiFontSize: 16,
@@ -168,6 +169,12 @@ export async function createWorkbench({
       if (favoritesRequest) return route.fulfill(await favoritesRequest(request));
       return route.fulfill({ json: { items: [], folders: [] } });
     }
+    if (path === "/agents") return route.fulfill({ json: { agents: [
+      { id: "claude", builtin: true, title: "Claude", desktop_title: "Claude Desktop", accounts: true,
+        terminal: { kind: "claude", command: "claude" }, capabilities: ["terminal", "desktop", "handoff", "accounts", "private_login"] },
+    ], cli: { default: "claude", disabled: [] } } });
+    if (path === "/appearance/sources")
+      return route.fulfill({ json: { sources: state.appearanceSources } });
     if (path === "/appearance/codex")
       return route.fulfill({ json: state.codexAppearance });
     if (path === "/appearance") {
@@ -401,7 +408,7 @@ export async function createWorkbench({
   });
   if (beforeNavigate) await beforeNavigate(page, state);
   await page.goto(url || process.env.CAGE_UI_URL || "http://127.0.0.1:5198");
-  if (waitForReady && !startupFailure && !state.status.vm_running && clientContext.mode !== "none") await page.getByRole("heading", { name: state.initialization.required ? state.initialization.started ? "安装并检查客机环境" : "为 Cage 准备独立环境" : /^(先启动 Cage 环境|Claude Cage)$/ }).waitFor();
+  if (waitForReady && !startupFailure && !state.status.vm_running && clientContext.mode !== "none") await page.getByRole("heading", { name: state.initialization.required ? state.initialization.started ? "安装并检查客机环境" : "为 Cage 准备独立环境" : /^(先启动 Cage 环境|Cage)$/ }).waitFor();
   return { browser, context, page, state, errors };
 }
 

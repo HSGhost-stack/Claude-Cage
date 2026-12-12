@@ -746,6 +746,26 @@ func (e *External) OffersRoleTool(name string) bool {
 	return false
 }
 
+// OffersRoleStringArgument checks the running tool's declared schema. An
+// adapter accepting arbitrary additional properties does not opt into a
+// feature that gives an argument new semantics.
+func (e *External) OffersRoleStringArgument(name, argument string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.session == nil || !e.Manifest.forRole(name) {
+		return false
+	}
+	for _, tool := range e.tools {
+		if tool.Name == name {
+			schema, _ := tool.InputSchema.(map[string]any)
+			properties, _ := schema["properties"].(map[string]any)
+			field, _ := properties[argument].(map[string]any)
+			return field["type"] == "string"
+		}
+	}
+	return false
+}
+
 // roleCallWait bounds how long a role tool may take once allowed.
 const roleCallWait = 2 * time.Minute
 

@@ -21,17 +21,18 @@ import (
 // model's call does.
 
 type mobileViewInfo struct {
-	Plugin    string   `json:"plugin"`
-	ID        string   `json:"id"`
-	Title     string   `json:"title"`
-	Kind      string   `json:"kind"`
-	Icon      bool     `json:"icon,omitempty"`
-	Server    bool     `json:"server,omitempty"`
-	Height    int      `json:"height,omitempty"`
-	OpenURLs  []string `json:"open_urls,omitempty"`
-	Agent     string   `json:"agent,omitempty"`
-	Confirm   string   `json:"confirm,omitempty"`
-	Workspace bool     `json:"workspace,omitempty"`
+	Unavailable bool     `json:"unavailable,omitempty"`
+	Plugin      string   `json:"plugin"`
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Kind        string   `json:"kind"`
+	Icon        bool     `json:"icon,omitempty"`
+	Server      bool     `json:"server,omitempty"`
+	Height      int      `json:"height,omitempty"`
+	OpenURLs    []string `json:"open_urls,omitempty"`
+	Agent       string   `json:"agent,omitempty"`
+	Confirm     string   `json:"confirm,omitempty"`
+	Workspace   bool     `json:"workspace,omitempty"`
 	// Entry is the page's file name, the first file the phone asks for.
 	Entry string `json:"entry,omitempty"`
 }
@@ -51,6 +52,10 @@ func (s *Server) mobileViewsOf() []mobileViewInfo {
 		for _, view := range manifest.MobileViews() {
 			info := mobileViewInfo{Plugin: manifest.Name, ID: view.ID, Title: view.Title, Kind: view.KindOrPage(), Icon: view.Icon != "",
 				Server: view.Server != "", Height: view.Height, OpenURLs: view.OpenURLs, Agent: view.Agent, Confirm: view.Confirm, Workspace: view.Workspace}
+			if view.Agent != "" && view.Server != "" {
+				running := s.runningPlugin(manifest.Name)
+				info.Unavailable = running == nil || running.Manifest.Kind != hostbridge.KindGuest
+			}
 			if view.Entry != "" {
 				info.Entry = path.Base(view.Entry)
 			}

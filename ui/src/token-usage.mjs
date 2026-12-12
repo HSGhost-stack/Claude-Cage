@@ -4,8 +4,8 @@ export const tokenMetrics = [
 ];
 export const tokenFields = tokenMetrics.slice(1).map(([key]) => key);
 export const usageClients = [
-  ["terminal", "Claude Code · 终端"], ["desktop_code", "Claude Desktop · Code"],
-  ["cowork", "Claude Desktop · Cowork"], ["ide", "IDE 扩展"],
+  ["terminal", "终端"], ["desktop_code", "桌面版"],
+  ["cowork", "Cowork"], ["ide", "IDE 扩展"],
   ["automation", "SDK / 自动化"], ["remote", "远程入口"],
   ["other", "其他已知入口"], ["unknown", "未知入口"],
 ];

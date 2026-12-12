@@ -3,6 +3,8 @@ import { ArrowUp, LoaderCircle, MessageSquare, Monitor, Square, SquareTerminal }
 import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
 import { chatKey } from "./project-agents.mjs";
+import { actionSource } from "./conversation-actions.mjs";
+import { ConversationActions } from "./conversation-actions.jsx";
 import { MessageBody, ToolActivity, TranscriptContext } from "./mobile-cli/transcript.jsx";
 
 // Desktop uses the selected workbench host, never the paired phone's route.
@@ -102,10 +104,31 @@ export function ProjectChat({ target, model, ready, visible, onDesktop, onResume
     : act("terminal", { source: view.source, workspace: target.workspace });
   const canSend = !target.builtin && source?.send && !reader.problem;
   const canResume = !fresh && (target.builtin || source?.terminal) && view && (!running || view.paused);
-  const canOpen = target.builtin || source?.desktop;
+  const canOpen = onDesktop && (target.builtin || source?.desktop);
+  const plugin = !readError && actionSource(reader, target, view, target.workspace);
+  const runPlugin = async body => {
+    if (!ready || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setFailure("");
+    try {
+      const result = await api(path + "/action", body);
+      if (mounted.current) {
+        current.current = null;
+        model.refresh();
+      }
+      return result;
+    } finally {
+      pending.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  };
   return <section className="project-chat" aria-label={label}>
     <div className="project-chat-bar">
       <strong title={target.workspace}>{label}</strong>
+      {plugin && <ConversationActions key={JSON.stringify([key, plugin.id, plugin.provider, plugin.actions])}
+        source={plugin} title={target.title || view.title || target.id} subtitle={label} workspace={target.workspace}
+        disabled={!ready || !visible} busy={busy} tr={tr} onRun={runPlugin} />}
       {canResume && <button type="button" disabled={!ready || busy} onClick={resume}>
         <SquareTerminal size={15} />{tr("在终端继续")}</button>}
       {canOpen && <button type="button" disabled={!ready || busy} onClick={onDesktop}

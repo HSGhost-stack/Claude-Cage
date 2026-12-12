@@ -18,6 +18,47 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 )
 
+func TestPluginDesktopUpdateRestartsOnlyConfirmedRunningWindow(t *testing.T) {
+	s := testServer(t)
+	target := desktopAppTarget{id: desktopAppInstance("editor", "app")}
+	for _, tc := range []struct {
+		name               string
+		running, confirmed bool
+		fail, want         string
+	}{
+		{"opened after preflight", true, false, "", ""},
+		{"closed after confirmation", false, true, "", "install"},
+		{"stopped", false, false, "", "install"},
+		{"running", true, true, "", "stop install start"},
+		{"stop failed", true, true, "stop", "stop"},
+		{"update failed", true, true, "install", "stop install"},
+		{"start failed", true, true, "start", "stop install start"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var trace []string
+			step := func(action string) error {
+				trace = append(trace, action)
+				if tc.fail == action {
+					return errors.New("failed " + action)
+				}
+				return nil
+			}
+			s.desktopAppOpRunner = func(_ context.Context, got desktopAppTarget, action string) error {
+				if got.id != target.id {
+					t.Fatal("different application")
+				}
+				return step(action)
+			}
+			err := s.updatePluginDesktop(t.Context(), target, desktopAppState{Installed: true, Running: tc.running},
+				desktopUpdateRequest{RestartRunning: tc.confirmed}, func() error { return step("install") })
+			if strings.Join(trace, " ") != tc.want || (err != nil) != (tc.fail != "" || tc.want == "") ||
+				(tc.want == "" && !errors.Is(err, errDesktopRestartRequired)) {
+				t.Fatalf("trace=%v err=%v", trace, err)
+			}
+		})
+	}
+}
+
 func TestDesktopAppInstanceIsNeutralAndStable(t *testing.T) {
 	id := desktopAppInstance("codex", "codex")
 	if !validClaudeID(id) || id != desktopAppInstance("codex", "codex") {

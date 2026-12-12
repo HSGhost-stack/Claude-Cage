@@ -61,7 +61,10 @@ func (s *Server) appCLIAccount(p pluginApp, args []string) (appAccountRecord, []
 	if separator {
 		args = args[1:]
 	}
-	if p.accountless {
+	// While an adapter is down, a saved account selector must not
+	// become a prompt in the default home. "--" forces literal arguments.
+	selector := !separator && len(args) > 0 && !strings.HasPrefix(args[0], "-")
+	if p.accountless && (!selector || p.providers[agentCapAccounts] == "") {
 		return defaultAppRecord(), args, nil
 	}
 	s.appAccounts.mu.Lock()
@@ -77,8 +80,14 @@ func (s *Server) appCLIAccount(p pluginApp, args []string) (appAccountRecord, []
 		}
 		return appAccountRecord{}, nil, fmt.Errorf("%s 还没有账号，请先在工作台添加", p.app.Title)
 	}
-	if !separator && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+	if selector {
 		id, err := resolveAppAccount(list, args[0])
+		if p.accountless {
+			if !errors.Is(err, errAppAccountUnknown) {
+				return appAccountRecord{}, nil, errors.New(p.app.Title + " 的账号插件暂不可用，无法指定账号")
+			}
+			return defaultAppRecord(), args, nil
+		}
 		switch {
 		case err == nil:
 			return *list.find(id), args[1:], nil

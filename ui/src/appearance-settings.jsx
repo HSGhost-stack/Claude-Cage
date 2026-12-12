@@ -656,26 +656,35 @@ export function AppearanceSettings() {
   useEffect(() => {
     if (isLinux) void installedLinuxCodeFonts().then(setCodeFonts);
   }, []);
+  const [sources, setSources] = useState([]);
+  useEffect(() => {
+    let active = true;
+    api("/appearance/sources").then(result => {
+      if (active && Array.isArray(result?.sources)) setSources(result.sources);
+    }).catch(() => {}); // Hosts without source discovery still support manual theme editing.
+    return () => { active = false; };
+  }, []);
   const [syncing, setSyncing] = useState(false),
     [syncError, setSyncError] = useState(""),
     [synced, setSynced] = useState(false),
     [themeError, setThemeError] = useState("");
   const patch = (delta) => update((previous) => ({ ...previous, ...delta }));
-  const sync = async () => {
+  const sync = async source => {
     setSyncing(true);
     setSyncError("");
     setSynced(false);
     try {
-      const value = await api("/appearance/codex");
+      const value = source.themes || await api("/appearance/" + encodeURIComponent(source.id));
       if (
         await update((previous) => ({
+          ...(source.themes ? previous : {}),
           ...value,
           customThemes: previous.customThemes,
           syncGuestTheme: previous.syncGuestTheme,
           blurStatusNetwork: previous.blurStatusNetwork,
         }))
       )
-        setSynced(true);
+        setSynced(source.title);
     } catch (e) {
       setSyncError(e.message);
     } finally {
@@ -702,7 +711,7 @@ export function AppearanceSettings() {
           ) : (
             <>
               <Check size={13} />
-              {synced ? tr("已同步 Codex 外观") : tr("更改自动保存，即时生效")}
+              {synced ? tr("已同步 {0} 外观", synced) : tr("更改自动保存，即时生效")}
             </>
           )}
         </div>
@@ -850,21 +859,21 @@ export function AppearanceSettings() {
               <option value="off">{tr("关闭")}</option>
             </InlineSelect>
           </SettingRow>
-          <div className="appearance-row appearance-import">
+          {sources.map(source => <div key={(source.themes ? "plugin:" : "local:") + source.id} className="appearance-row appearance-import">
             <div>
-              <span>{tr("沿用 Codex 的外观")}</span>
+              <span>{tr("沿用 {0} 的外观", source.title)}</span>
             </div>
             <div className="appearance-control">
-              <button onClick={sync}>
+              <button onClick={() => sync(source)} aria-label={source.themes ? tr("沿用 {0} 的外观", source.title) : undefined}>
                 {syncing ? (
                   <LoaderCircle size={15} className="spin" />
                 ) : (
                   <Download size={15} />
                 )}
-                {tr("从本机 Codex 同步")}
+                {source.themes ? tr("导入主题") : tr("从本机 {0} 同步", source.title)}
               </button>
             </div>
-          </div>
+          </div>)}
         </div>
       </fieldset>
       {(error || syncError) && (

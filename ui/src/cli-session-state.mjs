@@ -1,4 +1,20 @@
+import { conversationPath } from "./mobile-cli/agent-conversations.mjs";
 import { sameState } from "./workspace-state.mjs";
+
+// The full route is also a unique selection ID, even when two plugins or
+// accounts share a transcript ID. Native session IDs never contain slashes.
+export function archiveRows(result) {
+  const chats = (result.conversations || []).map(chat => ({ ...chat, id: conversationPath(chat), pluginHistory: true }));
+  return [...(result.sessions || []), ...chats].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+}
+
+export async function changeArchive(session, operation, request, conversationRequest) {
+  if (session.pluginHistory) {
+    if (operation !== "restore") throw new Error("Unsupported archive operation");
+    return conversationRequest(session.id + "/restore", { body: {} });
+  }
+  return request("/sessions/" + session.id + "/" + operation, { body: operation === "purge" ? { confirm: true } : {} });
+}
 
 function inactiveSession(session) {
   return session.active === false && session.running === false

@@ -62,8 +62,11 @@ func AgentOperations() []AgentOperation {
 	get("settings.get", "Read settings without proxy credentials", "/api/settings")
 	post("settings.patch", "Merge specified fields under the operation lock; dry_run validates without writing; save_static_draft saves a pending non-mainland static IP baseline while keeping egress closed if live exit probing fails", "/api/agent/settings", object(map[string]string{"patch": "object", "dry_run": "boolean", "save_static_draft": "boolean"}))
 	// Include the production Settings schema inside the patch field.
-	ops[len(ops)-1].InputSchema["properties"].(map[string]any)["patch"] = from(Settings{})
-	ops[len(ops)-1].InputSchema["properties"].(map[string]any)["patch"].(map[string]any)["properties"].(map[string]any)["exit_policy"] = object(map[string]string{"mode": "string", "scope": "string", "ip": "string", "country_code": "string", "region": "string", "city": "string"})
+	patch := from(Settings{})
+	ops[len(ops)-1].InputSchema["properties"].(map[string]any)["patch"] = patch
+	settingsFields := patch["properties"].(map[string]any)
+	settingsFields["agent_preferences"] = from(map[string]agentPreference{})
+	settingsFields["exit_policy"] = object(map[string]string{"mode": "string", "scope": "string", "ip": "string", "country_code": "string", "region": "string", "city": "string"})
 	post("settings.restore", "Restore the saved previous settings and restart the environment; inspect status and obtain permission to interrupt work first", "/api/restore", object(nil))
 	get("proxy.status", "List source and node IDs without subscription URLs or node secrets", "/api/proxy")
 	proxyFields := from(proxyInput{})["properties"].(map[string]any)
@@ -513,14 +516,14 @@ func (s *Server) agentSettings(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		p := s.preferences
 		s.mu.Unlock()
-		data, _ := json.Marshal(settingsView(old, p))
+		input := settingsView(old, p)
+		data, _ := json.Marshal(input)
 		fields := map[string]json.RawMessage{}
 		_ = json.Unmarshal(data, &fields)
 		if err := mergeAgentSettings(fields, in.Patch); err != nil {
 			return savedProfile{}, err
 		}
 		data, _ = json.Marshal(fields)
-		var input Settings
 		d := json.NewDecoder(bytes.NewReader(data))
 		d.DisallowUnknownFields()
 		if d.Decode(&input) != nil {

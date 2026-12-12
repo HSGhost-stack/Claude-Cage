@@ -22,8 +22,9 @@ import { AgentTerminal, NewConversationDialog } from "./agent-terminal.jsx";
 import { startAccount, terminalID } from "./agent-terminal.mjs";
 import { AgentConversation, DesktopChoice, SourceSettings } from "./agent-conversation.jsx";
 import { appKey } from "./desktop-apps.jsx";
-import { conversationKey, conversationPath, desktopOrigin, newChoices, settingsAgents, validTarget, visibleClaudeSessions } from "./agent-conversations.mjs";
-import { PluginCards, PluginFrame, QuickActions, usePhoneDialogs, usePluginViewsBase, viewKey } from "./plugin-views.jsx";
+import { conversationFeatures, needsRouteUpgrade, desktopAppOf, desktopAppsOf, desktopForConversation, desktopForSession, readAgentDirectory, sessionSummary } from "./session-catalog.mjs";
+import { continueOptions, conversationEdit, conversationKey, conversationPath, desktopOrigin, editedConversations, newChoices, settingsAgents, validTarget, visibleSessions } from "./agent-conversations.mjs";
+import { ConversationPage, PluginCards, PluginFrame, QuickActions, usePhoneDialogs, usePluginViewsBase, viewKey } from "./plugin-views.jsx";
 
 const labels = {
 	queued: mobileText("消息已送达"),
@@ -45,19 +46,15 @@ function route() {
   const id = value?.displayID || value?.browser;
   const displayID = typeof id === "string" && /^[a-f0-9-]{36}$/.test(id) ? id : "";
   const pluginPage = value?.tool === "view" && typeof value.view === "string" && /^[a-z0-9-]{1,64}\/[a-z0-9-]{1,40}$/.test(value.view) ? value.view : "";
-  const tool = ["settings", "archived"].includes(value?.tool) ? value.tool : pluginPage ? "view" : displayID && ["browser", "claude", "desktop"].includes(value.tool) ? value.tool : displayID ? "browser" : "code";
+  const desktopApp = value?.tool === "desktop" && displayID ? desktopAppOf(value.desktopApp) : null;
+  // Never reopen a malformed saved account as the default desktop.
+  if (value?.tool === "desktop" && value.desktopApp && !desktopApp) return { tool: "code", displayID: "", project: "", session: "" };
+  const tool = ["settings", "archived"].includes(value?.tool) ? value.tool : pluginPage ? "view" : displayID ? value.tool === "desktop" ? "desktop" : "browser" : "code";
   return {tool, displayID, project: typeof value?.project === "string" ? value.project : "", session: typeof value?.session === "string" ? value.session : "",
     terminal: tool === "code" && typeof value?.terminal === "string" && terminalID.test(value.terminal) ? value.terminal : "",
     conversation: tool === "code" && validTarget(value?.conversation) ? { agent: value.conversation.agent, account: value.conversation.account, id: value.conversation.id,
       ...(value.conversation.id === "new" && typeof value.conversation.source === "string" ? { source: value.conversation.source } : {}) } : null,
-    view: pluginPage, desktopApp: tool === "desktop" && displayID ? desktopAppOf(value?.desktopApp) : null};
-}
-// desktopAppOf keeps a remembered desktop program of another agent, the
-// window "continue in the desktop version" shows; null is Claude Desktop.
-function desktopAppOf(value) {
-  if (!value || typeof value.app !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(value.app) || value.app === "claude") return null;
-  const account = typeof value.account === "string" && /^[0-9a-f]{24}$/.test(value.account) ? value.account : "";
-  return { app: value.app, account, title: typeof value.title === "string" ? value.title.slice(0, 80) : "" };
+    view: pluginPage, desktopApp};
 }
 function saveRoute(next, push) {
   history[push ? "pushState" : "replaceState"]({ ...history.state, cageCLI: next }, "");
@@ -175,13 +172,15 @@ function App() {
     let timer;
     const load = async () => {
       const expectedCatalog = catalogGeneration.current;
+      let retry = false, catalogHasAgentViews = false;
       try {
         // The agents' terminals come with the catalog. A host that does not
         // know them yet answers an error, which only leaves them out.
         const optional = promise => promise.catch(error => { if (controller.signal.aborted || accessDenied(error)) throw error; return null; });
         const [info, list, agentTerminals, conversationAgents, pluginViews, desktopApps] = await Promise.all([request("/projects", options), request("/sessions", options),
-          optional(request("/terminals", options)), optional(mobileRequest("/agents", options)), optional(mobileRequest("/views", options)),
+          optional(request("/terminals", options)), readAgentDirectory(path => mobileRequest(path, options)), optional(mobileRequest("/views", options)),
           optional(mobileRequest("/apps", options))]);
+        catalogHasAgentViews = pluginViews?.views?.some(view => view.agent);
         // Other agents' conversations, for the projects open in the list.
         const shown = (info.projects || []).filter((p, index) => p.path === route().project || expandedNow.current.get(p.path) || (!route().project && index === 0));
         const lists = conversationAgents?.agents?.some(agent => !agent.builtin) ? await Promise.all(shown.map(p =>
@@ -190,17 +189,18 @@ function App() {
         for (const session of list.sessions || []) archivedSessions.current.delete(session.id);
         setCatalog(previous => ({ ...info, sessions: (list.sessions || []).map(session => list.notice ? {...session, active:false} : session),
           agents: agentTerminals?.agents || [], terminals: agentTerminals?.terminals || [],
-          conversationAgents: conversationAgents?.agents || [], hiddenSources: conversationAgents?.hidden || previous?.hiddenSources || [], cli: conversationAgents?.cli || previous?.cli, views: pluginViews?.views || [],
-          // A computer too old to list its programs keeps Claude Desktop.
-          apps: desktopApps?.apps || [{ id: "claude", title: "Claude Desktop" }],
+          ...conversationFeatures(conversationAgents, pluginViews?.views), legacy: conversationAgents?.legacy,
+          hiddenSources: conversationAgents?.hidden || previous?.hiddenSources || [], cli: conversationAgents?.cli || previous?.cli, views: pluginViews?.views || [],
+          apps: desktopAppsOf(desktopApps, conversationAgents),
           conversations: { ...(previous?.conversations || {}), ...Object.fromEntries(lists) } })); setGate(""); setError(mobileBackendText(list.notice) || "");
       } catch (error) {
         if (controller.signal.aborted) return;
         if (accessDenied(error)) { restricted(error); return; }
         setError(error.message);
-        setCatalog(previous => previous && ({...previous, sessions:previous.sessions.map(session => ({...session, active:false}))}));
+        retry = true;
+        setCatalog(previous => previous && ({...previous, refreshFailed:true, sessions:previous.sessions.map(session => ({...session, active:false}))}));
       }
-      if (!controller.signal.aborted && (sidebarVisible || current.tool !== "code" || !current.session)) timer = setTimeout(load, 5000);
+      if (!controller.signal.aborted && (retry || sidebarVisible || current.tool !== "code" || !current.session || catalogHasAgentViews)) timer = setTimeout(load, 5000);
     };
     void load();
     return () => { clearTimeout(timer); controller.abort(); };
@@ -217,13 +217,17 @@ function App() {
       if (archivedSessions.current.has(id)) return old;
       const previous = old.sessions.find((s) => s.id === id);
       if (previous && previous.generation === generation && (previous.revision > revision || previous.revision === revision && previous.paused === paused)) return old;
-      return { ...old, sessions: [{ ...previous, id, workspace, title, revision, updated_at, generation, pinned, custom_title, metadata_set, active, paused }, ...old.sessions.filter((s) => s.id !== id)] };
+      return { ...old, sessions: [{ ...previous, id, workspace, title, revision, updated_at, generation, pinned, custom_title, metadata_set, active, paused,
+        agent_id: snapshot.agent_id ?? previous?.agent_id, source: snapshot.source || previous?.source, also: snapshot.also ?? previous?.also }, ...old.sessions.filter((s) => s.id !== id)] };
     });
   }, []);
   const projects = catalog?.projects || [];
   const project = projects.find((p) => p.path === current.project || p.folders?.includes(current.project)) || projects[0];
-  const sessions = visibleClaudeSessions(catalog?.sessions, catalog?.hiddenSources).filter((s) => (project?.folders || [project?.path]).includes(s.workspace))
-    .sort(sortSessions) || [];
+  const sessions = visibleSessions(catalog, project).sort(sortSessions);
+  const sessionProvider = catalog?.conversationAgents?.find(agent => agent.builtin);
+  const nativeDesktop = catalog?.apps?.find(app => app.builtin);
+  const selectedDesktop = desktopForConversation(catalog?.apps, current.conversation);
+  const displayApp = current.tool === "desktop" && (current.desktopApp || (nativeDesktop && {app: nativeDesktop.id, title: nativeDesktop.title}));
   const missingSession = useCallback(() => {
     const selected = route();
     drafts.current.delete(selected.session);
@@ -233,11 +237,26 @@ function App() {
     else setDrawer(phoneWorkspace);
     refreshAll();
   }, [refreshAll]);
+  const routeUpgrade = mobileText("请更新电脑上的 Cage，当前版本不支持此会话标识。");
+  const conversationRequest = (path, options) => {
+    if (needsRouteUpgrade(catalog, path)) throw new Error(routeUpgrade);
+    return mobileRequest(path, options);
+  };
   const mutateSession = async (kind, target, body) => {
     if (mutationBusy.current) return;
     mutationBusy.current = true; setActionBusy(true); setSessionActionError("");
     catalogGeneration.current++;
     try {
+      if (target.pluginHistory) {
+        const edit = conversationEdit(catalog, target, kind, body);
+        if (!edit) throw new Error(mobileText("会话状态已变化，请重新选择。"));
+        await conversationRequest(edit.path, { body: edit.body });
+        setCatalog(old => old && ({ ...old, conversations: editedConversations(old.conversations, target, kind, body) }));
+        const selected = route().conversation;
+        if (kind === "archive" && selected && conversationKey(selected) === conversationKey(target)) leaveConversation();
+        setSessionAction(null);
+        return;
+      }
       const result = await request(sessionPath(target.id) + (kind === "archive" ? "/archive" : "/metadata"), {body});
       if (kind === "archive") {
         archivedSessions.current.add(target.id);
@@ -312,8 +331,6 @@ function App() {
   // With other agents to choose from, a project's new conversation first
   // asks which agent it is with.
   const [newConversation, setNewConversation] = useState(null);
-  // A project's "new" asks where the conversation goes whenever there is
-  // more than Claude Code to choose from.
   const startNew = target => {
     if (!target) return;
     const choices = newChoices(catalog);
@@ -323,7 +340,7 @@ function App() {
   const pickNew = (target, choice) => {
     if (choice.kind === "terminal") void startTerminal(target, choice.agent);
     else if (choice.kind === "conversation") openConversation({ agent: choice.agent.id, account: choice.account, id: "new", source: choice.source.id, workspace: target.path });
-    else void start(target);
+    else if (choice.kind === "session") void start(target);
   };
   // Another agent's conversation opens as a chat of its own.
   const openConversation = (item, push = true) => {
@@ -333,15 +350,18 @@ function App() {
     saveRoute(next, push); setCurrent(next); setError(""); setDrawer(false);
   };
   // A conversation goes on in the agent's terminal program, resumed on it.
-  const continueInTerminal = async (target, view) => {
-    if (createBusy.current || !project) return;
+  const continueInTerminal = async (target, view, account) => {
+    if (createBusy.current || !project) throw new Error(mobileText("会话状态已变化，请重新选择。"));
+    const generation = pageGeneration.current;
     createBusy.current = true; setCreating(true); setError("");
     try {
-      const terminal = await mobileRequest(conversationPath(target) + "/terminal", { body: { workspace: project.path, source: view?.source || "" } });
+      const body = { workspace: project.path, source: view.source, ...(account && { target: account, confirm: true }) };
+      const result = await mobileRequest(conversationPath(target) + (account ? "/handoff" : "/terminal"), { body });
+      if (generation !== pageGeneration.current) return;
+      if (!terminalID.test(result?.id)) throw new Error(mobileText("会话状态已变化，请重新选择。"));
+      const terminal = { workspace: project.path, agent: target.agent, agent_account_id: account || target.account, ...result };
       setCatalog(old => old && ({...old, terminals: [...(old.terminals || []).filter(entry => entry.id !== terminal.id), terminal]}));
       openTerminal(terminal);
-    } catch (failure) {
-      if (accessDenied(failure)) restricted(failure); else setError(failure.message);
     } finally { createBusy.current = false; setCreating(false); }
   };
   const leaveConversation = () => {
@@ -350,7 +370,7 @@ function App() {
     else setDrawer(phoneWorkspace);
     refreshAll();
   };
-  const terminalRows = {current: current.tool === "code" ? current.terminal : "", starting: creating, onOpen: openTerminal, onNew: startTerminal,
+  const terminalRows = {onAction: chooseSessionAction, current: current.tool === "code" ? current.terminal : "", starting: creating, onOpen: openTerminal, onNew: startTerminal,
     conversation: current.tool === "code" && current.conversation ? conversationKey(current.conversation) : "", onConversation: openConversation, formatTime: displayTime};
   // What plugins add to the phone: pages among the tools, cards and quick
   // actions on top of the side panel.
@@ -374,11 +394,13 @@ function App() {
     }
     setDrawer(false);
   };
-  // A desktop program of another agent, on its account's window.
+  // A desktop program on its account window.
   const openDesktopApp = (app, account, title, push = true) => {
+    const desktopApp = desktopAppOf({app, account, title});
+    if (!desktopApp) { setError(mobileText("会话状态已变化，请重新选择。")); return; }
     const id = crypto.randomUUID();
     openBrowserRequest.current = {id, url: ""};
-    const next = {...current, tool: "desktop", displayID: id, desktopApp: desktopAppOf({app, account, title})};
+    const next = {...current, tool: "desktop", displayID: id, desktopApp};
     pageGeneration.current++;
     saveRoute(next, push); setCurrent(next); setDrawer(false);
   };
@@ -420,16 +442,18 @@ function App() {
     return () => window.removeEventListener("cage-open-archives", openArchives);
   }, [current.project]);
   const sidebarProps = {
-    active: current.tool === "view" ? "view:" + current.view : current.tool === "desktop" ? appKey(current.desktopApp?.app || "claude", current.desktopApp?.account || "") : current.tool,
+    active: current.tool === "view" ? "view:" + current.view : displayApp ? appKey(displayApp.app, displayApp.app === nativeDesktop?.id ? "" : displayApp.account) : current.tool,
     pluginPages, onPluginPage: openPluginPage, apps: catalog?.apps || [],
-    onApp: (app, account, accountTitle) => app.id === "claude" ? selectTool("desktop")
-      : openDesktopApp(app.id, account, accountTitle ? app.title + " · " + accountTitle : app.title),
+    onApp: (app, account, accountTitle) => openDesktopApp(app.id, account, accountTitle ? app.title + " · " + accountTitle : app.title),
     name: catalog?.host || devices.devices.find(d => d.id === devices.current)?.name,
     onTool: selectTool,
     onSettings: () => settingsPage("settings"),
     nativePhone,
     onExit: exitWorkspace,
   };
+  const viewProps = { catalog, base: viewsBase, headerSlot: phoneWorkspace ? headerSlot : null,
+    onOpenUrl: openWebFromPlugin, onNotify: phoneDialogs.notify, onConfirm: phoneDialogs.confirm, onDenied: restricted };
+  const selectedRow = current.conversation && catalog?.conversations?.[project?.path]?.find(item => conversationKey(item) === terminalRows.conversation);
   const sidebarChildren = <>
     {error && <Notice onRetry={refreshAll}>{error}</Notice>}
     {!gate && catalog && <PluginCards views={catalog.views} base={viewsBase} onOpenUrl={openWebFromPlugin} onNotify={phoneDialogs.notify} onConfirm={phoneDialogs.confirm} onDenied={restricted} />}
@@ -447,14 +471,14 @@ function App() {
           onClick={() => wideWorkspace ? setSidebarOpen(open => !open) : setDrawer(true)}><img className="brand-mark" src={cageLogo} alt="Cage" /></button>
         : <a className="icon-button" href="/" aria-label={mobileText("返回工作台")}><img className="brand-mark" src={cageLogo} alt="Cage" /></a>}
       {phoneWorkspace ? (
-        current.tool === "browser" || current.tool === "claude"
+        current.tool === "browser"
           ? <div className="workspace-address-slot" ref={setAddressSlot} />
           : current.tool === "code" && (session || current.conversation)
             ? <div className="topbar-chat-slot" ref={setHeaderSlot} />
             : <div className="topbar-title-slot"><span>{current.tool === "archived" ? mobileText("已归档会话") : current.tool === "settings" ? mobileText("设置")
               : current.tool === "code" && current.terminal ? catalog?.terminals?.find(entry => entry.id === current.terminal)?.title || mobileText("终端")
               : current.tool === "view" ? catalog?.views?.find(view => viewKey(view) === current.view)?.title || mobileText("插件")
-              : current.tool === "desktop" && current.desktopApp ? current.desktopApp.title || mobileText("桌面程序") : activeTool?.name || mobileText("Agent 会话")}</span></div>
+              : current.tool === "desktop" ? displayApp?.title || mobileText("桌面程序") : activeTool?.name || mobileText("Agent 会话")}</span></div>
       ) : (
         <div className="top-actions"><div className="connection-host"><Monitor size={16} /><span>{catalog?.host || mobileText("连接电脑")}</span></div></div>
       )}
@@ -467,42 +491,48 @@ function App() {
           : current.tool === "settings" || current.tool === "archived"
             ? <section className="page-scroll mobile-session-settings" aria-label={mobileText("会话设置")}>
               <button className="action" onClick={leaveSettings}><ArrowLeft size={17} />{current.tool === "archived" ? mobileText("返回设置") : mobileText("返回会话")}</button>
-              {current.tool === "archived" ? <ArchivedSessions request={request} ready={catalog.ready}
+              {current.tool === "archived" ? <ArchivedSessions request={request} conversationRequest={conversationRequest} agents={catalog.conversationAgents} ready={catalog.ready}
                 onRestored={id => {archivedSessions.current.delete(id); refreshAll();}} />
                 : <><h1>{mobileText("设置")}</h1><button className="action secondary" onClick={() => settingsPage("archived")}><Archive size={18} />{mobileText("已归档会话")}</button>
-                  <SourceSettings agents={settingsAgents(catalog)} cli={catalog.cli} hidden={catalog.hiddenSources} onDenied={restricted}
+                  <SourceSettings agents={catalog.legacy ? [] : settingsAgents(catalog)} cli={catalog.cli} hidden={catalog.hiddenSources} onDenied={restricted}
                     onSaved={hidden => { catalogGeneration.current++; setCatalog(old => old && ({...old, hiddenSources: hidden})); refreshAll(); }} /></>}
             </section>
           : current.displayID
             ? <RemoteDisplay controls={browserControls} key={current.displayID + (current.desktopApp?.app || "")} id={current.displayID} tool={current.tool} addressSlot={addressSlot}
-              app={current.desktopApp?.app || ""} account={current.desktopApp?.account || ""} appTitle={current.desktopApp?.title || ""}
+              app={displayApp?.app === nativeDesktop?.id && !displayApp?.account ? "" : displayApp?.app || ""} account={displayApp?.account || ""} appTitle={displayApp?.title || ""}
               start={openBrowserRequest.current?.id === current.displayID} initialURL={openBrowserRequest.current?.url || ""} visible={visible}
               onBack={leaveDisplay} onReopen={() => current.desktopApp
                 ? openDesktopApp(current.desktopApp.app, current.desktopApp.account, current.desktopApp.title, false)
                 : selectTool(current.tool, false, openBrowserRequest.current?.url)} />
           : current.tool === "view"
             ? <section className="plugin-page" aria-label={mobileText("插件页面")}>{(() => {
-              const view = catalog.views?.find(entry => viewKey(entry) === current.view);
+              const view = pluginPages.find(entry => viewKey(entry) === current.view);
               return view ? <PluginFrame key={current.view} view={view} base={viewsBase} onOpenUrl={openWebFromPlugin} onNotify={phoneDialogs.notify} onConfirm={phoneDialogs.confirm} onDenied={restricted} />
                 : <Empty icon={Terminal} title={mobileText("这个插件页面已不可用")}>{mobileText("插件可能已停用或卸载。")}</Empty>;
             })()}</section>
           : current.tool === "code" && current.conversation
-            ? <AgentConversation key={conversationKey(current.conversation) + "/" + (current.conversation.source || "") + "/" + current.project} target={current.conversation} ready={catalog.ready} visible={visible}
+            ? <ConversationPage key={conversationKey(current.conversation) + "/" + (current.conversation.source || "") + "/" + current.project} {...viewProps} row={selectedRow}>
+              {needsRouteUpgrade(catalog, conversationPath(current.conversation)) ? <Empty icon={RefreshCw} title={routeUpgrade} /> :
+              <AgentConversation target={current.conversation} catalog={catalog} visible={visible}
+              listedTitle={selectedRow?.title}
               workspace={project?.path || ""} onCreated={created => { openConversation({ ...created, workspace: project?.path }, false); refreshAll(); }}
-              agent={catalog.conversationAgents?.find(agent => agent.id === current.conversation.agent)} headerSlot={phoneWorkspace ? headerSlot : null}
+              headerSlot={phoneWorkspace ? headerSlot : null}
               onDenied={restricted} onMissing={leaveConversation} onOpenWeb={url => selectTool("browser", true, url)}
-              onTerminal={view => continueInTerminal(current.conversation, view)}
-              onDesktop={() => openDesktopApp(current.conversation.agent, current.conversation.account === "default" ? "" : current.conversation.account,
-                catalog.conversationAgents?.find(agent => agent.id === current.conversation.agent)?.title || "")}
-              actions={<QuickActions compact views={catalog.views} workspace={project?.path} onNotify={phoneDialogs.notify} onConfirm={phoneDialogs.confirm} onDenied={restricted} />} />
+              onTerminal={(view, account) => continueInTerminal(current.conversation, view, account)}
+              onDesktop={selectedDesktop ? () => openDesktopApp(selectedDesktop.app, selectedDesktop.account, selectedDesktop.title) : undefined}
+              actions={<QuickActions compact views={catalog.views} workspace={project?.path} onNotify={phoneDialogs.notify} onConfirm={phoneDialogs.confirm} onDenied={restricted} />} />}
+            </ConversationPage>
           : current.tool === "code" && current.terminal
             ? <AgentTerminal key={current.terminal} id={current.terminal} visible={visible} onDenied={restricted} onMissing={leaveTerminal} onClosed={leaveTerminal}
               onBack={phoneWorkspace ? undefined : () => open(current.project)} />
           : session
-            ? <Chat key={session} id={session} drafts={drafts.current} ready={catalog.ready} visible={visible} refresh={refresh}
+            ? <ConversationPage key={session} {...viewProps} row={sessions.find(item => item.id === session)}>
+              <Chat id={session} drafts={drafts.current} ready={catalog.ready} visible={visible} refresh={refresh}
               headerSlot={phoneWorkspace ? headerSlot : null}
               onOpenWeb={url => selectTool("browser", true, url)} onDenied={restricted} onMissing={missingSession} onSnapshot={updateSession} onBack={phoneWorkspace ? undefined : () => open(current.project)}
-              desktopRunning={Boolean(catalog.sessions.find(entry => entry.id === session)?.claude_desktop)} onDesktop={() => selectTool("desktop")} />
+              provider={sessionProvider} desktopRunning={sessionSummary(catalog.sessions.find(entry => entry.id === session) || {}, sessionProvider).running_source === "desktop"}
+              desktopApps={catalog.refreshFailed ? [] : catalog.apps} onDesktop={openDesktopApp} />
+            </ConversationPage>
           : phoneWorkspace
             ? <div className="workspace-placeholder"><Terminal size={28} /><p>{project ? mobileText("在侧栏选择或新建会话") : mobileText("请选择远程工具")}</p></div>
             : <section className="page-scroll">{error && <Notice onRetry={refreshAll}>{error}</Notice>}{codeNavigation}</section>}
@@ -517,7 +547,7 @@ function App() {
   </main>;
 }
 
-function Chat({ id, drafts, ready, visible, refresh, headerSlot, onOpenWeb, onDenied, onMissing, onSnapshot, onBack, desktopRunning = false, onDesktop }) {
+function Chat({ id, drafts, ready, visible, refresh, headerSlot, onOpenWeb, onDenied, onMissing, onSnapshot, onBack, provider, desktopRunning = false, desktopApps, onDesktop }) {
   const tr = useTranslation();
   const [session, setSession] = useState(null);
   const [readError, setReadError] = useState("");
@@ -682,10 +712,12 @@ function Chat({ id, drafts, ready, visible, refresh, headerSlot, onOpenWeb, onDe
     }).finally(() => { if (!controller.signal.aborted) { setConfirming(false); setSendProgress(""); } });
     return () => { controller.abort(); setConfirming(false); setSendProgress(""); };
   }, [id, uncertain, visible, ready, session?.paused, accept, onDenied, onMissing, refresh, reload]);
-  // A conversation begun in Claude Desktop is not moved to a terminal by
+  // A conversation begun on the desktop is not moved to a terminal by
   // opening it: the phone asks first (DesktopChoice).
   const [cliChosen, setCliChosen] = useState(false);
-  const awaitsChoice = Boolean(session && desktopOrigin(session) && !cliChosen);
+  const awaitsChoice = Boolean(session && desktopOrigin(session, provider) && !cliChosen);
+  const options = awaitsChoice ? continueOptions(provider, sessionSummary(session, provider)) : null;
+  const desktop = options?.desktop && desktopForSession(desktopApps, session, provider);
   const needsConnection = ready && visible && session?.terminal_available && !session.paused && session.can_send === false && !awaitsChoice;
   useEffect(() => {
     if (!needsConnection) { setConnectionError(""); setConnectionProgress(""); return; }
@@ -986,7 +1018,7 @@ function Chat({ id, drafts, ready, visible, refresh, headerSlot, onOpenWeb, onDe
         <MessageBody text={item.text} />
       </article>)}</TranscriptContext.Provider>
     </section>
-    {awaitsChoice ? <DesktopChoice ready={ready} desktopRunning={desktopRunning} onDesktop={onDesktop} onCLI={() => setCliChosen(true)} /> : <form className="compose" onSubmit={send}>
+    {awaitsChoice ? <DesktopChoice ready={ready} desktopRunning={desktopRunning} onDesktop={desktop ? () => onDesktop(desktop.app, desktop.account, desktop.title) : undefined} onCLI={options.terminal ? () => setCliChosen(true) : undefined} /> : <form className="compose" onSubmit={send}>
       {actionError && <Notice onRetry={uncertain ? () => retry(false) : undefined} label={mobileText("再次连接")}>{tr(actionError)}</Notice>}
       {session?.single_turn && <p className="note">{mobileText("当前凭据或路由只能验证本轮。请返回会话列表，新建会话后继续。")}</p>}
       {!ready && <p className="note">{mobileText("请在电脑上启动 Cage 环境。")}</p>}

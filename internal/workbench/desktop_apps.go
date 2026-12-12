@@ -58,14 +58,14 @@ type desktopAppTarget struct {
 
 // appAccountLaunch is what an account's instance runs with.
 type appAccountLaunch struct {
-	app    string // the plugin application whose account it is
-	id     string // the account
-	record string // the default instance, whose installation it runs
-	home   string // the account's home, as linuxTemplate renders it
+	app      string // the plugin application whose account it is
+	id       string // the account
+	record   string // the default instance, whose installation it runs
+	home     string // the account's home, as linuxTemplate renders it
 	args     []string
 	userArgs []string
 	env      map[string]string
-	spec   pluginApp
+	spec     pluginApp
 	// node is the account's egress node: the window runs in net-<id>.
 	node string
 }
@@ -280,13 +280,6 @@ func (m *desktopAppOpManager) close() {
 
 func (m *desktopAppOpManager) start(s *Server, target desktopAppTarget, action string, run func(context.Context) error) (desktopAppOpReply, int, error) {
 	targetKey := desktopAppTargetKey(target)
-	job := s.jobs.snapshot()
-	if !desktopAppSessionAllowedDuringJob(job, targetKey) {
-		if job.Target == targetKey && strings.HasPrefix(job.Kind, "desktop-app-") {
-			return desktopAppOpReply{}, http.StatusConflict, fmt.Errorf("%s 正在进行维护操作，请稍候", target.app.Title)
-		}
-		return desktopAppOpReply{}, http.StatusConflict, fmt.Errorf("%w：当前正在%s。请等待完成，或先停止当前操作。", errJobBusy, jobName(job.Kind))
-	}
 	activityCtx, finish, err := s.beginActivity(context.Background())
 	if err != nil {
 		return desktopAppOpReply{}, http.StatusServiceUnavailable, err
@@ -300,6 +293,17 @@ func (m *desktopAppOpManager) start(s *Server, target desktopAppTarget, action s
 		m.mu.Unlock()
 		finish()
 		return desktopAppOpReply{}, http.StatusServiceUnavailable, errJobsClosed
+	}
+	// Check admission under the same lock the update uses to check for a
+	// pending start/stop. Neither side can miss the other's admission.
+	job := s.jobs.snapshot()
+	if !desktopAppSessionAllowedDuringJob(job, targetKey) {
+		m.mu.Unlock()
+		finish()
+		if job.Target == targetKey && strings.HasPrefix(job.Kind, "desktop-app-") {
+			return desktopAppOpReply{}, http.StatusConflict, fmt.Errorf("%s 正在进行维护操作，请稍候", target.app.Title)
+		}
+		return desktopAppOpReply{}, http.StatusConflict, fmt.Errorf("%w：当前正在%s。请等待完成，或先停止当前操作。", errJobBusy, jobName(job.Kind))
 	}
 	if existing := m.ops[target.id]; existing != nil && existing.running {
 		if existing.action == action {
@@ -408,6 +412,17 @@ print(json.dumps({'id': instance, 'installed': bool(record.get('command')), 'ver
     'failure_reason': 'oom-kill' if result == 'oom-kill' else ''}))
 APP_STATE`
 
+// readDesktopAppState is a read-only snapshot shared by the application
+// page and the device report. Only an already resolved target is accepted.
+func (s *Server) readDesktopAppState(ctx context.Context, target desktopAppTarget) (desktopAppState, error) {
+	b, err := s.guestQuick(ctx, fmt.Sprintf(desktopAppSnapshot, target.id, target.recordID()))
+	var state desktopAppState
+	if err != nil || json.Unmarshal(b, &state) != nil || state.ID != target.id {
+		return desktopAppState{}, errors.New("读取应用状态失败，请确认环境仍在运行")
+	}
+	return state, nil
+}
+
 // desktopApp serves one plugin application: its state, the operations on it
 // and, while it runs, its display, clipboard and input method.
 func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
@@ -426,6 +441,12 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 	s.serveDesktopApp(w, r, target, action)
 }
 
+type desktopUpdateRequest struct {
+	RestartRunning bool `json:"restart_running"`
+}
+
+var errDesktopRestartRequired = errors.New("应用已在运行，请先保存工作，再重新点击更新并确认重启")
+
 // serveDesktopApp serves an action on the default instance of a plugin
 // application or on an account's own instance of it.
 func (s *Server) serveDesktopApp(w http.ResponseWriter, r *http.Request, target desktopAppTarget, action string) {
@@ -440,8 +461,13 @@ func (s *Server) serveDesktopApp(w http.ResponseWriter, r *http.Request, target 
 	}
 	var size displaySize
 	var scale string
+	var update desktopUpdateRequest
 	if action == "resize" {
 		if size, scale, ok = readDisplaySize(w, r); !ok {
+			return
+		}
+	} else if action == "update" {
+		if !readJSON(w, r, &update) {
 			return
 		}
 	} else if r.Method == http.MethodPost {
@@ -463,10 +489,9 @@ func (s *Server) serveDesktopApp(w http.ResponseWriter, r *http.Request, target 
 	case "status":
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		b, err := s.guestQuick(ctx, fmt.Sprintf(desktopAppSnapshot, target.id, target.recordID()))
-		var state desktopAppState
-		if err != nil || json.Unmarshal(b, &state) != nil || state.ID != target.id {
-			http.Error(w, "读取应用状态失败，请确认环境仍在运行", http.StatusBadGateway)
+		state, err := s.readDesktopAppState(ctx, target)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
 		if state.Running {
@@ -527,12 +552,18 @@ func (s *Server) serveDesktopApp(w http.ResponseWriter, r *http.Request, target 
 		return
 	}
 	s.launchRequestWithTarget(w, r, "desktop-app-"+action, desktopAppTargetKey(target), func() error {
-		return s.changeDesktopApp(target, action)
+		return s.changeDesktopApp(target, action, update)
 	})
 }
 
-func (s *Server) changeDesktopApp(t desktopAppTarget, action string) error {
-	s.desktopAppOps.cancelAndWait(t.id)
+func (s *Server) changeDesktopApp(t desktopAppTarget, action string, update desktopUpdateRequest) error {
+	if action == "update" {
+		if busy, _, _, _ := s.desktopAppOps.snapshot(t.id); busy {
+			return errJobBusy
+		}
+	} else {
+		s.desktopAppOps.cancelAndWait(t.id)
+	}
 	title := t.app.Title
 	switch action {
 	case "install", "update":
@@ -545,33 +576,68 @@ func (s *Server) changeDesktopApp(t desktopAppTarget, action string) error {
 		}
 		stopMonitor := s.keepNetworkAliveDuringInstall(s.operationContext())
 		defer stopMonitor()
-		plan, err := prepareDesktopAppInstall(t, reviewedDesktopApps[t.plugin])
+		plan, err := prepareDesktopAppInstall(t, s.desktopReview(s.operationContext()))
 		if err != nil {
 			return err
 		}
 		if plan.unreviewedPlugin != "" {
-			_, _ = fmt.Fprintf(s.jobs.execution(), "提示：插件 %s 的当前版本或内容未经此版 Cage 审核，额外官方下载源未开放；若下载被拦截，请在插件市场更新插件或升级 Cage。\n", plan.unreviewedPlugin)
+			_, _ = fmt.Fprintf(s.jobs.execution(), "提示：插件 %s 的当前内容与安装审核目录不匹配，未开放额外下载源。若下载受阻，请联网重试或从插件市场重新安装插件。\n", plan.unreviewedPlugin)
 		}
-		script := plan.script
-		if action == "update" {
-			s.setMessage("正在把 " + title + " 更新到官方最新版本，可在操作详情查看进度…")
-			script = "set -e\nsudo systemctl stop desktop-" + t.id + ".service 2>/dev/null || :\n" + cage.InstallTLS12Prelude(tls12Compat) + script
-		} else {
-			s.setMessage("正在下载并安装 " + title + "，可在操作详情查看进度…")
-			script = cage.InstallTLS12Prelude(tls12Compat) + script
-		}
+		script := cage.InstallTLS12Prelude(tls12Compat) + plan.script
 		opts := maintenanceOptions{
 			installHTTPSHosts: plan.httpsHosts,
 			allowedAPTAppID:   plan.allowedAPTAppID,
 			unreviewedPlugin:  plan.unreviewedPlugin,
 		}
-		return runInstallMaintenanceScript(s.operationContext(), s.configPath, script, opts, s.jobs.execution(), s.jobs.execution())
+		ctx := s.operationContext()
+		install := func() error {
+			return runInstallMaintenanceScript(ctx, s.configPath, script, opts, s.jobs.execution(), s.jobs.execution())
+		}
+		if action == "install" {
+			s.setMessage("正在下载并安装 " + title + "，可在操作详情查看进度…")
+			return install()
+		}
+		check, cancel := context.WithTimeout(ctx, 8*time.Second)
+		state, err := s.readDesktopAppState(check, t)
+		cancel()
+		if err != nil {
+			return err
+		}
+		s.setMessage("正在把 " + title + " 更新到官方最新版本，可在操作详情查看进度…")
+		return s.updatePluginDesktop(ctx, t, state, update, install)
 	case "remove":
 		s.setMessage("正在卸载 " + title + "…")
 		return s.runDesktopScript(desktopAppRemoveScript(t), 5*time.Minute)
 	default:
 		return s.runDesktopAppSession(s.operationContext(), t, action)
 	}
+}
+
+// The installer itself refuses a running instance. Keep the stop and
+// restart in this job so closing the settings page cannot lose a restart.
+func (s *Server) updatePluginDesktop(ctx context.Context, t desktopAppTarget, state desktopAppState, update desktopUpdateRequest, install func() error) error {
+	if !state.Installed {
+		return errors.New("请先安装 " + t.app.Title)
+	}
+	if !state.Running {
+		return install()
+	}
+	if !update.RestartRunning {
+		return errDesktopRestartRequired
+	}
+	if err := s.runDesktopAppSession(ctx, t, "stop"); err != nil {
+		return err
+	}
+	if err := install(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.runDesktopAppSession(ctx, t, "start"); err != nil {
+		return fmt.Errorf("%s 已更新，但重新打开失败：%w", t.app.Title, err)
+	}
+	return nil
 }
 
 func (s *Server) runDesktopAppSession(ctx context.Context, t desktopAppTarget, action string) error {

@@ -1,0 +1,143 @@
+.session-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.session-heading button {
+  flex: none;
+}
+.session-matrix {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: var(--s-sm);
+  color: var(--muted);
+}
+.session-matrix th,
+.session-matrix td {
+  padding: 6px 8px;
+  text-align: center;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.session-matrix th {
+  font-weight: 560;
+}
+.session-matrix th:first-child {
+  text-align: start;
+  padding-inline-start: clamp(8px, 2vw, 18px);
+}
+.session-matrix thead th {
+  height: 42px;
+  background: color-mix(in srgb, var(--chrome) 55%, var(--paper));
+  font-size: var(--s-xs);
+}
+.session-matrix thead th + th {
+  width: 21%;
+}
+.session-matrix thead svg {
+  vertical-align: -2px;
+  margin-inline-end: 6px;
+}
+.session-matrix tbody tr {
+  border-top: 1px solid var(--line-subtle);
+}
+.session-matrix tbody th {
+  height: 53px;
+  color: var(--strong);
+}
+.session-matrix tbody button,
+.session-matrix .session-account-row th > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.session-matrix tbody button {
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  justify-content: flex-start;
+  font: inherit;
+  color: inherit;
+}
+.session-matrix tbody button:hover,
+.session-matrix tbody button:hover svg {
+  color: var(--accent);
+}
+.session-matrix tbody svg,
+.session-matrix small {
+  flex: none;
+  color: var(--muted);
+}
+.session-matrix small {
+  font-size: var(--s-xs);
+  font-weight: 400;
+}
+.session-agent-name,
+.session-matrix .session-account-row th > span {
+  padding-inline-start: 23px;
+}
+.session-matrix .session-account-row {
+  background: color-mix(in srgb, var(--chrome) 32%, var(--paper));
+}
+.session-matrix .session-account-row th {
+  height: 45px;
+  color: var(--ink);
+  font-weight: 400;
+}
+.session-matrix bdi {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.session-matrix input {
+  vertical-align: middle;
+}
+.session-matrix input:disabled {
+  opacity: .45;
+}
+.settings-page .session-launch-heading h4 {
+  margin: 28px 0 6px;
+  font-size: var(--s-md);
+  font-weight: 600;
+}
+.session-launch-heading p {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: var(--s-sm);
+  line-height: 1.55;
+}
+@media (max-width: 700px) {
+  .session-matrix small,
+  .session-matrix thead svg,
+  .session-matrix .session-account-row svg {
+    display: none;
+  }
+  .session-matrix .session-account-row th > span {
+    padding-inline-start: 10px;
+  }
+}
+.session-providers {
+  margin-block: 18px;
+  font-size: var(--s-sm);
+  color: var(--muted);
+}
+.session-providers summary {
+  cursor: pointer;
+  padding-block: 8px;
+}
+.session-providers > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr minmax(4em, auto);
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line-subtle);
+  overflow-wrap: anywhere;
+}
+.session-providers bdi {
+  color: var(--strong);
+}

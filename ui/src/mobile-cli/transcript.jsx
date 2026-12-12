@@ -31,7 +31,7 @@ const markdown = new Marked({
   breaks: true,
   extensions: [
     {
-      name: "claudeRecord",
+      name: "transcriptRecord",
       level: "block",
       start(src) {
         return src.search(
@@ -42,7 +42,7 @@ const markdown = new Marked({
         const m = wrapper.exec(src);
         if (m)
           return {
-            type: "claudeRecord",
+            type: "transcriptRecord",
             raw: m[0],
             tag: m[1],
             text: m[2].trim(),
@@ -55,7 +55,7 @@ const markdown = new Marked({
 function Record({ token }) {
   if (token.tag !== "task-notification")
     return (
-      <details className="claude-record">
+      <details className="transcript-record">
         <summary>
           <Terminal size={16} />
           {wrapperLabels[token.tag]}
@@ -83,7 +83,7 @@ function Record({ token }) {
     usage: mobileText("用量"),
   };
   return (
-    <details className="claude-record task-record">
+    <details className="transcript-record task-record">
       <summary>
         <Icon className={status === "failed" ? "bad" : "task-icon"} size={17} />
         <span>
@@ -169,7 +169,7 @@ function Token({ token: t }) {
     case "space":
     case "def":
       return null;
-    case "claudeRecord":
+    case "transcriptRecord":
       return <Record token={t} />;
     case "heading": {
       const H = "h" + Math.max(2, t.depth);
@@ -279,7 +279,7 @@ export function ToolActivity({ tools }) {
   if (!tools?.length) return null;
   const failures = tools.filter((t) => t.status === "failed").length;
   return (
-    <details className="claude-record tool-history">
+    <details className="transcript-record tool-history">
       <summary>
         <Terminal size={16} />
         <span>

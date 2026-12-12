@@ -126,7 +126,7 @@
 .literal-markup {
   white-space: pre-wrap;
 }
-.claude-record {
+.transcript-record {
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -134,7 +134,7 @@
   color: var(--ink);
   background: var(--paper);
 }
-.claude-record summary {
+.transcript-record summary {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -144,21 +144,21 @@
   line-height: 1.45;
   list-style: none;
 }
-.claude-record summary::-webkit-details-marker {
+.transcript-record summary::-webkit-details-marker {
   display: none;
 }
-.claude-record summary > svg {
+.transcript-record summary > svg {
   flex: none;
   color: var(--muted);
 }
-.claude-record summary > svg:last-child {
+.transcript-record summary > svg:last-child {
   margin-inline-start: auto;
 }
-.claude-record[open] summary > svg:last-child {
+.transcript-record[open] summary > svg:last-child {
   transform: rotate(90deg);
 }
-.claude-record summary small,
-.claude-record dt,
+.transcript-record summary small,
+.transcript-record dt,
 .tool-history li small {
   color: var(--muted);
   font-size: 12px;
@@ -170,24 +170,24 @@
 .task-record summary .task-icon {
   color: var(--green);
 }
-.claude-record .bad {
+.transcript-record .bad {
   color: var(--error);
 }
-.claude-record dl,
-.claude-record pre,
+.transcript-record dl,
+.transcript-record pre,
 .tool-history ul {
   margin: 0;
   padding: 9px 12px;
   border-top: 1px solid var(--line);
 }
-.claude-record dd {
+.transcript-record dd {
   margin: 2px 0 8px;
   font:
     13px/1.5 ui-monospace,
     monospace;
   white-space: pre-wrap;
 }
-.claude-record pre {
+.transcript-record pre {
   white-space: pre-wrap;
   max-height: 40vh;
   overflow: auto;
@@ -252,10 +252,10 @@
   color: var(--error);
   font-size: 13px;
 }
-.message.user:has(.claude-record:first-child) {
+.message.user:has(.transcript-record:first-child) {
   margin-inline-start: 0;
 }
-.message.user .markdown:has(> .claude-record:first-child) {
+.message.user .markdown:has(> .transcript-record:first-child) {
   background: transparent;
   padding: 0;
 }

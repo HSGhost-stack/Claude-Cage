@@ -21,9 +21,21 @@ func TestClaudeDesktopSnapshotFailureReason(t *testing.T) {
 		t.Skip("python3 unavailable")
 	}
 	dir := t.TempDir()
+	instance := strings.Repeat("e", 24)
+	runtimeDir := filepath.Join(dir, "run")
+	if err := os.MkdirAll(filepath.Join(runtimeDir, "desktop-"+instance), 0700); err != nil {
+		t.Fatal(err)
+	}
+	pluginHome := filepath.Join(dir, ".local/share/desktop-apps", instance)
+	if err := os.MkdirAll(pluginHome, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginHome, "launch.lock"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	for name, script := range map[string]string{
 		"dpkg-query": "#!/bin/sh\nprintf 'install ok installed\\n4.4212.0\\n'\n",
-		"systemctl":  "#!/bin/sh\nif [ \"$1\" = is-active ]; then printf '%s\\n' \"$TEST_ACTIVE\"; else printf '%s\\n' \"$TEST_RESULT\"; fi\n",
+		"systemctl":  "#!/bin/sh\nif [ \"$1\" = is-active ]; then if [ \"$2\" != desktop-session.service ]; then echo active; else echo \"$TEST_ACTIVE\"; fi; else echo \"$TEST_RESULT\"; fi\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0755); err != nil {
 			t.Fatal(err)
@@ -32,14 +44,14 @@ func TestClaudeDesktopSnapshotFailureReason(t *testing.T) {
 	for _, tc := range []struct{ active, result, want string }{
 		{"failed", "oom-kill", "oom-kill"}, {"failed", "exit-code", ""}, {"active", "oom-kill", ""},
 	} {
-		cmd := exec.Command("sh", "-c", claudeDesktopSnapshot)
-		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TEST_ACTIVE="+tc.active, "TEST_RESULT="+tc.result)
+		cmd := exec.Command("sh", "-c", strings.ReplaceAll(claudeDesktopSnapshot, "/run", runtimeDir))
+		cmd.Env = append(os.Environ(), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"), "TEST_ACTIVE="+tc.active, "TEST_RESULT="+tc.result)
 		out, err := cmd.CombinedOutput()
 		var state claudeDesktopState
 		if err != nil || json.Unmarshal(out, &state) != nil {
 			t.Fatalf("snapshot: %v %s", err, out)
 		}
-		if state.FailureReason != tc.want || state.Failed != (tc.active == "failed") || state.Running != (tc.active == "active") {
+		if state.FailureReason != tc.want || state.Failed != (tc.active == "failed") || state.Running != (tc.active == "active") || state.AnyRunning != state.Running {
 			t.Fatalf("%+v: %+v", tc, state)
 		}
 	}
@@ -118,10 +130,37 @@ func TestClaudeDesktopUpdateStopsAndRestartsRunningInstances(t *testing.T) {
 		return s, &trace
 	}
 
+	t.Run("newly-opened-account-requires-confirmation", func(t *testing.T) {
+		s, trace := setupServer(t)
+		s.claudeDesktopHooks.inspect = func(context.Context) (map[string]desktopObservation, error) {
+			return map[string]desktopObservation{acctA: {Running: true}}, nil
+		}
+		if err := s.updateClaudeDesktop(desktopUpdateRequest{}); !errors.Is(err, errDesktopRestartRequired) || len(*trace) > 0 {
+			t.Fatalf("trace=%v, err=%v", *trace, err)
+		}
+	})
+
+	t.Run("stopped-does-not-stop-or-start-any-window", func(t *testing.T) {
+		s, trace := setupServer(t)
+		s.claudeDesktopHooks.inspect = func(context.Context) (map[string]desktopObservation, error) {
+			return map[string]desktopObservation{acctBrowserOnly: {Running: true, BrowserOnly: true}}, nil
+		}
+		s.claudeDesktopHooks.maintenance = func(_ context.Context, script string) error {
+			if strings.Contains(script, stopDefaultDesktop) {
+				t.Fatal("blind stop in install script")
+			}
+			*trace = append(*trace, "maintenance")
+			return nil
+		}
+		if err := s.updateClaudeDesktop(desktopUpdateRequest{}); err != nil || !reflect.DeepEqual(*trace, []string{"maintenance"}) {
+			t.Fatalf("trace=%v, err=%v", *trace, err)
+		}
+	})
+
 	t.Run("stops-updates-and-restarts-active-desktops", func(t *testing.T) {
 		s, trace := setupServer(t)
 		beforeRev := s.desktopCatalogRevision.Load()
-		if err := s.updateClaudeDesktop(); err != nil {
+		if err := s.updateClaudeDesktop(desktopUpdateRequest{RestartRunning: true}); err != nil {
 			t.Fatalf("updateClaudeDesktop: %v", err)
 		}
 		want := []string{
@@ -148,7 +187,7 @@ func TestClaudeDesktopUpdateStopsAndRestartsRunningInstances(t *testing.T) {
 		if err := os.WriteFile(recoveryPath, []byte("{corrupt"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.updateClaudeDesktop(); err != nil {
+		if err := s.updateClaudeDesktop(desktopUpdateRequest{RestartRunning: true}); err != nil {
 			t.Fatalf("corrupt recovery record blocked update: %v", err)
 		}
 		want := []string{
@@ -162,7 +201,7 @@ func TestClaudeDesktopUpdateStopsAndRestartsRunningInstances(t *testing.T) {
 	t.Run("failed-stop-reopens-earlier-desktops-before-maintenance", func(t *testing.T) {
 		s, trace := setupServer(t)
 		s.claudeDesktopHooks.stopDefault = func(context.Context) error { return errors.New("default stop failed") }
-		err := s.updateClaudeDesktop()
+		err := s.updateClaudeDesktop(desktopUpdateRequest{RestartRunning: true})
 		want := []string{"stop:" + acctA, "start:" + acctA}
 		if err == nil || !strings.Contains(err.Error(), "default stop failed") || !reflect.DeepEqual(*trace, want) {
 			t.Fatalf("trace=%v, err=%v", *trace, err)
@@ -193,7 +232,7 @@ func TestClaudeDesktopUpdateStopsAndRestartsRunningInstances(t *testing.T) {
 			*trace = append(*trace, "maintenance-fail")
 			return errors.New("apt failed")
 		}
-		err = s.updateClaudeDesktop()
+		err = s.updateClaudeDesktop(desktopUpdateRequest{RestartRunning: true})
 		want := []string{"stop:" + acctA, "stop:default", "maintenance-fail"}
 		if err == nil || !strings.Contains(err.Error(), "apt failed") || !reflect.DeepEqual(*trace, want) {
 			t.Fatalf("trace=%v, err=%v", *trace, err)
@@ -207,7 +246,7 @@ func TestClaudeDesktopUpdateStopsAndRestartsRunningInstances(t *testing.T) {
 			return nil
 		}
 		s.claudeDesktopHooks.maintenance = maintenance
-		if err = s.updateClaudeDesktop(); err != nil {
+		if err = s.updateClaudeDesktop(desktopUpdateRequest{RestartRunning: true}); err != nil {
 			t.Fatal(err)
 		}
 		want = append(want, "maintenance", "start:default", "start:"+acctStopped+"=switched@example.com")
@@ -215,7 +254,7 @@ func TestClaudeDesktopUpdateStopsAndRestartsRunningInstances(t *testing.T) {
 			t.Fatalf("trace=%v, want %v", *trace, want)
 		}
 		// Once restored, a user-closed instance stays closed on the next update.
-		if err = s.updateClaudeDesktop(); err != nil {
+		if err = s.updateClaudeDesktop(desktopUpdateRequest{RestartRunning: true}); err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(*trace, append(want, "maintenance")) {
@@ -233,7 +272,7 @@ func TestClaudeDesktopUpdateStopsAndRestartsRunningInstances(t *testing.T) {
 		if err = s.saveClaudeAccounts(list); err != nil {
 			t.Fatal(err)
 		}
-		if err = s.updateClaudeDesktop(); err != nil {
+		if err = s.updateClaudeDesktop(desktopUpdateRequest{RestartRunning: true}); err != nil {
 			t.Fatal(err)
 		}
 		if (*trace)[len(*trace)-1] != "start:"+acctA {
@@ -247,7 +286,7 @@ func TestClaudeDesktopUpdateStopsAndRestartsRunningInstances(t *testing.T) {
 		s.claudeDesktopHooks.startDefault = func() error {
 			return errors.New("display timeout")
 		}
-		err := s.updateClaudeDesktop()
+		err := s.updateClaudeDesktop(desktopUpdateRequest{RestartRunning: true})
 		if err == nil || !strings.Contains(err.Error(), "Claude Desktop 已更新") || !strings.Contains(err.Error(), "display timeout") {
 			t.Fatalf("unexpected restart error: %v", err)
 		}
@@ -256,7 +295,7 @@ func TestClaudeDesktopUpdateStopsAndRestartsRunningInstances(t *testing.T) {
 			return map[string]desktopObservation{}, nil
 		}
 		s.claudeDesktopHooks.startDefault = start
-		if err = s.updateClaudeDesktop(); err != nil {
+		if err = s.updateClaudeDesktop(desktopUpdateRequest{RestartRunning: true}); err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(*trace, []string{"maintenance", "start:default"}) {

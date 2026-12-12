@@ -247,8 +247,8 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       body: account.browser_profile
         ? translate("删除会清除该实例的浏览器和 Desktop 资料。")
         : account.running
-        ? translate("删除会先关闭此 Desktop 实例，并清除该实例在环境内的本地应用数据与登录状态。不会删除 Claude 账号或 Claude Code 会话历史。")
-        : translate("删除会移除此 Desktop 实例，并清除该实例在环境内的本地应用数据与登录状态。不会删除 Claude 账号或 Claude Code 会话历史。"),
+        ? translate("删除会先关闭此 Desktop 实例，并清除该实例在环境内的本地应用数据与登录状态。不会删除账号或会话历史。")
+        : translate("删除会移除此 Desktop 实例，并清除该实例在环境内的本地应用数据与登录状态。不会删除账号或会话历史。"),
       confirm: translate("删除实例"),
       pendingLabel: translate("正在删除…"),
       danger: true,
@@ -295,7 +295,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   };
 }
 
-export function DesktopList({ model, access, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
+export function DesktopList({ model, desktopLabel, access, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
   const tr = useTranslation();
   const { catalog, expanded, panes, pending } = model;
   const disabled = !access.maintain;
@@ -371,7 +371,7 @@ export function DesktopList({ model, access, selected, defaultRunning = false, o
           <button
             type="button"
             className="sidebar-link"
-            title={flatDesktopTooltip(sole, tr("默认 Desktop"))}
+            title={flatDesktopTooltip(sole, tr("默认 Desktop"), desktopLabel)}
             aria-current={flatSelected ? "page" : undefined}
             disabled={cannotOpen(isSoleRunning && !sole?.browser_only)}
             onClick={openSole}
@@ -381,16 +381,16 @@ export function DesktopList({ model, access, selected, defaultRunning = false, o
             }}
           >
             <Monitor size={17} />
-            Claude Desktop
+            {desktopLabel}
             {isSolePending || isSoleRunning ? (
               <span className="account-desktop-status" aria-hidden="true">
                 {isSolePending ? "…" : "●"}
               </span>
             ) : null}
           </button>
-          <DisplaySizeWarning keys={[isDefaultSole ? claudeDesktopSizeKey : entry(sole.id)]} label="Claude Desktop" />
+          <DisplaySizeWarning keys={[isDefaultSole ? claudeDesktopSizeKey : entry(sole.id)]} label={desktopLabel} />
           {(showStop || canCreate) && (
-            <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", "Claude Desktop")}>
+            <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", desktopLabel)}>
               {showStop && (
                 <DesktopRowAction
                   label={tr("关闭应用")}
@@ -440,14 +440,14 @@ export function DesktopList({ model, access, selected, defaultRunning = false, o
         onClick={model.toggle}
       >
         <Monitor size={17} />
-        Claude Desktop{" "}
+        {desktopLabel}{" "}
         {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
       {!expanded && (
         <DisplaySizeWarning
           className="display-size-warning-heading"
           keys={[...(showDefault ? [claudeDesktopSizeKey] : []), ...otherInstances.map((a) => entry(a.id))]}
-          label="Claude Desktop"
+          label={desktopLabel}
         />
       )}
       {expanded && (

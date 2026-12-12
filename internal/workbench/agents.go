@@ -2,12 +2,10 @@ package workbench
 
 import (
 	"net/http"
-	"os"
 	"slices"
-	"strings"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
-	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/kballard/go-shellquote"
 )
 
 // The agent registry: every agent tool the workbench knows, in one list.
@@ -18,7 +16,8 @@ import (
 // says where the application keeps its MCP servers and instructions and,
 // with cli, what its terminal program is; an accounts plugin
 // (contributes.accounts) adds several accounts, their quota and their
-// scheduling. The registry joins the three by application name, so the
+// scheduling. Standalone CLI packages and conversation readers join
+// these declarations by application name (agent_composition.go), so the
 // rest of the workbench, the interface included, asks one question, "which
 // agents are there and what can each do", instead of testing for a name.
 //
@@ -31,7 +30,8 @@ import (
 const (
 	// agentTerminal: its terminal program opens in a workbench tab and by
 	// `cage <command>`.
-	agentCapTerminal = "terminal"
+	agentCapTerminal     = "terminal"
+	agentCapPrivateLogin = "private_login"
 	// agentCapResume: a new terminal can continue the folder's most recent
 	// conversation.
 	agentCapResume = "resume"
@@ -50,6 +50,9 @@ const (
 	agentCapAutoSwitch = "auto_switch"
 	// agentCapHandoff: the conversation itself moves with the switch.
 	agentCapHandoff = "handoff"
+	// agentCapHandoffByID: the accounts adapter can copy and resume the
+	// specific conversation selected in a project's history.
+	agentCapHandoffByID = "handoff_by_id"
 	// agentCapEgress: each account may leave by a proxy node of its own.
 	agentCapEgress = "egress"
 	// agentCapSearch: it is given the computer server and asked to search
@@ -78,21 +81,25 @@ const claudeAgentID = "claude"
 // kind to post to /api/terminals, with the agent's id when the kind is
 // agentTerminalKind.
 type agentTerminalInfo struct {
-	Kind string `json:"kind"`
+	Command string `json:"command"`
+	Kind    string `json:"kind"`
 	// Resume: the request may ask to continue the most recent conversation.
 	Resume bool `json:"resume,omitempty"`
 }
 
 // agentInfo is one agent as the interface and `cage agent` see it.
 type agentInfo struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	LoginURLs []string `json:"login_urls,omitempty"`
+	ID        string   `json:"id"`
+	Title     string   `json:"title"`
 	// Builtin is Claude: Cage's own adapter, with routes and pages of its
 	// own.
 	Builtin bool `json:"builtin"`
 	// Source is the plugin that describes the agent; empty for Cage's own
 	// declarations.
-	Source string `json:"source,omitempty"`
+	Source         string               `json:"source,omitempty"`
+	Providers      map[string]string    `json:"providers,omitempty"`
+	ProviderIssues []agentProviderIssue `json:"provider_issues,omitempty"`
 	// Command is the word after `cage` that starts its terminal program.
 	Command         string `json:"command,omitempty"`
 	NPM             string `json:"npm,omitempty"`
@@ -104,6 +111,7 @@ type agentInfo struct {
 	Panel    string             `json:"panel,omitempty"`
 	Terminal *agentTerminalInfo `json:"terminal,omitempty"`
 	// DesktopPlugin and DesktopAppID name its desktop application.
+	DesktopTitle  string   `json:"desktop_title,omitempty"`
 	DesktopPlugin string   `json:"desktop_plugin,omitempty"`
 	DesktopAppID  string   `json:"desktop_app_id,omitempty"`
 	Capabilities  []string `json:"capabilities"`
@@ -118,73 +126,11 @@ type agentInfo struct {
 // Claude's own code; the list says which, so that the interface treats it
 // as it treats every other agent.
 func claudeAgentInfo() agentInfo {
-	return agentInfo{ID: claudeAgentID, Title: "Claude", Builtin: true, Command: claudeAgentID, Accounts: true, Panel: "claude-accounts",
-		Terminal: &agentTerminalInfo{Kind: "claude", Resume: true},
+	return agentInfo{ID: claudeAgentID, Title: "Claude", DesktopTitle: "Claude Desktop", Builtin: true, Command: claudeAgentID, Accounts: true, Panel: "claude-accounts",
+		Terminal: &agentTerminalInfo{Kind: claudeAgentID, Command: claudeAgentID, Resume: true},
 		Capabilities: []string{agentCapTerminal, agentCapResume, agentCapDesktop, agentCapAccounts, agentCapQuota, agentCapScheduling,
-			agentCapAutoSwitch, agentCapHandoff, agentCapEgress, agentCapSearch, agentCapSearchHook, agentCapProjectServers,
+			agentCapAutoSwitch, agentCapHandoff, agentCapPrivateLogin, agentCapEgress, agentCapSearch, agentCapSearchHook, agentCapProjectServers,
 			agentCapSessions, agentCapMobile, agentCapTokenStats}}
-}
-
-// declaredAgentApps are the applications a client declaration alone makes
-// agents: declared by a plugin (by plugin name) or by Cage, and not taken
-// by an accounts plugin, whose application of the same name replaces the
-// declaration whole. They have no accounts: their terminal program runs
-// with the real home's sign-in.
-func (s *Server) declaredAgentApps(taken []pluginApp) []pluginApp {
-	var apps []pluginApp
-	known := func(app string) bool {
-		return slices.ContainsFunc(taken, func(p pluginApp) bool { return p.app.App == app }) ||
-			slices.ContainsFunc(apps, func(p pluginApp) bool { return p.app.App == app })
-	}
-	add := func(plugin string, c hostbridge.ClientDeclaration, standalone *hostbridge.CLIApp) {
-		if known(c.App) {
-			return
-		}
-		p := pluginApp{plugin: plugin, accountless: true, standalone: standalone,
-			app: hostbridge.AccountsApp{App: c.App, Title: c.DisplayTitle(), Command: c.Command, DesktopApp: c.DesktopApp, CLI: c.CLI}}
-		if c.DesktopApp != "" {
-			owner, id := c.DesktopAppRef(plugin)
-			if target, ok := s.desktopAppTarget(owner, id); ok {
-				p.desktop = &target
-			} else if c.CLI == nil || strings.HasPrefix(c.CLI.Command[0], "/") {
-				// A terminal program named by its path comes with the
-				// application; one found on the PATH may be there without.
-				p.setProblem("app_missing", owner, "应用未安装：请先安装并启用插件 "+owner)
-			}
-		}
-		if p.problem == "" && c.CLI != nil {
-			command := c.CommandName()
-			used := func(o pluginApp) bool { return o.app.CLI != nil && o.app.CommandName() == command }
-			if slices.ContainsFunc(taken, used) || slices.ContainsFunc(apps, used) {
-				p.setProblem("duplicate_command", command, "另一个插件已经使用了命令 "+command)
-			}
-		}
-		apps = append(apps, p)
-	}
-	entries, _ := os.ReadDir(s.hostPluginDir())
-	for _, entry := range entries {
-		manifest, ok := s.hostViewManifest(entry.Name())
-		if !ok {
-			continue
-		}
-		for _, client := range manifest.Clients() {
-			add(manifest.Name, client, nil)
-		}
-		for _, cli := range manifest.CLIApps() {
-			add(manifest.Name, hostbridge.ClientDeclaration{App: cli.App, Title: cli.Title, CLI: &cli.AccountCLI}, &cli)
-		}
-	}
-	for _, client := range builtinClients() {
-		add("", client, nil)
-	}
-	return apps
-}
-
-// agentApps lists every agent besides Claude: the applications with
-// accounts, then the declared ones without.
-func (s *Server) agentApps() []pluginApp {
-	apps := s.pluginApps()
-	return append(apps, s.declaredAgentApps(apps)...)
 }
 
 // agentApp finds an agent other than Claude by its application name.
@@ -212,21 +158,26 @@ func (s *Server) agentAppByCommand(word string) (pluginApp, bool) {
 // agentInfoOf describes an agent other than Claude.
 func (s *Server) agentInfoOf(p pluginApp) agentInfo {
 	info := agentInfo{ID: p.app.App, Title: p.app.Title, Source: p.plugin, Accounts: !p.accountless,
+		Providers: p.providers, ProviderIssues: p.issues,
 		Problem: p.problem, ProblemCode: p.problemCode, ProblemDetail: p.problemDetail,
 	}
 	if p.standalone != nil {
 		info.NPM = p.standalone.NPM
 	}
-	if p.standalone == nil || p.standalone.SearchClient != nil {
+	if p.app.SearchClient != nil {
 		info.Capabilities = append(info.Capabilities, agentCapSearch)
 	}
 	if p.app.CLI != nil {
 		info.Command = p.app.CommandName()
-		info.Terminal = &agentTerminalInfo{Kind: agentTerminalKind, Resume: len(p.app.CLI.Resume) > 0}
+		info.Terminal = &agentTerminalInfo{Kind: agentTerminalKind, Command: shellquote.Join(p.app.CLI.Command...), Resume: len(p.app.CLI.Resume) > 0}
 		info.Capabilities = append(info.Capabilities, agentCapTerminal, agentCapMobile)
 		if info.Terminal.Resume {
 			info.Capabilities = append(info.Capabilities, agentCapResume)
 		}
+	}
+	if urls := s.agentLoginURLs(p); len(urls) > 0 {
+		info.LoginURLs = urls
+		info.Capabilities = append(info.Capabilities, agentCapPrivateLogin)
 	}
 	if p.app.DesktopApp != "" {
 		info.Capabilities = append(info.Capabilities, agentCapDesktop)
@@ -250,6 +201,9 @@ func (s *Server) agentInfoOf(p pluginApp) agentInfo {
 		if slices.Contains(p.app.Extensions, accounts.ExtensionHandoff) {
 			info.Capabilities = append(info.Capabilities, agentCapHandoff)
 		}
+		if handoffByIDSupported(p) {
+			info.Capabilities = append(info.Capabilities, agentCapHandoffByID)
+		}
 		if slices.Contains(p.app.Extensions, accounts.ExtensionTokenStats) {
 			info.Capabilities = append(info.Capabilities, agentCapTokenStats)
 		}
@@ -266,8 +220,23 @@ func (s *Server) agentInfoOf(p pluginApp) agentInfo {
 // agentInfos lists every agent, Claude first.
 func (s *Server) agentInfos() []agentInfo {
 	agents := []agentInfo{claudeAgentInfo()}
-	for _, p := range s.agentApps() {
+	registry := s.agentRegistry()
+	for _, p := range registry.agents {
 		agents = append(agents, s.agentInfoOf(p))
+	}
+	// Conversation readers are independent of a terminal or an accounts
+	// provider. A read-only adapter still supports Cage's own metadata.
+	for _, reader := range registry.readers {
+		id := reader.app.App
+		i := slices.IndexFunc(agents, func(a agentInfo) bool { return a.ID == id })
+		if i < 0 {
+			i = len(agents)
+			agents = append(agents, agentInfo{ID: id, Title: id, Source: reader.plugin, Providers: map[string]string{}})
+		}
+		a := &agents[i]
+		a.Providers[agentCapSessions] = reader.plugin
+		a.ProviderIssues = append(a.ProviderIssues, reader.issues...)
+		a.Capabilities = append(a.Capabilities, agentCapSessions)
 	}
 	return agents
 }

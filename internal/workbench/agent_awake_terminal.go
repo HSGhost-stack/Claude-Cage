@@ -10,9 +10,11 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/keepawake"
 )
 
-// A live foreground Codex TUI observed by the guest. Its rollout can say a
-// turn is open while the terminal is waiting at a permission prompt.
+// A live foreground TUI observed by the guest. Native readers identify
+// their app even in a plain shell. A generic binding uses the registered
+// agent of the terminal that launched the process.
 type awakeTerminalBinding struct {
+	App        string   `json:"app,omitempty"`
 	TerminalID string   `json:"terminalId"`
 	TaskID     string   `json:"taskId"`
 	ProcessAge float64  `json:"processAgeSeconds"`
@@ -21,8 +23,12 @@ type awakeTerminalBinding struct {
 }
 
 type terminalProgramStatus struct {
-	id         string
-	partial    []byte
+	id      string
+	partial []byte
+	reports map[string]terminalProgramReport
+}
+
+type terminalProgramReport struct {
 	state      string
 	since      time.Time
 	lastReport time.Time
@@ -30,7 +36,7 @@ type terminalProgramStatus struct {
 
 const programStatusPrefix = "\x1b]7501;"
 
-// Codex emits small root status records. Keep an incomplete record across
+// Agents emit small OSC 7501 root status records. Keep a partial one across
 // reads, never a screen history, tool argument, or OSC message.
 func (p *terminalProgramStatus) observe(chunk []byte, now time.Time) {
 	if len(p.partial) > 0 {
@@ -79,11 +85,15 @@ func (p *terminalProgramStatus) status(fields string, now time.Time) {
 			kind = v
 		}
 	}
-	if state == "clear" && app == "" {
-		p.state = ""
+	if state == "clear" {
+		if app == "" {
+			clear(p.reports)
+		} else {
+			delete(p.reports, app)
+		}
 		return
 	}
-	if app != "codex" {
+	if !cliAgentID.MatchString(app) {
 		return
 	}
 	switch state {
@@ -101,10 +111,37 @@ func (p *terminalProgramStatus) status(fields string, now time.Time) {
 	default:
 		return
 	}
-	p.lastReport = now
-	if state != p.state {
-		p.state, p.since = state, now
+	// Nested applications can emit their own root records. Their reports
+	// must not replace a pending approval or reset its original deadline.
+	if p.reports == nil {
+		p.reports = make(map[string]terminalProgramReport)
 	}
+	report, known := p.reports[app]
+	if !known && len(p.reports) >= 8 {
+		return // PTY output cannot grow this map indefinitely.
+	}
+	report.lastReport = now
+	if state != report.state {
+		report.state, report.since = state, now
+	}
+	p.reports[app] = report
+}
+
+// Do not ask the guest to inspect generic foreground processes unless a
+// declared application has actually emitted a matching terminal report.
+func (m *terminalManager) hasAgentReport() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, session := range m.sessions {
+		session.mu.Lock()
+		report, ok := session.programStatus.reports[session.agent]
+		active := !session.closed && session.programStatus.id != "" && ok && report.state != "idle"
+		session.mu.Unlock()
+		if active {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *terminalManager) applyAwakeTerminals(snap *keepawake.Snapshot, bindings []awakeTerminalBinding, now time.Time) {
@@ -117,10 +154,14 @@ func (m *terminalManager) applyAwakeTerminals(snap *keepawake.Snapshot, bindings
 		resolved := false
 		for _, session := range m.sessions {
 			session.mu.Lock()
-			status := session.programStatus
-			closed := session.closed
+			app := b.App
+			if app == "" {
+				app = session.agent
+			}
+			status, ok := session.programStatus.reports[app]
+			match := !session.closed && b.TerminalID != "" && session.programStatus.id == b.TerminalID
 			session.mu.Unlock()
-			if closed || status.id == "" || status.id != b.TerminalID || status.state == "" ||
+			if !ok || !match ||
 				now.Sub(status.lastReport).Seconds() > b.ProcessAge {
 				continue
 			}

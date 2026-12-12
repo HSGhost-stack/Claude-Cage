@@ -22,6 +22,7 @@ func guestRole(role string) bool { return role == accounts.Role || role == conve
 
 // mobileSince is the first application version that reads them.
 var mobileSince = [3]int{0, 2, 13}
+var conversationActionsSince = [3]int{0, 2, 15}
 
 // ConversationsApp says where one application's conversations come from.
 type ConversationsApp struct {
@@ -39,6 +40,20 @@ type ConversationSource struct {
 	// Continue says how a conversation of this source goes on. Without it
 	// the phone shows the conversation only.
 	Continue *ConversationContinue `json:"continue,omitempty"`
+	Actions  []ConversationAction  `json:"actions,omitempty"`
+}
+
+// ConversationAction is dispatched by the source's own conversation_action
+// role tool. It cannot choose an arbitrary tool, account or program.
+type ConversationAction struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Confirm string `json:"confirm"`
+	Input   string `json:"input,omitempty"`
+}
+
+func validActionLabel(text string, limit int) bool {
+	return len(text) <= limit && validArgument(text) && strings.TrimSpace(text) == text
 }
 
 // ConversationContinue: the ways a conversation goes on.
@@ -50,6 +65,23 @@ type ConversationContinue struct {
 	Terminal []string `json:"terminal,omitempty"`
 	// Desktop: it goes on in the desktop application's window.
 	Desktop bool `json:"desktop,omitempty"`
+}
+
+// A history row must identify the selected conversation exactly. CLI.Resume
+// (unrelated to a specific row) may still resume the latest conversation.
+func (c *ConversationContinue) ExactTerminal() bool {
+	if c == nil {
+		return false
+	}
+	found := false
+	for _, arg := range c.Terminal {
+		if arg == "{id}" && !found {
+			found = true
+		} else if strings.Contains(arg, "{id}") {
+			return false
+		}
+	}
+	return found
 }
 
 // Kinds of mobile view.
@@ -150,12 +182,30 @@ func (m Manifest) checkMobile() error {
 				return fmt.Errorf("conversations %s/%s: title is too long", app.App, source.ID)
 			}
 			ids = append(ids, source.ID)
+			if len(source.Actions) > 0 {
+				floor, ok := engineFloor(engines)
+				if !ok || slices.Compare(floor[:], conversationActionsSince[:]) < 0 || len(source.Actions) > 8 {
+					return fmt.Errorf("conversations %s/%s: up to eight actions need engines.cage >=0.2.15", app.App, source.ID)
+				}
+				var names []string
+				for _, action := range source.Actions {
+					if !validID(action.ID) || slices.Contains(names, action.ID) ||
+						!validActionLabel(action.Title, 80) || !validActionLabel(action.Confirm, 200) ||
+						(action.Input != "" && !validActionLabel(action.Input, 80)) {
+						return fmt.Errorf("conversations %s/%s: invalid or repeated action %q", app.App, source.ID, action.ID)
+					}
+					names = append(names, action.ID)
+				}
+			}
 			if c := source.Continue; c != nil {
+				if len(c.Terminal) > 0 && !c.ExactTerminal() {
+					return fmt.Errorf("conversations %s/%s: terminal needs exactly one standalone {id} argument", app.App, source.ID)
+				}
 				if len(c.Terminal) > 8 {
 					return fmt.Errorf("conversations %s/%s: at most eight terminal arguments", app.App, source.ID)
 				}
 				for _, argument := range c.Terminal {
-					if argument == "" || (!validArgument(argument) && argument != "{id}") || strings.Contains(argument, "${") {
+					if !validArgument(argument) || strings.Contains(argument, "${") {
 						return fmt.Errorf("conversations %s/%s: terminal argument is not valid", app.App, source.ID)
 					}
 				}

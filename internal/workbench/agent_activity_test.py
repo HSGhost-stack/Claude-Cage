@@ -96,6 +96,40 @@ class GuestActivityTests(unittest.TestCase):
         when = self.now if when is None else when
         return activity.observe_codex_process(proc, when, 1000 / activity.TICKS + 50 + when - self.now)
 
+    def test_declared_terminal_only_tracks_live_foreground_owner(self):
+        proc = self.process(44)
+        (proc / "exe").symlink_to("/bin/unfamiliar-script-runner")
+        (self.proc / "sys/kernel/random").mkdir(parents=True)
+        (self.proc / "sys/kernel/random/boot_id").write_text(str(uuid.uuid4()))
+        (self.proc / "uptime").write_text(str(1000 / activity.TICKS + 50))
+        with patch.object(Path, "home", return_value=self.root):
+            self.assertEqual([], activity.snapshot(True)["terminals"])
+            env = b"WORKBENCH_AGENT_PID=44\0TERM_SESSION_ID=" + b"c" * 32 + b"\0"
+            (proc / "environ").write_bytes(env)
+            self.assertEqual([], activity.snapshot()["terminals"])
+            child = self.process(45)
+            (child / "exe").symlink_to("/bin/child")
+            (child / "environ").write_bytes(env)
+            result = activity.snapshot(True)
+            self.assertFalse(result["unknown"])
+            self.assertEqual([], result["tasks"])
+            self.assertEqual(1, len(result["terminals"]))
+            binding = result["terminals"][0]
+            self.assertEqual("c" * 32, binding["terminalId"])
+            self.assertAlmostEqual(50, binding["processAgeSeconds"])
+            self.assertEqual(32, len(binding["taskId"]))
+            # A wrapped native program has richer data and wins once.
+            (child / "exe").unlink()
+            (child / "exe").symlink_to("/bin/codex")
+            result = activity.snapshot(True)
+            self.assertEqual(["codex"], [b["app"] for b in result["terminals"]])
+            (child / "stat").unlink()
+            fields = (proc / "stat").read_text().replace(" 6 44 ", " 6 22 ")
+            (proc / "stat").write_text(fields)
+            self.assertEqual([], activity.snapshot(True)["terminals"])
+            (proc / "stat").unlink()
+            self.assertEqual([], activity.snapshot(True)["terminals"])
+
     def test_live_codex_writer_idle_rollout_and_child(self):
         proc = self.process(44)
         root = self.writer(proc, "cli", ["task_started"])
