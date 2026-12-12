@@ -517,6 +517,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/claude-components", s.listClaudeComponents)
 	mux.HandleFunc("POST /api/claude-components/{name}/{action}", s.changeClaudeComponent)
 	mux.HandleFunc("GET /api/agents", s.listAgents)
+	mux.HandleFunc("POST /api/agents/cli-preferences", s.saveCLIPreferences)
 	mux.HandleFunc("GET /api/agents/{agent}/token-usage", s.getAgentTokenUsage)
 	mux.HandleFunc("POST /api/agents/{agent}/token-usage", s.mutateAgentTokenUsage)
 	mux.HandleFunc("GET /api/app-accounts", s.listAppAccounts)

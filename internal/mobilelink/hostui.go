@@ -56,6 +56,10 @@ type UIManifest struct {
 	Version int      `json:"version"`
 	App     string   `json:"app"`
 	Files   []UIFile `json:"files"`
+	// Signed, independently versioned phone workbench. Older phone shells
+	// ignore these fields, as the computer selects a compatible build.
+	PluginVersion string `json:"pluginVersion,omitempty"`
+	MinCage       string `json:"minCage,omitempty"`
 }
 
 // UIFile is one file of the interface.

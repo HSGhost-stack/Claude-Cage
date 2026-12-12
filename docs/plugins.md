@@ -613,11 +613,12 @@ Cage 把「工具」「统一的状态」「每个客户端的适配器」分成
 
 Cage 把每个 Agent 工具（Claude、Codex、Antigravity，以及以后的其他工具）都当成一条**数据**：它叫什么、终端程序是什么、桌面应用是哪个、有没有多账号、MCP 配置和全局指令文件在哪。界面和命令行都从这份数据生成，所以接入一个新工具只需要写声明，不需要改 Cage。
 
-一个 Agent 的数据按应用标识（`app`）从三处合并：
+一个 Agent 的数据按应用标识（`app`）合并。
 
 | 来源 | 提供什么 | 写在哪 |
 | --- | --- | --- |
 | Cage 内置的 Claude | 全部功能，Cage 自己的代码 | 不需要声明 |
+| 独立 CLI 插件 | 在电脑和手机上开终端，按需安装程序，可以声明继续上次对话的参数和项目搜索配置 | `contributes.cliApps` |
 | 客户端声明 | 名字、终端程序、桌面应用、MCP 配置与指令文件。应用用真实 HOME 里它自己的登录，没有多账号 | Cage 内置的 `clients/builtin.json`（目前是 Codex、Antigravity），或任何插件的 `contributes.clients`，见下文「客户端声明」 |
 | 账号插件 | 在上一行之外再加多账号：每个账号独立 HOME、编号、额度、自动分配、接续 | `contributes.accounts`，见下文「账号适配器」 |
 
@@ -627,15 +628,15 @@ Cage 把每个 Agent 工具（Claude、Codex、Antigravity，以及以后的其�
 
 | 能力 | 含义 | 怎样获得 |
 | --- | --- | --- |
-| `terminal` | 工作台「新建终端」菜单里有它的入口，终端里可以 `cage <command>` | 声明了 `cli` |
-| `resume` | 新建终端时可以选「继续上次对话」 | `cli.resume` |
+| `terminal` | 工作台「新建终端」菜单里有它的入口，终端里可以 `cage <command>` | 声明了 `cli` 或 `cliApps` |
+| `resume` | 新建终端时可以选「继续上次对话」 | `cli.resume` 或 `cliApps[].resume` |
 | `desktop` | 在环境里有桌面应用窗口 | `desktopApp` |
-| `project_search` | 用上 Cage 的 `computer` 工具和项目搜索 | 客户端声明或 `searchClient`（必有） |
+| `project_search` | 用上 Cage 的 `computer` 工具和项目搜索 | 客户端声明或 `searchClient` |
 | `accounts`、`scheduling` | 多账号、自动分配 | 账号插件 |
 | `quota` | 显示额度 | 账号插件声明了 `quota.kinds` |
 | `auto_switch` | 额度用完时接续到同组的另一个账号 | 账号插件有额度读数并且有 `desktopApp` |
 | `egress` | 每个账号可以选自己的节点出口 | 账号插件，并且当前环境支持按账号出口 |
-| `mobile` | 配对的手机能用它。Claude 是结构化的会话；其它 Agent 是它的终端：手机侧栏的项目下列出已打开的终端，可以新建、输入、关闭 | 声明了 `cli` |
+| `mobile` | 配对的手机能在项目下打开终端、输入和关闭。结构化会话由内置适配器或会话插件另行提供 | 声明了 `cli` 或 `cliApps` |
 | `handoff` | 把对话交接到另一个账号：终端标题栏出现「用其他账号继续」；有桌面应用的，额度用完自动接续时也会先把对话带过去 | 账号插件声明 `extensions: ["handoff"]` 并实现两个交接工具，见下文「可选功能的工具」 |
 | `token_stats` | 「账户」页的 Token 统计里可以选它，按账号配置分来源 | 账号插件声明 `extensions: ["token_stats"]` 并实现 `account_token_stats` |
 | `search_hook`、`project_servers`、`sessions` | 调用前强制拦截自带搜索、按项目注册 MCP、会话列表（归档、重命名、置顶） | 目前只有 Claude |
@@ -650,7 +651,43 @@ Cage 把每个 Agent 工具（Claude、Codex、Antigravity，以及以后的其�
 - 没有账号插件、或者一个账号都没添加时，用应用自己的登录。
 - 只有桌面应用、没有终端程序的应用，仍然要写账号名，命令打开的是那个账号的窗口。
 
-**只写声明接入一个终端工具的例子**（不需要账号插件，也不需要代码）：
+#### 独立 CLI 插件
+
+从 0.2.14 起，插件市场可以单独提供命令行 Agent。例如安装「Pi CLI」后，在电脑或手机的项目中选择 Pi 即可启动，也可以在主机终端运行 `cage pi`。首次运行需要联网下载。进入 Pi 后可用 `/login` 配置模型提供商，运行 `cage pi --continue` 可继续当前目录里上次的会话。项目历史列表、结构化对话和多账号需要额外适配。
+
+```json
+{
+  "name": "pi-cli",
+  "version": "0.1.0",
+  "description": "Run Pi in a project terminal.",
+  "kind": "guest",
+  "engines": { "cage": ">=0.2.14" },
+  "permissions": [],
+  "categories": ["developer"],
+  "contributes": {
+    "cliApps": [{
+      "app": "pi",
+      "title": "Pi",
+      "command": ["pi"],
+      "npm": "@earendil-works/pi-coding-agent@1.10.0",
+      "resume": ["--continue"],
+      "searchClient": {
+        "mcpConfig": { "format": "json", "file": "~/.pi/agent/mcp.json", "key": ["mcpServers"] },
+        "route": { "instructions": "~/.pi/agent/AGENTS.md" }
+      }
+    }]
+  }
+}
+```
+
+- 每个环境内插件可声明一到四个独立 CLI。`app` 同时作为 Agent 标识和 `cage` 后面的命令词，不能重名或占用保留命令。`title` 是显示名称。
+- `command` 的第一个元素是程序名，其余元素是固定参数。`resume` 可选，最多八个附加参数，仅在选择继续上次会话时传入。
+- 已有程序可省略 `npm`，按环境的 `PATH` 查找或指定 `/usr`、`/opt` 下的绝对路径。Cage 不会安装或删除这些程序。
+- 需要下载时，`npm` 填写精确版本的包名，例如 `@组织/包名@1.2.3`，`command` 的首项须为该包提供的可执行文件名。首次启动用普通用户权限在独立目录安装，跳过 npm 生命周期脚本。每次发布插件升级时可同步调整包版本，下次启动才会下载新版。安装失败会保留旧版文件，再次启动会重试。
+- 支持项目搜索的工具应声明 `searchClient`，字段与账号插件相同。工具创建自己的配置目录后，下次同步才会写入托管的搜索配置，已有的用户自定义同名条目会保留。
+- 卸载插件时删除它管理的程序，不删除 Agent 自己的登录和会话数据。环境已停止或程序仍在使用时，将在后续启动插件服务时重试清理。
+
+#### 通过客户端声明接入已有终端工具
 
 ```json
 "engines": { "cage": ">=0.2.12" },

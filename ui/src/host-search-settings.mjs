@@ -34,7 +34,7 @@ export function searchReasonLabel(reason, tr = defaultTr) {
     case "off":
       return tr("内置搜索已在插件页停用");
     case "program_missing":
-      return tr("没有找到随 Cage 安装的搜索程序 rg，请重新安装 Cage。在此之前 Claude 会用它自己的搜索方式。");
+      return tr("没有找到随 Cage 安装的搜索程序 rg，请重新安装 Cage。在此之前 Agent 会用它自己的搜索方式。");
     case "provider_unavailable":
       return tr("所选的搜索插件没有运行");
     case "not_serving":

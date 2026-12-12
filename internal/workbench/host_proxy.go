@@ -132,7 +132,7 @@ func (a *hostApprovals) approveForwarded(ctx context.Context, request hostbridge
 	if a.judge(asked).verdict == verdictAllow {
 		return nil
 	}
-	footer := "\n\n这个插件把本机已经在运行的服务的工具转给 Claude，由 Cage 自己连接，不运行插件的代码。服务本身不受出网保护的拦截；如果它提供能执行任意代码的工具，这些代码以你的权限在那个程序里运行。" +
+	footer := "\n\n这个插件把本机已经在运行的服务的工具转给 Agent，由 Cage 自己连接，不运行插件的代码。服务本身不受出网保护的拦截；如果它提供能执行任意代码的工具，这些代码以你的权限在那个程序里运行。" +
 		"「始终允许」会记住对这个插件的授权；可以在插件页撤销。"
 	return a.decideRequest(ctx, asked, request.Arguments, len(request.Arguments), title,
 		"插件「"+request.Plugin+"」\n工具　"+request.Tool+source+"\n需要　"+cmdclass.Label(cmdclass.LocalDevService)+"\n\n"+request.Arguments+footer)

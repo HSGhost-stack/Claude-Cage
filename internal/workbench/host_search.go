@@ -189,7 +189,7 @@ func (r *hostSearchRole) allow(ctx context.Context, tool string, scope search.Sc
 	parts := []cmdclass.Part{{Text: "搜索项目文件", Capability: cmdclass.ReadProject}}
 	prompt := remoteApprovalPrompt{Kind: "tool", Plugin: hostSearchPlugin, Tool: tool, Arguments: summary}
 	return r.approvals.decideRequest(ctx, hostApprovalRequest{parts: parts, command: true, prompt: prompt}, summary, len(summary),
-		"允许 Claude 搜索项目文件？", "项目「"+filepath.Base(scope.Project)+"」\n路径　"+scope.Path+"\n\n"+summary)
+		"允许 Agent 搜索项目文件？", "项目「"+filepath.Base(scope.Project)+"」\n路径　"+scope.Path+"\n\n"+summary)
 }
 
 func (r *hostSearchRole) excludes(scope search.Scope, call []string) ([]string, error) {
@@ -509,7 +509,7 @@ func (s *Server) hostSearchPluginView(tools *hostTools, off []string) hostPlugin
 	serving := tools != nil && tools.serving
 	view.Loaded = serving && provider == hostSearchPlugin && state.Available
 	if serving && provider == hostSearchPlugin && state.Reason == searchReasonProgram {
-		view.Problem = "没有找到随 Cage 安装的搜索程序 rg，请重新安装 Cage。在此之前 Claude 会用它自己的搜索方式。"
+		view.Problem = "没有找到随 Cage 安装的搜索程序 rg，请重新安装 Cage。在此之前 Agent 会用它自己的搜索方式。"
 	}
 	return view
 }

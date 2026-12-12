@@ -34,6 +34,9 @@ type Contributes struct {
 	// Clients declare assistant applications to give the computer server
 	// to. See ClientDeclaration.
 	Clients []ClientDeclaration `json:"clients,omitempty"`
+	// CLIApps are standalone terminal programs, independent of desktop apps
+	// and MCP configuration.
+	CLIApps []CLIApp `json:"cliApps,omitempty"`
 	// Conversations and MobileViews are what the plugin adds to the phone.
 	// See mobile_manifest.go.
 	Conversations []ConversationsApp `json:"conversations,omitempty"`
@@ -405,6 +408,9 @@ func (m *Manifest) check() error {
 	if err := m.checkClients(); err != nil {
 		return err
 	}
+	if err := m.checkCLIApps(); err != nil {
+		return err
+	}
 	if err := m.checkMobile(); err != nil {
 		return err
 	}
@@ -478,6 +484,9 @@ func (m Manifest) requiredEngineFloor() [3]int {
 		}
 		if len(m.Contributes.Clients) > 0 {
 			bump(clientsSince)
+		}
+		if len(m.Contributes.CLIApps) > 0 {
+			bump(cliAppsSince)
 		}
 		for _, client := range m.Contributes.Clients {
 			if client.usesAgentTraits() {

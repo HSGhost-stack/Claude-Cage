@@ -77,9 +77,9 @@ export function HostApprovalSettings() {
     deny: tr("超时默认拒绝"),
   };
   const modeHints = {
-    pending: tr("需要确认时立即告诉 Claude「等待确认中」和任务号，用户点完后由 Claude 取回结果；到时间没点按拒绝处理。"),
+    pending: tr("需要确认时立即告诉 Agent「等待确认中」和任务号，用户点完后由 Agent 取回结果；到时间没点按拒绝处理。"),
     allow: tr("到时间没点时自动放行，但只对删除文件、项目外文件、屏幕与键鼠这几类操作生效，其余一律按拒绝处理；被直接拒绝的操作永远不会自动执行。"),
-    deny: tr("到时间没点按拒绝处理。等待超过 50 秒时，Claude 会先收到任务号，稍后取回结果。"),
+    deny: tr("到时间没点按拒绝处理。等待超过 50 秒时，Agent 会先收到任务号，稍后取回结果。"),
   };
   const segment = channel && !channel.ok ? channel.segment : 0;
 
@@ -87,7 +87,7 @@ export function HostApprovalSettings() {
     <section className="notification-settings host-approval-settings" aria-label={tr("电脑操作确认")}>
       <div className="section-title">
         <h3>{tr("电脑操作确认")}</h3>
-        <p>{tr("Claude 在这台电脑上运行命令或使用插件需要你确认时，确认窗口一次只弹一个，等待时间从窗口弹出时开始计算。设置对所有项目生效，只能在这台电脑的 Cage 窗口中修改。")}</p>
+        <p>{tr("Agent 在这台电脑上运行命令或使用插件需要你确认时，确认窗口一次只弹一个，等待时间从窗口弹出时开始计算。设置对所有项目生效，只能在这台电脑的 Cage 窗口中修改。")}</p>
       </div>
 
       <div className="notification-row">

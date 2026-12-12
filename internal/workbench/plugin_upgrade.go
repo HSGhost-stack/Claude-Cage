@@ -95,6 +95,9 @@ func devSurfaceChanges(before, after hostbridge.Manifest) []string {
 	if !sameStrings(desktopApps(before), desktopApps(after)) {
 		changes = append(changes, "desktopApps")
 	}
+	if !reflect.DeepEqual(before.CLIApps(), after.CLIApps()) {
+		changes = append(changes, "cliApps")
+	}
 	if !sameStrings(before.Roles, after.Roles) {
 		changes = append(changes, "roles")
 	}

@@ -208,7 +208,7 @@ export function PluginRequestWindow({ ready }) {
       {current.kind === "browser" && <p>{tr("允许后，这个插件的凭据可以在环境内的浏览器里打开这个网站。")}</p>}
       {current.kind === "node" && <p>{tr("允许后，这个插件的凭据可以绑定到节点「{0}」，经它联网。以后用同一个节点不再询问，可在设置的「密钥」中收回。", current.node_name)}</p>}
       {current.kind === "release" && <p>{current.guest_visible
-        ? tr("插件要拿到密钥「{0}」本身。交出后它在环境里可见，环境里的其他程序（包括 Claude）也可能读到。", current.label || current.credential_id)
+        ? tr("插件要拿到密钥「{0}」本身。交出后它在环境里可见，环境里的其他程序（包括其他 Agent）也可能读到。", current.label || current.credential_id)
         : tr("插件要拿到密钥「{0}」本身，在这台电脑上使用。", current.label || current.credential_id)}</p>}
       {mustAccept.length > 0 && <fieldset className="plugin-request-extras"><legend>{tr("插件声明范围以外的网站")}</legend>{mustAccept.map(tick)}</fieldset>}
       <div className="vault-actions">

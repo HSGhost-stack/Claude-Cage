@@ -98,7 +98,7 @@ func (a *hostApprovals) approveRun(ctx context.Context, request hostbridge.Comma
 		grant, err = a.approveByCapability(ctx, request, prompt)
 	} else {
 		err = a.decide(ctx, hostGrantProject+request.Project, []string{"commands"}, request.Command+request.Dir+request.Shell, len(request.Command),
-			"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request), prompt)
+			"允许 Agent 在这台电脑上运行命令？", hostApprovalMessage(request), prompt)
 	}
 	if err == nil && a.checkProject != nil {
 		err = a.checkProject(request.Project)
@@ -119,11 +119,11 @@ func (a *hostApprovals) approveByCapability(ctx context.Context, request hostbri
 	}
 	result := a.analyze(ctx, request)
 	if request.Network {
-		result.Parts = append(result.Parts, cmdclass.Part{Text: "命令申请联网", Capability: cmdclass.Egress, Note: "Claude 为这条命令申请了联网"})
+		result.Parts = append(result.Parts, cmdclass.Part{Text: "命令申请联网", Capability: cmdclass.Egress, Note: "Agent 为这条命令申请了联网"})
 	}
 	table := a.capabilities.read()
 	decision := capabilityDecision(result.Parts, table)
-	title := "允许 Claude 在这台电脑上运行命令？"
+	title := "允许 Agent 在这台电脑上运行命令？"
 	if decision.network {
 		title = "申请联网：允许这条命令访问网络？"
 	}
@@ -145,7 +145,7 @@ func (a *hostApprovals) approveTool(ctx context.Context, request hostbridge.Tool
 		return nil
 	}
 	forceAsk := a.neverAlways[request.Plugin+"/"+request.Tool]
-	title, source := "允许 Claude 使用这台电脑上的插件？", ""
+	title, source := "允许 Agent 使用这台电脑上的插件？", ""
 	if request.FromView {
 		title, source = "允许插件页面使用它的工具？", "\n来源　插件自己的页面"
 	}

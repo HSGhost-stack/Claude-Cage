@@ -187,6 +187,7 @@ func (s *Server) ensureHostTools() {
 }
 
 func (s *Server) startHostTools(serving bool) error {
+	s.cleanRemovedCLIApps()
 	token, err := s.hostToolsToken()
 	if err != nil {
 		return err

@@ -317,7 +317,13 @@ func (m *terminalManager) close() {
 }
 
 func (s *Server) createTerminal(input terminalRequest) (*terminalSession, error) {
+	if input.Kind == "claude" && input.sharedID == "" && s.cliDisabled(claudeAgentID) {
+		return nil, errors.New("此 CLI 已在设置中停用，请选择其他来源")
+	}
 	if input.Kind == agentTerminalKind {
+		if s.cliDisabled(input.Agent) {
+			return nil, errors.New("此 CLI 已在设置中停用，请选择其他来源")
+		}
 		return s.createAgentTerminal(input)
 	}
 	if !s.op.TryLock() {

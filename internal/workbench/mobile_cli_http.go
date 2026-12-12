@@ -363,6 +363,11 @@ func (s *Server) mobileNewSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, errMobileLocked.Error(), 423)
 		return
 	}
+	if s.cliDisabled(claudeAgentID) || s.phoneTerminalHidden(claudeAgentID) {
+		s.account.mu.Unlock()
+		http.Error(w, "该 CLI 已停用，请刷新后选择其他来源", http.StatusConflict)
+		return
+	}
 	view, err := s.mobileCLI.create(s.profile, workspace, input.ID)
 	s.account.mu.Unlock()
 	if err != nil {

@@ -72,16 +72,43 @@ export function claudeGroups(sessions) {
   return { groups, headings: groups.length > 1 };
 }
 
-// newChoices are what a project's "new" offers: Claude Code first, then
+export const isCLI = source => (source.kind || source.id) === "cli";
+
+// A terminal can be offered by a different plugin than its history reader.
+// Both launch entries must follow the same preference, even for a CLI
+// whose plugin provides only a terminal.
+export function canStartTerminal(catalog, id) {
+  const hidden = catalog?.hiddenSources;
+  if (catalog?.cli?.disabled?.includes(id) || isHidden(hidden, id, "cli")) return false;
+  const sources = catalog?.conversationAgents?.find(a => a.id === id)?.sources?.filter(isCLI);
+  return !sources?.length || sources.some(source => !isHidden(hidden, id, source.id));
+}
+
+export function settingsAgents(catalog) {
+  const readers = [...(catalog?.conversationAgents || [])];
+  for (const agent of catalog?.agents || []) {
+    const index = readers.findIndex(a => a.id === agent.id);
+    const reader = readers[index] || agent;
+    if (reader.sources?.some(isCLI)) continue;
+    const merged = { ...reader, sources: [...(reader.sources || []), { id: "cli", kind: "cli", title: "CLI" }] };
+    if (index < 0) readers.push(merged);
+    else readers[index] = merged;
+  }
+  return readers;
+}
+
+// The project offers the built-in CLI, then
 // each agent source the phone can start a conversation of by sending the
 // first message (its plugin continues conversations), then each agent's
 // terminal. An agent with both is offered both ways.
 export function newChoices(catalog) {
   const hidden = catalog?.hiddenSources;
-  const choices = isHidden(hidden, "claude", "cli") ? [] : [{ kind: "claude", key: "claude", title: "Claude Code" }];
+  const builtin = catalog?.conversationAgents?.find(a => a.builtin);
+  const choices = canStartTerminal(catalog, "claude") ? [{ kind: "claude", key: "claude", title: builtin?.title || "Claude Code" }] : [];
   for (const agent of catalog?.conversationAgents || []) {
     if (agent.builtin || agent.problem) continue;
-    const sendable = (agent.sources || []).filter(source => source.send && !isHidden(hidden, agent.id, source.id));
+    const sendable = (agent.sources || []).filter(source => source.send && !isHidden(hidden, agent.id, source.id)
+      && (!isCLI(source) || !catalog.cli?.disabled?.includes(agent.id)));
     for (const source of sendable) {
       const accounts = agent.accounts?.length ? agent.accounts : [{ id: "default" }];
       const title = [agent.title || agent.id, sendable.length > 1 && (source.title || source.id)].filter(Boolean).join(" · ");
@@ -92,9 +119,13 @@ export function newChoices(catalog) {
     }
   }
   for (const agent of catalog?.agents || []) {
+    if (!canStartTerminal(catalog, agent.id)) continue;
     choices.push({ kind: "terminal", key: "terminal:" + agent.id, agent, title: agent.title || agent.id });
   }
-  return choices;
+  const preferred = catalog?.cli?.default;
+  const first = choice => choice.kind === "claude" ? preferred === "claude"
+    : choice.agent.id === preferred && (choice.kind === "terminal" || isCLI(choice.source));
+  return preferred ? choices.sort((a, b) => Number(first(b)) - Number(first(a))) : choices;
 }
 
 // newTarget is the conversation a new chat becomes once its first message

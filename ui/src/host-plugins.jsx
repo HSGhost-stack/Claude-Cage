@@ -75,6 +75,10 @@ const urlHost = pattern => pattern.replace(/^[a-z]+:\/\//, "").replace(/\/.*$/, 
 function contributions(item) {
   const contributes = item?.contributes || {};
   const list = [];
+  for (const cli of contributes.cli_apps || []) {
+    list.push({ key: `cli:${cli.app}`, icon: SquareTerminal, title: cli.title + " · CLI",
+      text: [cli.npm, cli.command?.join(" ")].filter(Boolean).join(" · ") });
+  }
   for (const app of contributes.desktop_apps || []) {
     list.push({ key: `app:${app.id}`, icon: Monitor, title: translate("应用「{0}」", app.title || app.id),
       text: translate("在环境中安装并运行厂商的官方桌面应用，默认使用最新版本，可在侧栏打开、更新或卸载。应用的登录与数据保留在环境里。") });
@@ -111,10 +115,11 @@ const contributionText = item => contributions(item).map(entry => entry.title).j
 // contributions is a first-version one: one MCP server.
 export function purposes(item) {
   const contributes = item?.contributes;
-  if (!contributes) return ["Claude 工具"];
+  if (!contributes) return ["Agent 工具"];
   const list = [];
-  if (contributes.mcp_servers?.length) list.push("Claude 工具");
+  if (contributes.mcp_servers?.length) list.push("Agent 工具");
   if (contributes.views?.length) list.push("界面扩展");
+  if (contributes.cli_apps?.length) list.push("CLI");
   if (contributes.desktop_apps?.length) list.push("桌面应用");
   return list;
 }
@@ -374,7 +379,7 @@ function ProxyDetails({ proxy }) {
       <Plug size={17} />
       <div>
         <strong>{tr("转接本机 MCP")}</strong>
-        <p>{tr("这个插件没有自己的代码：Cage 直接连接这台电脑上已经在运行的 MCP 服务，把它的工具以插件的名字提供给每个共享项目里的 Claude。")}</p>
+        <p>{tr("这个插件没有自己的代码：Cage 直接连接这台电脑上已经在运行的 MCP 服务，把它的工具以插件的名字提供给每个共享项目里的 Agent。")}</p>
         <p>{tr("服务地址")} <code>{`http://${host}${proxy.path || "/"}`}</code></p>
         <p>{proxy.port_file ? tr("端口：每次连接前从项目里的 {0} 读取（字段 {1}）", proxy.port_file, proxy.port_field) : tr("端口：固定为 {0}", proxy.port)}</p>
         <p>{tr("服务断开时，调用最多等待 {0} 秒重连", proxy.wait_seconds)}</p>
@@ -412,7 +417,7 @@ async function installPlugin(model, entry, onConfirm) {
     ? translate("插件在 Cage 环境中以普通用户身份运行，它声明需要：{0}。", permissionText(offer.permissions))
     : translate("插件以你的系统账户权限在这台电脑上运行，它声明需要：{0}。调用前会弹窗征求你的同意，你可以选择始终允许。", permissionText(offer.permissions));
   // A plugin with tools can be allowed for good at install: the user's nod is remembered.
-  const offerAlways = !replace && offer.source === "market" && purposes(offer).includes("Claude 工具");
+  const offerAlways = !replace && offer.source === "market" && purposes(offer).includes("Agent 工具");
   const answer = offer.source === "market" ? await onConfirm({
     title: entry.reinstall ? translate("重新安装「{0}」？", pluginTitle(offer)) : replace ? translate("更新「{0}」到 {1}？", pluginTitle(offer), offer.version) : translate("安装「{0}」？", pluginTitle(offer)),
     body: [runs, adds && translate("它还会添加：{0}。", adds), failedNote, changeNote, undeclaredNote, translate("只安装你信任的插件。"), replace && translate("旧版本会移到数据目录的 plugins-removed 中保留。")].filter(Boolean).join(" "),
@@ -643,7 +648,7 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
         <button type="button" className={`plugin-market-entry ${inDrafts ? "selected" : ""}`} aria-current={inDrafts ? "page" : undefined}
           onClick={() => onPage({ kind: "drafts" })}>
           <span className="plugin-market-entry-icon"><FileCode2 size={18} /></span>
-          <span><strong>{tr("待审核草稿")}</strong><small>{draftCount ? tr("{0} 个自定义插件待审核", draftCount) : tr("审核 Claude 创建的插件")}</small></span>
+          <span><strong>{tr("待审核草稿")}</strong><small>{draftCount ? tr("{0} 个自定义插件待审核", draftCount) : tr("审核 Agent 提交的插件")}</small></span>
           {draftCount > 0 && <em aria-hidden="true">{draftCount}</em>}
           <ChevronRight size={15} className="trailing-icon" />
         </button>
@@ -834,7 +839,7 @@ function Grants({ model, plugin }) {
       <div className="plugin-grants-head">
         <div>
           <strong>{tr("授权")}</strong>
-          <p>{always ? tr("Claude 和插件页面调用它的工具时不再询问。插件更新后如果需要新的权限，会重新询问。") : tr("Claude 或插件页面每次调用它的工具前，都会弹窗询问。")}</p>
+          <p>{always ? tr("Agent 和插件页面调用它的工具时不再询问。插件更新后如果需要新的权限，会重新询问。") : tr("Agent 或插件页面每次调用它的工具前，都会弹窗询问。")}</p>
         </div>
         <div className="plugin-segmented" role="radiogroup" aria-label={tr("调用工具时")}>
           <button type="button" role="radio" aria-checked={!always} disabled={Boolean(busy)} onClick={() => always && change({ plugin: plugin.name, always: false }, key)}>{tr("每次询问")}</button>
@@ -885,7 +890,7 @@ function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
     }
     const giving = settings.some(item => item.type === "secret" && secrets[item.id]);
     if (guest && giving && !await onConfirm({ title: translate("把密钥交给环境内的插件？"), danger: true, confirm: translate("仍然保存"),
-      body: translate("这个插件在 Cage 环境中运行，密钥会离开这台电脑，以环境变量交给它的程序。环境内以同一用户运行的其他程序，包括 Claude，也可能读取到它。只在你信任这个插件时继续。") })) return;
+      body: translate("这个插件在 Cage 环境中运行，密钥会离开这台电脑，以环境变量交给它的程序。环境内以同一用户运行的其他程序，包括其他 Agent，也可能读取到它。只在你信任这个插件时继续。") })) return;
     const saved = await change({ plugin: plugin.name, settings: body, ...(guest && giving ? { confirm_guest_secrets: true } : {}) }, key);
     setFailed(!saved);
     if (saved) { setSecrets({}); setCleared([]); }
@@ -945,8 +950,8 @@ function DevMode({ model, plugin }) {
       <div>
         <strong>{tr("开发模式")}</strong>
         <p>{dev.on
-          ? tr("Claude 重新提交这个草稿时，只要权限、运行位置、设置项、页面可打开的网址和桌面应用都没变，新版本会自动安装并重载；有变化时仍要你审查。")
-          : tr("默认关闭：Claude 提交的每个新版本都要你审查后才会安装。打开右侧开关后，只改了代码的新版本会自动安装并重载。")}</p>
+          ? tr("Agent 重新提交这个草稿时，只要权限、运行位置、设置项、页面可打开的网址和桌面应用都没变，新版本会自动安装并重载；有变化时仍要你审查。")
+          : tr("默认关闭：Agent 提交的每个新版本都要你审查后才会安装。打开右侧开关后，只改了代码的新版本会自动安装并重载。")}</p>
         {dev.on && when && <p>{tr("上次自动重载：{0}（版本 {1}）", when, dev.last_version || "?")}</p>}
       </div>
       <label className={`plugin-enable ${dev.on ? "on" : ""}`}>
@@ -1048,9 +1053,9 @@ function Detail({ model, name, onConfirm, onPage }) {
       </header>
       {plugin && !on && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
         <strong>{plugin.built_in && name === "commands" ? tr("命令已停用") : plugin.built_in && name === "search" ? tr("搜索已停用") : tr("插件已停用")}</strong>
-        <p>{plugin.built_in && name === "commands" ? tr("Claude 将不能在这台电脑上运行命令。打开上方开关即可恢复。")
-          : plugin.built_in && name === "search" ? tr("Claude 会改用它自己的搜索方式，读共享项目会慢很多。打开上方开关即可恢复。")
-          : tr("插件不会运行，Claude 也看不到它提供的工具。打开上方开关即可恢复。")}</p>
+        <p>{plugin.built_in && name === "commands" ? tr("Agent 将不能在这台电脑上运行命令。打开上方开关即可恢复。")
+          : plugin.built_in && name === "search" ? tr("Agent 会改用它自己的搜索方式，读共享项目会慢很多。打开上方开关即可恢复。")
+          : tr("插件不会运行，Agent 也看不到它提供的工具。打开上方开关即可恢复。")}</p>
       </div></div>}
       {plugin?.extra_hosts > 0 && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
         <strong>{tr("用户额外允许的网站：{0}", plugin.extra_hosts)}</strong>
@@ -1091,7 +1096,7 @@ function Detail({ model, name, onConfirm, onPage }) {
           )}
           {tab === "settings" && ((plugin?.settings?.length || 0) > 0 || (plugin?.contributes?.desktop_apps?.length || 0) > 0) ? null
           : tab === "contributions" && added.length ? <>
-            <p className="plugin-page-lead">{tr("除了提供给 Claude 的工具，插件还会在应用中添加这些内容。")}</p>
+            <p className="plugin-page-lead">{tr("除了提供给 Agent 的工具，插件还会在应用中添加这些内容。")}</p>
             <ul className="plugin-permission-list">
               {added.map(({ key, icon: Icon, title, text }) => <li key={key}><span><Icon size={17} /></span><div><strong>{title}</strong><p>{text}</p></div></li>)}
             </ul>
@@ -1099,12 +1104,12 @@ function Detail({ model, name, onConfirm, onPage }) {
             {tools.map(tool => <li key={tool.name}>
               <span className="plugin-tool-icon"><Wrench size={15} /></span>
               <div><code>{tool.name}</code><p>{plugin?.built_in && builtInTools[plugin.name]?.includes(tool.name) && toolNotes[tool.name] ? tr(toolNotes[tool.name])
-                : tool.for_role ? tr("供 Cage 的项目搜索调用，不直接提供给 Claude")
+                : tool.for_role ? tr("供 Cage 的项目搜索调用，不直接提供给 Agent")
                 : toolNotes[tool.name] && !plugin ? tr(toolNotes[tool.name]) : tool.description || tr("没有说明")}</p></div>
             </li>)}
           </ul> : <div className="plugin-empty compact">
             <Wrench size={22} />
-            <p>{!plugin ? tr("安装并运行后，这里会列出插件提供给 Claude 的工具。") : plugin.needs_settings ? tr("填写必填设置后，这里会列出插件提供的工具。") : plugin.problem ? tr("插件无法加载，没有可用的工具。") : !on ? tr("启用插件后，这里会列出它提供的工具。") : !view.enabled ? tr("开启主机工具后，这里会列出插件提供的工具。") : tr("插件运行后，这里会列出它提供的工具。")}</p>
+            <p>{!plugin ? tr("安装并运行后，这里会列出插件提供给 Agent 的工具。") : plugin.needs_settings ? tr("填写必填设置后，这里会列出插件提供的工具。") : plugin.problem ? tr("插件无法加载，没有可用的工具。") : !on ? tr("启用插件后，这里会列出它提供的工具。") : !view.enabled ? tr("开启主机工具后，这里会列出插件提供的工具。") : tr("插件运行后，这里会列出它提供的工具。")}</p>
           </div> : <>
             {plugin && <Grants model={model} plugin={plugin} onConfirm={onConfirm} />}
             <p className="plugin-page-lead">{tr("权限由插件自行声明，供你在安装前判断。")}</p>
@@ -1157,10 +1162,10 @@ function SettingsPage({ model, status, onConfirm }) {
   const waiting = view.enabled && !view.running;
   const toggle = async () => {
     if (!view.enabled && !await onConfirm({
-      title: remote ? translate("允许远程主机「{0}」上的 Claude 使用插件？", hostName) : "允许 Claude 使用这台电脑？",
+      title: remote ? translate("允许远程主机「{0}」上的 Agent 使用插件？", hostName) : "允许 Agent 使用这台电脑？",
       body: remote
-        ? translate("开启后，远程环境内的 Claude 可以通过插件在远程主机「{0}」上执行命令或调用工具。每次需要审批时，确认窗口会弹在你面前的这台电脑上，并明确标出远程主机名称。", hostName)
-        : "开启后，环境内的 Claude 可以通过插件在这台电脑上操作，例如在已打开的项目文件夹中运行命令。命令以你的系统账户权限运行，不受环境的隔离保护。每次操作前，系统会弹出确认窗口，由你决定是否允许。",
+        ? translate("开启后，远程环境内的 Agent 可以通过插件在远程主机「{0}」上执行命令或调用工具。每次需要审批时，确认窗口会弹在你面前的这台电脑上，并明确标出远程主机名称。", hostName)
+        : "开启后，环境内的 Agent 可以通过插件在这台电脑上操作，例如在已打开的项目文件夹中运行命令。命令以你的系统账户权限运行，不受环境的隔离保护。每次操作前，系统会弹出确认窗口，由你决定是否允许。",
       confirm: "开启",
     })) return;
     await change({ enabled: !view.enabled }, "toggle");
@@ -1177,7 +1182,7 @@ function SettingsPage({ model, status, onConfirm }) {
     const next = !item.shared;
     if (next && !await onConfirm({
       title: translate("向远程主机「{0}」临时共享本机插件「{1}」？", hostName, item.display_name || item.name),
-      body: translate("开启后，远程主机「{0}」环境内的 Claude 可通过加密隧道调用你这台电脑上的「{1}」。调用时会先在本机弹出确认窗口并在本机执行，断开远程连接后自动收回。", hostName, item.display_name || item.name),
+      body: translate("开启后，远程主机「{0}」环境内的 Agent 可通过加密隧道调用你这台电脑上的「{1}」。调用时会先在本机弹出确认窗口并在本机执行，断开远程连接后自动收回。", hostName, item.display_name || item.name),
       confirm: "共享",
     })) return;
     await toggleBridge(item.name, next);
@@ -1188,11 +1193,11 @@ function SettingsPage({ model, status, onConfirm }) {
         <div className="plugin-master-row">
           <span className="plugin-master-icon"><Blocks size={24} /></span>
           <div>
-            <h2>{remote ? tr("允许远程主机「{0}」的 Claude 使用插件", hostName) : tr("允许 Claude 使用这台电脑")}</h2>
-            <p>{remote ? tr("插件通过 MCP 把远程主机与环境内的能力提供给远程 Claude Code 和 Claude 桌面应用，审批窗口会回流到你本机桌面。") : tr("插件通过 MCP 把这台电脑的能力提供给环境内的 Claude Code 和 Claude 桌面应用。")}</p>
+            <h2>{remote ? tr("允许远程主机「{0}」的 Agent 使用插件", hostName) : tr("允许 Agent 使用这台电脑")}</h2>
+            <p>{remote ? tr("插件通过 MCP 把远程主机与环境内的能力提供给远程环境中的 Agent，审批窗口会回流到你本机桌面。") : tr("插件通过 MCP 把这台电脑的能力提供给环境内已接入的 Agent。")}</p>
           </div>
           {view.available && <label className="plugin-switch">
-            <input role="switch" type="checkbox" aria-label={remote ? tr("允许远程主机使用插件") : tr("允许 Claude 使用这台电脑")} checked={view.enabled} disabled={Boolean(busy)} onChange={toggle} />
+            <input role="switch" type="checkbox" aria-label={remote ? tr("允许远程主机使用插件") : tr("允许 Agent 使用这台电脑")} checked={view.enabled} disabled={Boolean(busy)} onChange={toggle} />
             <span aria-hidden="true" />
           </label>}
         </div>
@@ -1238,7 +1243,7 @@ function SettingsPage({ model, status, onConfirm }) {
       {remote && bridgeStatus?.supported && (
         <section className="plugin-card">
           <h3>{tr("共享本机插件给当前远程")}</h3>
-          <p className="plugin-card-lead">{tr("把本机桌面插件（如 Blender、桌面控制）通过加密隧道临时提供给远程 Claude。调用时会在你本机弹窗审批并在本机执行，断开连接自动收回。")}</p>
+          <p className="plugin-card-lead">{tr("把本机桌面插件（如 Blender、桌面控制）通过加密隧道临时提供给远程 Agent。调用时会在你本机弹窗审批并在本机执行，断开连接自动收回。")}</p>
           {bridgeStatus.error && <p className="error-message">{bridgeStatus.error}</p>}
           {bridgeStatus.plugins?.length ? (
             <ul className="plugin-bridge-list">
@@ -1314,7 +1319,7 @@ function SettingsPage({ model, status, onConfirm }) {
 }
 
 const fileStatusNames = { added: "新增", removed: "已删除", changed: "已修改" };
-const surfaceNames = { settings: "设置项", openUrls: "页面可打开的网址", desktopApps: "桌面应用", roles: "插件角色", conversations: "手机会话", proxy: "转接的服务", platform: "密钥" };
+const surfaceNames = { settings: "设置项", openUrls: "页面可打开的网址", desktopApps: "桌面应用", roles: "插件角色", conversations: "Agent 会话", cliApps: "CLI", proxy: "转接的服务", platform: "密钥" };
 
 // DraftFileBody shows a draft's file: as a line diff against the installed
 // version when that differs, whole otherwise or when either is too long.
@@ -1373,7 +1378,7 @@ function DraftCard({ draft, model, onConfirm, onPage }) {
       ? translate("你将以「主机插件」身份在这台电脑上运行它，调用前会逐次弹窗询问。请先展开并确认源码可信。")
       : translate("插件将在 Cage 环境内以普通用户身份运行。");
     const devNote = kind === "guest"
-      ? translate("开发模式默认关闭，可在插件页开启：开启后，Claude 重新提交这个草稿时，只要权限、运行位置、设置项、页面可打开的网址和桌面应用都没变，就会自动安装并重载，不再逐版审查；有变化时仍要你审查。")
+      ? translate("开发模式默认关闭，可在插件页开启：开启后，Agent 重新提交这个草稿时，只要权限、运行位置、设置项、页面可打开的网址和桌面应用都没变，就会自动安装并重载，不再逐版审查；有变化时仍要你审查。")
       : translate("在这台电脑上运行的插件，每个新版本都要你审查后才会安装。");
     const confirmed = await onConfirm({
       title: draft.existing_failed ? translate("替换装载失败的「{0}」？", title) : draft.exists ? translate("覆盖安装草稿「{0}」？", title) : translate("安装自定义插件「{0}」？", title),
@@ -1429,7 +1434,7 @@ function DraftCard({ draft, model, onConfirm, onPage }) {
       {draft.protected && (
         <div className="plugin-banner problem" role="alert">
           <TriangleAlert size={16} />
-          <div><strong>{tr("无法覆盖内置核心插件")}</strong><p>{tr("标识符与内置插件冲突，请让 Claude 更改名称后重新提交。")}</p></div>
+          <div><strong>{tr("无法覆盖内置核心插件")}</strong><p>{tr("标识符与内置插件冲突，请让 Agent 更改名称后重新提交。")}</p></div>
         </div>
       )}
 
@@ -1560,7 +1565,7 @@ function DraftsPage({ model, status, onConfirm, onPage }) {
       <header className="plugin-market-head">
         <div>
           <h2>{tr("待审核草稿")}</h2>
-          <p>{tr("环境内的 Claude 可以通过「插件工坊」编写、校验并提交自定义 MCP 工具与侧栏页面。所有草稿必须经你审查源码与权限并点击安装后才会生效。")}</p>
+          <p>{tr("环境内的 Agent 可以通过「插件工坊」编写、校验并提交自定义 MCP 工具与侧栏页面。所有草稿必须经你审查源码与权限并点击安装后才会生效。")}</p>
         </div>
         <div className="plugin-market-tools">
           <button type="button" disabled={Boolean(busy) || drafts?.loading} onClick={() => loadDrafts()}>
@@ -1573,13 +1578,13 @@ function DraftsPage({ model, status, onConfirm, onPage }) {
         <div className="plugin-empty">
           <FileCode2 size={28} />
           <strong>{tr("等待环境启动")}</strong>
-          <p>{tr("环境启动后，Claude 提交的自定义插件草稿会显示在这里。")}</p>
+          <p>{tr("环境启动后，Agent 提交的自定义插件草稿会显示在这里。")}</p>
         </div>
       ) : items.length === 0 ? (
         <div className="plugin-empty">
           <FileCode2 size={28} />
           <strong>{tr("暂无待审核草稿")}</strong>
-          <p>{tr("直接告诉环境里的 Claude 你需要什么能力或侧栏页面，它会使用默认的「插件工坊」生成代码、自动测试并提交到这里供你一键安装。")}</p>
+          <p>{tr("直接告诉环境里的 Agent 你需要什么能力或侧栏页面，它会使用默认的「插件工坊」生成代码、自动测试并提交到这里供你一键安装。")}</p>
         </div>
       ) : (
         <div className="plugin-draft-list">

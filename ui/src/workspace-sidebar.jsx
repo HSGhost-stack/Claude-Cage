@@ -26,7 +26,6 @@ import {
   RefreshCw,
   Settings,
   Server,
-  SquareTerminal,
   Trash2,
   UsersRound,
 } from "lucide-react";
@@ -35,7 +34,8 @@ import claudeLogo from "./claude-logo.svg";
 import { dropAfter, isClientProjectPath, moveItem, orderedProjects as sortProjects, projectAppearance, projectName } from "./workspace-state.mjs";
 import { ProjectAppearanceDialog, ProjectIcon } from "./project-appearance";
 import { WorkspaceTabs } from "./workspace-tabs";
-import { SESSION_PREVIEW_LIMIT, previewSessionRows, projectSessionRows, sessionKey, unassignedTerminalTabs } from "./session-order.mjs";
+import { projectSessionRows, sessionKey, unassignedTerminalTabs } from "./session-order.mjs";
+import { ProjectLaunchButtons, ProjectSources } from "./project-agents.jsx";
 import { AccountMenu } from "./account";
 import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
@@ -262,6 +262,7 @@ export function WorkspaceSidebar({
   onSessionReorder,
   splitDrag,
   onNewTerminal,
+  projectAgents,
   terminalMenuAt,
   onBrowser,
   onTailscale,
@@ -290,7 +291,6 @@ export function WorkspaceSidebar({
   const tr = useTranslation();
   const ssh = useSSHNavigation();
   const [collapsed, setCollapsed] = useState({});
-  const [allSessionsShown, setAllSessionsShown] = useState({});
   const [projectMenu, setProjectMenu] = useState(null);
   const [appearanceFor, setAppearanceFor] = useState("");
   const sessionBaseline = useRef(new Map());
@@ -520,13 +520,12 @@ export function WorkspaceSidebar({
           const project = projectName(path, projectGroups);
           const pinned = pinnedSet.has(path);
           const appearance = projectAppearance(projectAppearances, path);
+          const projectSessions = sessions.filter(session => folders.includes(session.workspace));
           const rows = projectSessionRows(tabs.filter(tab => tab.kind === "terminal" && folders.includes(tab.workspace)),
-            sessions.filter(session => folders.includes(session.workspace)), saved, saved.sessionOrder?.[path], sessionBaseline.current);
+            projectSessions, saved, saved.sessionOrder?.[path], sessionBaseline.current);
           const rowMetadata = { ...saved };
           for (const row of rows) rowMetadata[row.id] = { ...saved[row.id], pinned: row.sessionPinned };
           const expanded = !collapsed[path];
-          const showAllSessions = Boolean(allSessionsShown[path]);
-          const visibleRows = previewSessionRows(rows, active, showAllSessions);
           return (
             <section
               className="sidebar-project"
@@ -598,7 +597,6 @@ export function WorkspaceSidebar({
                       ...previous,
                       [path]: expanded,
                     }));
-                    setAllSessionsShown((previous) => ({ ...previous, [path]: false }));
                     onProjectSelect(path);
                   }}
                 >
@@ -606,24 +604,11 @@ export function WorkspaceSidebar({
                   <span>{project}</span>
                   {pinned && <Pin size={11} className="project-pin" aria-label={tr("已置顶")} />}
                 </button>
-                <button
-                  className="icon-button"
-                  aria-label={tr("在 {0} 新建终端", (project))}
-                  title={tr("新建终端")}
-                  aria-haspopup="menu"
-                  data-terminal-location={path}
-                  disabled={!running || busy}
-                  onClick={(event) => {
+                <ProjectLaunchButtons project={project} path={path} busy={!running || busy} model={projectAgents}
+                  onMenu={onNewTerminal} prepare={() => {
                     setProjectMenu(null);
-                    setCollapsed((previous) => ({
-                      ...previous,
-                      [path]: false,
-                    }));
-                    onNewTerminal(path, event.currentTarget);
-                  }}
-                >
-                  <SquareTerminal size={15} />
-                </button>
+                    setCollapsed(previous => ({ ...previous, [path]: false }));
+                  }} />
                 <button
                   type="button"
                   className="icon-button project-more-button"
@@ -647,15 +632,16 @@ export function WorkspaceSidebar({
                 inert={!expanded}
               >
                 <div>
-                  {!!rows.length && (
+                  <ProjectSources key={projectAgents.scope} model={projectAgents} workspace={path} expanded={expanded}
+                    active={projectAgents.activeSession || active} busy={busy} rows={rows} sessions={projectSessions} renderTabs={(visibleRows, heading) => (
                     <WorkspaceTabs
                       tabs={visibleRows}
                       saved={rowMetadata}
                       openingSession={openingSession}
                       sessionOpenError={sessionOpenError}
                       onSessionAccount={onSessionAccount}
-                      active={home || desktopOpen ? "" : active}
-                      label={tr("{0} 的终端", (project))}
+                      active={projectAgents.activeSession || (home || desktopOpen ? "" : active)}
+                      label={project + " · " + heading}
                       busy={busy}
                       ready={ready}
                       onSelect={(id, ...args) => {
@@ -681,19 +667,7 @@ export function WorkspaceSidebar({
                       }}
                       splitDrag={splitDrag}
                     />
-                  )}
-                  {(showAllSessions ? rows.length > SESSION_PREVIEW_LIMIT : rows.length > visibleRows.length) && (
-                    <button
-                      className="project-session-toggle"
-                      aria-expanded={showAllSessions}
-                      onClick={() => setAllSessionsShown((previous) => ({
-                        ...previous,
-                        [path]: !showAllSessions,
-                      }))}
-                    >
-                      {showAllSessions ? tr("收起显示") : tr("展开显示")}
-                    </button>
-                  )}
+                  )} />
                   {!rows.length && !running && (
                     <p className="sidebar-empty">{tr("启动后可新建终端")}</p>
                   )}

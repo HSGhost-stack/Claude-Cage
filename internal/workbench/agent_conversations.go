@@ -329,7 +329,7 @@ func (s *Server) mobileConversationAgentsRoute(w http.ResponseWriter, r *http.Re
 	if !s.mobileUnlocked(w, r) {
 		return
 	}
-	jsonReply(w, map[string]any{"agents": s.mobileConversationAgents(), "hidden": s.hiddenSources()})
+	jsonReply(w, map[string]any{"agents": s.mobileConversationAgents(), "hidden": s.hiddenSources(), "cli": s.cliPreferences()})
 }
 
 // The sources kept out of the phone's project list are this computer's
@@ -607,7 +607,7 @@ func (s *Server) mobileConversationAction(w http.ResponseWriter, r *http.Request
 		return source.Continue != nil && source.Continue.Send
 	})
 	if !known || !sendable {
-		http.Error(w, "这个 Agent 不支持在手机上继续对话", http.StatusConflict)
+		http.Error(w, "这个 Agent 不支持直接继续对话", http.StatusConflict)
 		return
 	}
 	extra := map[string]any{"id": id, "request_id": input.RequestID}
@@ -622,6 +622,11 @@ func (s *Server) mobileConversationAction(w http.ResponseWriter, r *http.Request
 			source, ok := sourceOf(c, input.Source)
 			if !ok || source.Continue == nil || !source.Continue.Send {
 				http.Error(w, "请选择可新建对话的来源", http.StatusBadRequest)
+				return
+			}
+			if (source.Kind == conversations.KindCLI && s.cliDisabled(c.app.App)) ||
+				(strings.HasPrefix(r.URL.Path, "/api/mobile/") && slices.Contains(s.hiddenSources(), c.app.App+":"+source.ID)) {
+				http.Error(w, "该会话来源已停用，请选择其他来源", http.StatusConflict)
 				return
 			}
 			folders, ok := s.conversationFolders(input.Workspace)
@@ -702,6 +707,19 @@ func (s *Server) mobileConversationTerminal(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) mobileConversationRoutes(mux routeRegistrar) {
+	// Like /api/cli/sessions, desktop requests follow the selected host.
+	// Reuse the same unlock, account and workspace checks, but keep the
+	// paired phone's hidden sources out of the desktop catalog.
+	mux.HandleFunc("GET /api/conversation-agents", func(w http.ResponseWriter, r *http.Request) {
+		if s.mobileUnlocked(w, r) {
+			jsonReply(w, map[string]any{"agents": s.mobileConversationAgents()})
+		}
+	})
+	mux.HandleFunc("GET /api/conversations", s.mobileConversations)
+	mux.HandleFunc("GET /api/conversations/{agent}/{account}/{id}", s.mobileConversation)
+	mux.HandleFunc("POST /api/conversations/{agent}/{account}/{id}/terminal", s.mobileConversationTerminal)
+	mux.HandleFunc("POST /api/conversations/{agent}/{account}/{id}/{action}", s.mobileConversationAction)
+
 	mux.HandleFunc("POST /api/mobile/conversations/{agent}/{account}/{id}/terminal", s.mobileConversationTerminal)
 	mux.HandleFunc("GET /api/mobile/agents", s.mobileConversationAgentsRoute)
 	mux.HandleFunc("POST /api/mobile/agents/hidden", s.mobileHiddenSources)

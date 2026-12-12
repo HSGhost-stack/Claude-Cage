@@ -192,6 +192,10 @@ func (s *Server) mobileNewAgentTerminal(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "项目未授权或已不可用", http.StatusForbidden)
 		return
 	}
+	if s.phoneTerminalHidden(input.Agent) {
+		http.Error(w, "该 CLI 已在手机设置中隐藏，请选择其他来源", http.StatusConflict)
+		return
+	}
 	session, err := s.createTerminal(terminalRequest{Kind: agentTerminalKind, Workspace: workspace, Agent: input.Agent,
 		AgentAccountID: input.Account, AgentResume: input.Resume, requestContext: r.Context()})
 	if err != nil {

@@ -28,7 +28,7 @@ export function AgentTerminalRows({ catalog, project, current, disabled, startin
     {group.reader && <ConversationRows agent={group.reader} conversations={group.conversations} current={conversation} formatTime={formatTime} onOpen={onConversation} />}
     {group.reader?.problem && <li className="tree-empty agent-group-note">{mobileBackendText(group.reader.problem)}</li>}
     {group.terminals.map(terminal => {
-      const account = terminalAccount(group.agent, terminal);
+      const account = terminalAccount(group.agent || group.owner, terminal);
       return <li key={terminal.id}>
         <button type="button" className="session-select agent-terminal-row" aria-current={terminal.id === current ? "page" : undefined}
           disabled={disabled} onClick={() => onOpen(terminal)}>
@@ -54,12 +54,10 @@ export function AgentTerminalRows({ catalog, project, current, disabled, startin
 // ClaudeGroupTitle names Claude's own conversations in a project's list
 // once the list holds other agents' too.
 export function ClaudeGroupTitle({ catalog }) {
-  return hasAgents(catalog) ? <li className="agent-group-title"><span role="heading" aria-level="3">Claude Code</span></li> : null;
+  return hasAgents(catalog) ? <li className="agent-group-title"><span role="heading" aria-level="3">{catalog?.conversationAgents?.find(a => a.builtin)?.title || "Claude Code"}</span></li> : null;
 }
 
-// agentTreeTitle heads the projects' tree: Claude's name while only Claude
-// is there, as before.
-export const agentTreeTitle = catalog => hasAgents(catalog) ? mobileText("Agent 会话") : "Claude Code";
+export const agentTreeTitle = () => mobileText("Agent 会话");
 
 // NewConversationDialog asks which agent a project's new conversation is
 // with, when there is more than Claude to choose from.
@@ -69,7 +67,8 @@ export function NewConversationDialog({ project, choices = [], onCancel, onPick 
   return <dialog className="session-dialog agent-choice" ref={panel} aria-label={mobileText("新建会话")}
     onCancel={event => { event.preventDefault(); onCancel(); }}>
     <h2>{mobileText("新建会话")}</h2>
-    <p>{mobileText("在 {0} 里和哪个 Agent 开始？", project.name || project.path)}</p>
+    <p>{choices.length ? mobileText("在 {0} 里和哪个 Agent 开始？", project.name || project.path)
+      : mobileText("没有可新建的会话来源。请检查手机的会话来源和电脑上的 CLI 管理设置。")}</p>
     <ul className="agent-choice-list">
       {choices.map((choice, index) => <li key={choice.key}>
         <button type="button" autoFocus={index === 0} onClick={() => onPick(choice)}>

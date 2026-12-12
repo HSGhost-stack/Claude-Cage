@@ -1,4 +1,4 @@
-import { visibleReader } from "./agent-conversations.mjs";
+import { canStartTerminal, visibleReader } from "./agent-conversations.mjs";
 // Pure helpers of the phone's agent terminal, kept apart so they can be
 // tested without a browser.
 
@@ -33,7 +33,7 @@ export function projectTerminals(terminals, project) {
 // the host's reason.
 export function agentGroups(catalog, project) {
   const open = projectTerminals(catalog?.terminals, project);
-  const groups = (catalog?.agents || []).map((agent) => ({
+  const groups = (catalog?.agents || []).filter(agent => canStartTerminal(catalog, agent.id)).map((agent) => ({
     id: agent.id, title: agent.title || agent.id, agent, terminals: open.filter((terminal) => terminal.agent === agent.id),
   }));
   const known = new Set(groups.map((group) => group.id));
@@ -41,7 +41,12 @@ export function agentGroups(catalog, project) {
     if (known.has(terminal.agent)) continue;
     const id = terminal.agent || "";
     let group = groups.find((entry) => entry.id === id && !entry.agent);
-    if (!group) groups.push(group = { id, title: id || terminal.title || "", agent: null, terminals: [] });
+    if (!group) {
+      // A hidden launcher still owns the title and account labels of its
+      // open terminals. Keep that metadata separate from launch permission.
+      const owner = catalog?.agents?.find(agent => agent.id === id);
+      groups.push(group = { id, title: owner?.title || id || terminal.title || "", agent: null, owner, terminals: [] });
+    }
     group.terminals.push(terminal);
   }
   for (const entry of catalog?.unavailable_agents || []) {

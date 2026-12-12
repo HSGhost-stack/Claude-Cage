@@ -18,9 +18,14 @@ import "./session-account.css";
 // once a minute while the window shows, as the account lists are read.
 export function useAgents(running) {
   const [agents, setAgents] = useState(null);
+  const [cli, setCLI] = useState({ default: "", disabled: [] });
+  const revision = useRef(0);
   const load = useCallback(async () => {
     try {
+      const request = ++revision.current;
       const value = await api("/agents");
+      if (request !== revision.current) return null;
+      setCLI(value?.cli || { default: "claude", disabled: [] });
       setAgents(value?.agents || []);
       return value?.agents || [];
     } catch {
@@ -31,9 +36,15 @@ export function useAgents(running) {
   useEffect(() => {
     void load();
     const timer = setInterval(() => { if (!document.hidden) void load(); }, 60_000);
-    return () => clearInterval(timer);
+    const changed = event => {
+      revision.current++;
+      setCLI(event.detail);
+      void load();
+    };
+    window.addEventListener("cage-cli-changed", changed);
+    return () => { clearInterval(timer); window.removeEventListener("cage-cli-changed", changed); };
   }, [load, running]);
-  return { agents, terminal: terminalAgents(agents), load };
+  return { agents, cli, terminal: terminalAgents(agents).filter(a => !cli.disabled.includes(a.id)), load };
 }
 
 // AgentMenuItems are the terminal menu's entries of the declared agents,

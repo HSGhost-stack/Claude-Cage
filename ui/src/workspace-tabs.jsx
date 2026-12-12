@@ -100,7 +100,7 @@ export function WorkspaceTabs({
       .includes(query.toLowerCase()),
   );
   const firstFocusable = tabs.findIndex(tab => tab.historySession
-    ? !busy && openingSession !== tab.cli_session_id && !tab.sessionRunningElsewhere
+    ? !busy && openingSession !== tab.cli_session_id && (!tab.sessionRunningElsewhere || tab.historySession.source === "desktop")
     : ready || tab.kind === "terminal");
   const sidebarDrop = (clientX, clientY, from) => {
     const row = document.elementFromPoint(clientX, clientY)?.closest("[data-tab-id]");
@@ -368,7 +368,7 @@ export function WorkspaceTabs({
                     ? 0
                     : -1
                 }
-                disabled={tab.historySession ? busy || opening || runningElsewhere : !ready && tab.kind !== "terminal"}
+                disabled={tab.historySession ? busy || opening || (runningElsewhere && tab.historySession.source !== "desktop") : !ready && tab.kind !== "terminal"}
                 title={runningElsewhere ? `${title}\n${runningNotice}` : tab.url ? `${title}\n${tab.url}` : [title, tab.claudeAccountNumber && tr("账号 {0}", tab.claudeAccountNumber), tab.claudeLabel].filter(Boolean).join(" · ")}
                 onClick={() => onSelect(tab.id)}
                 onContextMenu={(event) => showMenu(tab, event)}

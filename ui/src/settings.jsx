@@ -1,7 +1,8 @@
 import { DNSPreset, SettingsDNSCheck } from "./dns-preset";
 import { MobilePairSettings } from "./mobile-pair-settings";
 import { ArchivedSessions } from "./cli-sessions";
-import { Smartphone } from "lucide-react";
+import { CLISettings } from "./cli-settings.jsx";
+import { Smartphone, SquareTerminal } from "lucide-react";
 import { PasswordVaultSettings } from "./password-vault";
 import { PluginSecretSettings } from "./plugin-secrets";
 import { KeyRound, LockKeyhole } from "lucide-react";
@@ -98,6 +99,7 @@ const sectionGroups = [
     ["account", "账户", UserRound],
     ["vault", "密码保险箱", KeyRound],
     ["plugin-secrets", "密钥", LockKeyhole],
+    ["cli", "CLI 管理", SquareTerminal],
     ["archived-sessions", "已归档会话", Archive],
   ],
   [
@@ -337,6 +339,7 @@ export function SettingsPanel({
       </aside>
       <div className="settings-main">
         <div className={section === "archived-sessions" ? "settings-content settings-content--archives" : "settings-content"} ref={contentRef}>
+          {section === "cli" && <CLISettings />}
           {section === "appearance" && <AppearanceSettings />}
           {section === "notifications" && <NotificationSettings />}
           {section === "host-approval" && (isRemoteClient()

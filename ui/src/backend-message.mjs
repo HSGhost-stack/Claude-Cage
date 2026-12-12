@@ -80,7 +80,7 @@ export const backendMessageKeys = [
   "桌面应用启动参数文件无法识别，已保留原样，未作修改",
   // Plugin load checks, upgrades and development mode
   "只有审查安装过、在环境内运行的草稿插件才有开发模式",
-  "草稿校验失败：在这台电脑上运行的插件必须在清单里声明它的工具，请让 Claude 用 plugin_validate 的 update_declaration 生成声明后重新提交",
+  "草稿校验失败：在这台电脑上运行的插件必须在清单里声明它的工具，请让 Agent 用 plugin_validate 的 update_declaration 生成声明后重新提交",
   "删掉产品名，只写工具做什么",
   "改为“workspace（工作区）”，或者不写运行位置",
   "只写工具做什么",
@@ -92,7 +92,7 @@ export const backendMessageKeys = [
   "提示词 {0} 的 {1} 用了保留词“{2}”，整个插件被拒绝加载。建议：{3}。",
   "插件实际提供的工具与清单里声明的不一致，已拒绝加载：{0}",
   // Built-in project search
-  "没有找到随 Cage 安装的搜索程序 rg，请重新安装 Cage。在此之前 Claude 会用它自己的搜索方式。",
+  "没有找到随 Cage 安装的搜索程序 rg，请重新安装 Cage。在此之前 Agent 会用它自己的搜索方式。",
   "内置搜索按能力表里的「读项目文件」授权，请在设置的能力表里修改",
   "没有这个搜索提供者：只能选内置搜索，或已安装并声明了搜索角色的插件",
   ...browserSSHFailureCodes,

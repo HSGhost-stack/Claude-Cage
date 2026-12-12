@@ -757,7 +757,7 @@ func (s *Server) installDraftCopy(ctx context.Context, id, kind, digest string, 
 	manifest, manifestBytes, err := hostbridge.ValidateDraftDir(staging, id, kind, "")
 	if err != nil {
 		if errors.Is(err, hostbridge.ErrNoDeclaration) {
-			return result, errors.New("草稿校验失败：在这台电脑上运行的插件必须在清单里声明它的工具，请让 Claude 用 plugin_validate 的 update_declaration 生成声明后重新提交")
+			return result, errors.New("草稿校验失败：在这台电脑上运行的插件必须在清单里声明它的工具，请让 Agent 用 plugin_validate 的 update_declaration 生成声明后重新提交")
 		}
 		return result, errors.New("草稿校验失败：" + err.Error())
 	}

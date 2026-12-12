@@ -39,6 +39,8 @@ type pluginApp struct {
 	// and no adapter, and runs with the real home's sign-in. pluginApps
 	// never lists one.
 	accountless bool
+	// standalone is a terminal-only declaration, without an MCP client.
+	standalone *hostbridge.CLIApp
 }
 
 // pluginApps lists the plugin applications with accounts, in plugin then
@@ -150,6 +152,13 @@ func (s *Server) declaredSearchClients() []hostbridge.SearchClientSpec {
 		}
 		for _, client := range manifest.Clients() {
 			add(manifest.Name, clientSpec(manifest.Name, client))
+		}
+		for _, cli := range manifest.CLIApps() {
+			if client := cli.SearchClient; client != nil {
+				// As for ordinary client declarations, only register after
+				// the application itself has created its settings directory.
+				add(manifest.Name, hostbridge.SearchClientSpec{App: cli.App, MCPConfig: client.MCPConfig, Route: client.Route})
+			}
 		}
 	}
 	for _, client := range builtinClients() {

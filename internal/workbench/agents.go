@@ -95,6 +95,7 @@ type agentInfo struct {
 	Source string `json:"source,omitempty"`
 	// Command is the word after `cage` that starts its terminal program.
 	Command         string `json:"command,omitempty"`
+	NPM             string `json:"npm,omitempty"`
 	CommandShadowed bool   `json:"command_shadowed,omitempty"`
 	// Accounts: the agent keeps several accounts, listed by
 	// /api/claude-accounts for Claude and /api/app-accounts for the others.
@@ -135,11 +136,11 @@ func (s *Server) declaredAgentApps(taken []pluginApp) []pluginApp {
 		return slices.ContainsFunc(taken, func(p pluginApp) bool { return p.app.App == app }) ||
 			slices.ContainsFunc(apps, func(p pluginApp) bool { return p.app.App == app })
 	}
-	add := func(plugin string, c hostbridge.ClientDeclaration) {
+	add := func(plugin string, c hostbridge.ClientDeclaration, standalone *hostbridge.CLIApp) {
 		if known(c.App) {
 			return
 		}
-		p := pluginApp{plugin: plugin, accountless: true,
+		p := pluginApp{plugin: plugin, accountless: true, standalone: standalone,
 			app: hostbridge.AccountsApp{App: c.App, Title: c.DisplayTitle(), Command: c.Command, DesktopApp: c.DesktopApp, CLI: c.CLI}}
 		if c.DesktopApp != "" {
 			owner, id := c.DesktopAppRef(plugin)
@@ -167,11 +168,14 @@ func (s *Server) declaredAgentApps(taken []pluginApp) []pluginApp {
 			continue
 		}
 		for _, client := range manifest.Clients() {
-			add(manifest.Name, client)
+			add(manifest.Name, client, nil)
+		}
+		for _, cli := range manifest.CLIApps() {
+			add(manifest.Name, hostbridge.ClientDeclaration{App: cli.App, Title: cli.Title, CLI: &cli.AccountCLI}, &cli)
 		}
 	}
 	for _, client := range builtinClients() {
-		add("", client)
+		add("", client, nil)
 	}
 	return apps
 }
@@ -209,7 +213,13 @@ func (s *Server) agentAppByCommand(word string) (pluginApp, bool) {
 func (s *Server) agentInfoOf(p pluginApp) agentInfo {
 	info := agentInfo{ID: p.app.App, Title: p.app.Title, Source: p.plugin, Accounts: !p.accountless,
 		Problem: p.problem, ProblemCode: p.problemCode, ProblemDetail: p.problemDetail,
-		Capabilities: []string{agentCapSearch}}
+	}
+	if p.standalone != nil {
+		info.NPM = p.standalone.NPM
+	}
+	if p.standalone == nil || p.standalone.SearchClient != nil {
+		info.Capabilities = append(info.Capabilities, agentCapSearch)
+	}
 	if p.app.CLI != nil {
 		info.Command = p.app.CommandName()
 		info.Terminal = &agentTerminalInfo{Kind: agentTerminalKind, Resume: len(p.app.CLI.Resume) > 0}
@@ -266,6 +276,7 @@ func (s *Server) agentInfos() []agentInfo {
 // its capabilities say it belongs. Accounts stay with the account routes.
 func (s *Server) listAgents(w http.ResponseWriter, _ *http.Request) {
 	jsonReply(w, struct {
-		Agents []agentInfo `json:"agents"`
-	}{s.agentInfos()})
+		Agents []agentInfo    `json:"agents"`
+		CLI    cliPreferences `json:"cli"`
+	}{s.agentInfos(), s.cliPreferences()})
 }

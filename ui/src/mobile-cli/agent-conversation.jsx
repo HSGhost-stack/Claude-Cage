@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { ArrowUp, LoaderCircle, MessageSquare, Monitor, RefreshCw, Square, SquareTerminal } from "lucide-react";
 import { accessDenied, mobileRequest } from "./transport.mjs";
 import { MessageBody, ToolActivity, TranscriptContext } from "./transcript";
-import { claudeGroups, continueOptions, conversationKey, conversationPath, isHidden, isNewTarget, sourceGroups, sourceKey, sourceTitle } from "./agent-conversations.mjs";
+import { claudeGroups, continueOptions, conversationKey, conversationPath, isCLI, isHidden, isNewTarget, sourceGroups, sourceKey, sourceTitle } from "./agent-conversations.mjs";
 
 // Another agent's conversations on the phone, the way Claude's are shown:
 // listed under the agent by where they come from, and opened as a chat.
@@ -206,7 +206,7 @@ export function ClaudeSessionRows({ sessions, renderRow }) {
 // SourceSettings chooses which agents' sources the project list shows. The
 // computer keeps the choice, so every phone paired with it lists the same;
 // the tools at the top of the side panel are not affected.
-export function SourceSettings({ agents, hidden, onSaved, onDenied }) {
+export function SourceSettings({ agents, hidden, cli, onSaved, onDenied }) {
   const [saving, setSaving] = useState("");
   const [error, setError] = useState("");
   const list = (agents || []).filter(agent => agent.sources?.length);
@@ -232,7 +232,7 @@ export function SourceSettings({ agents, hidden, onSaved, onDenied }) {
         const key = sourceKey(agent.id, source.id);
         const shown = !isHidden(hidden, agent.id, source.id);
         return <label key={key} className="source-toggle">
-          <span>{source.title || source.id}</span>
+          <span>{source.title || source.id}{isCLI(source) && cli?.disabled?.includes(agent.id) && mobileText("（电脑已停用新建）")}</span>
           <input type="checkbox" role="switch" checked={shown} disabled={Boolean(saving)} onChange={event => toggle(agent, source, event.target.checked)} />
         </label>;
       })}

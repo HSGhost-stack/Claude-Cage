@@ -50,7 +50,7 @@ export function HostSearchSettings() {
     <section className="notification-settings host-search-settings" aria-label={tr("项目搜索")}>
       <div className="section-title">
         <h3>{tr("项目搜索")}</h3>
-        <p>{tr("Claude 搜索共享项目时使用的搜索提供者。换提供者不会丢失排除规则。只能在这台电脑的 Cage 窗口中修改。")}</p>
+        <p>{tr("Agent 搜索共享项目时使用的搜索提供者。换提供者不会丢失排除规则。只能在这台电脑的 Cage 窗口中修改。")}</p>
       </div>
 
       <div className="notification-row">
@@ -58,7 +58,7 @@ export function HostSearchSettings() {
           <strong>{tr("搜索提供者")}</strong>
           <small>
             {search.available ? <CheckCircle2 size={14} aria-hidden="true" /> : <TriangleAlert size={14} aria-hidden="true" />}{" "}
-            {search.available ? tr("搜索工具可用") : tr("搜索工具不可用，Claude 会改用它自己的搜索方式")}
+            {search.available ? tr("搜索工具可用") : tr("搜索工具不可用，Agent 会改用它自己的搜索方式")}
             {!search.available && search.reason && <> {searchReasonLabel(search.reason, tr)}</>}
           </small>
         </div>
@@ -78,7 +78,7 @@ export function HostSearchSettings() {
           <strong>{tr("所有项目共用的排除规则")}</strong>
           <small>
             <code>{search.common.join("  ")}</code>
-            {search.rules && <><br />{tr("Claude 添加的规则按项目保存在：{0}", search.rules)}</>}
+            {search.rules && <><br />{tr("Agent 添加的规则按项目保存在：{0}", search.rules)}</>}
           </small>
         </div>
       </div>

@@ -142,7 +142,7 @@ export function MobilePairSettings({ relay, savedRelay, onChange, onConfirm, onO
       <div className="section-title">
         <h3>{tr("远程连接")}</h3>
         <p>
-          {tr("手机配对后可以打开远程浏览器和 Claude Desktop，也可以继续 Claude Code 会话、处理工具审批。")}
+          {tr("配对后可从手机访问浏览器和桌面程序，继续 Agent 会话并处理工具审批。")}
         </p>
       </div>
       <section className="remote-pair-card" aria-label={tr("手机配对")}>

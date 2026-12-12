@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { TerminalSquare } from "lucide-react";
+import { MessageSquare, Monitor, TerminalSquare } from "lucide-react";
+import { chatKey } from "./project-agents.mjs";
 import { AgentIcon } from "./agent-icon";
 import { AgentLaunchForm, AgentMenuItems } from "./agents.jsx";
 import { InlineSelect } from "./inline-select";
@@ -12,7 +13,8 @@ import {
   reconcileTerminalAccount,
 } from "./terminal-menu-state.mjs";
 
-export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOfficialCLI, agents, appAccounts, onClose, onSelect }) {
+export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOfficialCLI, agents, appAccounts, onClose, onSelect,
+  claudeEnabled = true, chats = [], onChat, onDesktop, fallback = "" }) {
   const tr = useTranslation();
   const accounts = useMemo(() => profiles.accounts?.filter(profile => !profile.browser_profile || profile.email) ?? null, [profiles.accounts]);
   const menu = useRef(null);
@@ -135,13 +137,27 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
       {atLimit && <p id="terminal-limit-note" className="terminal-limit-note">
         {tr("最多同时运行 {0} 个终端，请先关闭或归档不用的会话", TERMINAL_LIMIT)}
       </p>}
+      {fallback && <p className="terminal-limit-note" role="status">{fallback}</p>}
+      {claudeEnabled && <button role="menuitem" disabled={busy || atLimit} onClick={configureCode}>
+        <AgentIcon />{tr("Claude 终端")}
+      </button>}
+      <AgentMenuItems agents={agents} apps={appAccounts} disabled={busy || atLimit} onStart={startAgent} onConfigure={setLaunching} />
       <button role="menuitem" disabled={busy || atLimit} onClick={() => onSelect("shell")}>
         <TerminalSquare size={16} />{tr("普通终端")}
       </button>
-      <button role="menuitem" disabled={busy || atLimit} onClick={configureCode}>
-        <AgentIcon />{tr("Claude 终端")}
-      </button>
-      <AgentMenuItems agents={agents} apps={appAccounts} disabled={busy || atLimit} onStart={startAgent} onConfigure={setLaunching} />
+      {!choice.split && (chats.length > 0 || onDesktop) && <>
+        <div className="menu-separator" role="separator" />
+        {chats.map(chat => {
+          const label = [chat.agentTitle, chat.sourceTitle || chat.kind, chat.account_title ||
+            (chat.account === "default" ? tr("默认账号") : chat.account)].join(" · ");
+          return <button key={chatKey(chat)} type="button" role="menuitem" disabled={busy} title={label}
+            onClick={() => onChat({ ...chat, workspace: choice.path })}>
+            <MessageSquare size={15} /><span className="project-chat-option">{label}</span>
+          </button>;
+        })}
+        {onDesktop && <button type="button" role="menuitem" disabled={busy} onClick={onDesktop}>
+          <Monitor size={15} />{tr("打开 Claude Desktop")}</button>}
+      </>}
     </div>
   );
 }

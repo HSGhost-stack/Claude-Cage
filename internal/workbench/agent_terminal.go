@@ -120,6 +120,9 @@ func agentTerminalScript(p pluginApp, home, workspace string, command, extra []s
 	args, env := appAccountLaunchValues(p.app.Launch, home)
 	if command == nil && p.app.CLI != nil {
 		command = append(append(append([]string{}, p.app.CLI.Command...), args...), extra...)
+		if cli := p.standalone; cli != nil && cli.NPM != "" {
+			command = append(cliPackageCommand("run", p.plugin, cli.App, cli.NPM), command...)
+		}
 	}
 	words := []string{"/usr/bin/env", "-u", "XDG_CONFIG_HOME", "-u", "XDG_DATA_HOME", "-u", "XDG_CACHE_HOME", "-u", "XDG_STATE_HOME", "HOME=" + home}
 	for _, name := range sortedKeys(env) {

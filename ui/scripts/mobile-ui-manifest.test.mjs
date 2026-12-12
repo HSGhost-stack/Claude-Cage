@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, verify } from "node:crypto";
+import { createHash, generateKeyPairSync, sign, verify } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { mobileManifest, referencedAssets, writeMobileManifest } from "./mobile-ui-manifest.mjs";
+import { stageMobileUI } from "../../scripts/publish-mobile-ui.mjs";
 
 async function build() {
   const dir = await mkdtemp(join(tmpdir(), "cage-mobile-ui-"));
@@ -47,4 +49,31 @@ test("signs the list with the release key, and drops a stale signature without o
 
 test("names assets referenced by path or by sibling import", () => {
   assert.deepEqual(referencedAssets('a("/assets/x-1.js");import"./y-2.css";"../z.js"').sort(), ["x-1.js", "y-2.css"]);
+});
+
+test("stages a signed workbench for each compatibility floor without publishing stale or changed assets", async () => {
+  const directory = await build();
+  const feed = join(directory, "feed");
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const manifest = mobileManifest(directory, "0.3.0");
+  const entry = (pluginVersion, minCage) => {
+    const raw = Buffer.from(JSON.stringify({ ...manifest, pluginVersion, minCage }));
+    return { manifest: raw.toString("base64"), signature: sign("sha256", raw, privateKey).toString("base64") };
+  };
+  const stage = signed => stageMobileUI({ directory, feed, publicKey, entry: signed });
+  const first = entry("1.0.1", "0.2.14");
+  const second = entry("1.0.2", "0.2.14");
+  const newest = entry("1.0.3", "0.3.0");
+  stage(first);
+  stage(second);
+  const { name } = stage(newest);
+  const packed = gunzipSync(await readFile(join(feed, name)));
+  const expected = await Promise.all(manifest.files.map(f => readFile(join(directory, f.path))));
+  assert.deepEqual(packed, Buffer.concat(expected));
+  const index = JSON.parse(await readFile(join(feed, "index.json"), "utf8"));
+  assert.deepEqual(index.releases, [newest, second]);
+  assert.throws(() => stage(first), /pluginVersion/);
+  assert.throws(() => stage({ ...newest, signature: first.signature }), /签名/);
+  await writeFile(join(directory, "mobile.html"), "modified");
+  assert.throws(() => stage(newest), /校验/);
 });

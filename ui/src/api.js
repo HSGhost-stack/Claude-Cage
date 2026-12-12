@@ -69,7 +69,8 @@ export async function api(path, body, method, headers = {}, { signal } = {}) {
   if (response.status === 423 && !path.startsWith("/client/")) window.dispatchEvent(new Event("cage-account-locked"));
   if (!response.ok) throw await responseError(response, path, options.method);
   let value;
-  try { value = await response.json(); }
+  // A conditional conversation read with an unchanged revision has no body.
+  try { value = response.status === 204 ? null : await response.json(); }
   catch (error) {
     if (signal?.aborted) throw signal.reason;
     reportDiagnostic("frontend", error);

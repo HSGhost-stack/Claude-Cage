@@ -48,6 +48,9 @@ import { accountTitle, appAccountDesktopPath, appDesktopGroups } from "./app-acc
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
 import { SessionAccount } from "./session-account";
 import { TerminalMenu } from "./terminal-menu";
+import { useProjectAgents } from "./project-agents.jsx";
+import { ProjectChat } from "./project-chat.jsx";
+import { chatKey, defaultLaunch } from "./project-agents.mjs";
 import { AgentHandoff, useAgents } from "./agents.jsx";
 import { agentTabAccount, agentTerminalRequest, agentTitle, isAgentTab, withAgentLabels } from "./agents.mjs";
 import { TERMINAL_LIMIT, liveTerminalCount } from "./session-order.mjs";
@@ -401,6 +404,13 @@ function App() {
     .map(key => pages.find(page => page.key === key && page.floating))
     .filter(Boolean);
   const clientConnectionId = currentClient.connection_id || "local";
+  const projectAgents = useProjectAgents(JSON.stringify([clientConnectionId, layoutScope]),
+    running && windowVisible && !storageRecovery, agents);
+  const projectChat = managementPage === "project-chat" ? projectAgents.target : null;
+  const [launchingDefault, setLaunchingDefault] = useState(false);
+  useEffect(() => {
+    if (managementPage === "project-chat" && !projectChat) setManagementPage("");
+  }, [managementPage, projectChat]);
   useEffect(() => {
     setFloatingPluginViews([]);
   }, [clientConnectionId]);
@@ -882,6 +892,61 @@ function App() {
     setTerminalChoice(previous => previous?.anchor === anchor ? null
       : { path: tab.workspace, anchor, split: { target: tab.id, side } });
   };
+  const openProjectChat = target => {
+    setTerminalChoice(null);
+    setSelectedProject(target.workspace);
+    projectAgents.setTarget(target);
+    setManagementPage("project-chat");
+    if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+  };
+  const openClaudeWindow = async (account = "") => {
+    setTerminalChoice(null);
+    const catalog = accountDesktops.catalog || await accountDesktops.refresh(true);
+    if (account && account !== "default") {
+      const instance = catalog?.instances?.find(item => item.account_id === account);
+      if (instance) return accountDesktops.act(instance, "start");
+      notify(tr("没有找到此账号的桌面窗口，请在侧栏选择对应账号。"));
+      return;
+    }
+    const target = fallbackDesktopInstance(catalog);
+    if (target) return accountDesktops.act(target, "start");
+    if (catalog?.default_removed) return;
+    accountDesktops.clear();
+    setManagementPage("");
+    setHome(false);
+    setDesktopOpen(true);
+  };
+  const openChatWindow = target => {
+    if (target.builtin) return openClaudeWindow(target.account);
+    if (target.account !== "default") return openAppDesktop(target.agent, target.account);
+    const agent = agents.agents?.find(item => item.id === target.agent);
+    const page = pages.find(item => item.kind === "desktop-app" && item.plugin === agent?.desktop_plugin &&
+      item.app.id === agent.desktop_app_id);
+    if (page) {
+      setPluginDesktopStopped(previous => ({ ...previous, [page.key]: false }));
+      openPluginView(page);
+    } else notify(tr("未找到对应的桌面程序，请检查插件是否已启用。"));
+  };
+  const usesOfficialCLI = (settings?.claude_terminal_command?.trim() || "claude") === "claude";
+  const claudeEnabled = !agents.cli?.disabled?.includes("claude");
+  const quick = defaultLaunch(agents, claudeProfiles, appAccounts.apps, usesOfficialCLI);
+  const atTerminalLimit = liveTerminalCount(tabs) + (enrollmentID ? 1 : 0) >= TERMINAL_LIMIT;
+  const startDefault = async (path, anchor) => {
+    if (launchingDefault) return;
+    if (!quick || atTerminalLimit) {
+      const empty = !claudeEnabled && !agents.terminal.length && !projectAgents.choices.length;
+      const fallback = empty ? tr("没有可新建的 Agent 会话，请在设置中启用 CLI 或安装插件。")
+        : !quick && agents.cli?.default ? tr("默认 CLI 暂不可用，请选择其他来源或账号。") : "";
+      setTerminalChoice({ path, anchor, fallback });
+      return;
+    }
+    setLaunchingDefault(true);
+    try { await createTerminal(path, quick.kind, quick.account, quick.handoff, undefined, quick.options); }
+    catch (error) {
+      if (anchor.isConnected) setTerminalChoice({ path, anchor, fallback: error.message });
+      else notify(error.message);
+    } finally { setLaunchingDefault(false); }
+  };
   const createTerminal = async (path, kind, accountId, autoHandoff, split, agentOptions) => {
     setTerminalChoice(null);
     const result = await api("/terminals", agentOptions ? agentTerminalRequest(path, agentOptions) : {
@@ -996,8 +1061,10 @@ function App() {
       ? event.currentTarget : terminalTrigger.current);
   const terminalMenuAt = (location) => terminalChoice?.anchor?.dataset.terminalLocation === location && (
     <TerminalMenu choice={terminalChoice} busy={busy} profiles={claudeProfiles}
-      atLimit={liveTerminalCount(tabs) + (enrollmentID ? 1 : 0) >= TERMINAL_LIMIT}
-      usesOfficialCLI={(settings?.claude_terminal_command?.trim() || "claude") === "claude"}
+      atLimit={atTerminalLimit} usesOfficialCLI={usesOfficialCLI} claudeEnabled={claudeEnabled}
+      chats={projectAgents.choices} onChat={openProjectChat}
+      fallback={terminalChoice.fallback || (!terminalChoice.split && projectAgents.error)}
+      onDesktop={claudeComponentShown(claudeComponents, "claude-desktop") ? () => openClaudeWindow() : undefined}
       agents={agents.terminal} appAccounts={appAccounts.apps}
       onClose={() => setTerminalChoice(null)}
       onSelect={(kind, accountId, autoHandoff, agentOptions) => createTerminal(terminalChoice.path, kind, accountId, autoHandoff, terminalChoice.split, agentOptions).catch((e) => notify(e.message))} />
@@ -2216,12 +2283,14 @@ function App() {
             tabs={displayTabs}
             sessions={cliSessions.sessions.map(session => ({ ...session,
               claudeAccountNumber: claudeNumbers.get(session.account_id) }))}
-            sessionError={cliSessions.error}
+            sessionError={cliSessions.error || projectAgents.error}
             sessionRefreshing={cliSessions.loading}
-            onSessionRefresh={cliSessions.refresh}
+            onSessionRefresh={() => { cliSessions.refresh(); projectAgents.refresh(); }}
             onProjectRefresh={projectFilesCached ? refreshProjectFiles : undefined}
             projectRefreshing={projectRefreshing}
-            onSessionOpen={openSessionTerminal}
+            onSessionOpen={item => item.source === "desktop"
+              ? openProjectChat({ ...item, builtin: true, agent: "claude", account: item.account_id || "default",
+                account_title: item.account_label, kind: item.source }) : openSessionTerminal(item)}
             openingSession={openingSession}
             sessionOpenError={sessionOpenError}
             onSessionAccount={setSessionAccount}
@@ -2256,6 +2325,8 @@ function App() {
               sessionOrder: { ...metadata.sessionOrder, [path]: order } })}
             onProjectSelect={setSelectedProject}
             onNewTerminal={newTerminal}
+            projectAgents={{ ...projectAgents, onOpen: openProjectChat, quick, launching: launchingDefault, onQuick: startDefault,
+              current: projectChat && chatKey(projectChat), activeSession: projectChat?.builtin ? "session:" + projectChat.id : "" }}
             terminalMenuAt={terminalMenuAt}
             onBrowser={openBrowser}
             onTailscale={() => {
@@ -2268,19 +2339,7 @@ function App() {
             onDefaultDesktopStop={stopDefaultDesktop}
             accountDesktops={status.account_desktops_supported ? accountDesktops : null}
             onDesktopRename={(desktop) => setRename({ id: desktop.id, title: desktop.label || "", desktop: true })}
-            onClaudeDesktop={async () => {
-              const catalog = accountDesktops.catalog || await accountDesktops.refresh(true);
-              const target = fallbackDesktopInstance(catalog);
-              if (target) {
-                void accountDesktops.act(target, "start");
-                return;
-              }
-              if (catalog?.default_removed) return;
-              accountDesktops.clear();
-              setManagementPage("");
-              setHome(false);
-              setDesktopOpen(true);
-            }}
+            onClaudeDesktop={() => openClaudeWindow()}
             onEditor={openEditor}
             onSettings={openSettings}
             onAccountConfirm={confirm}
@@ -2336,11 +2395,16 @@ function App() {
               {!pluginDesktopOpen && !(managementPage === "app-desktop" && shownAppDesktop) && (
                 <header className="chrome management-header">
                   {sidebarButton()}
-                  <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : managementPage === "app-accounts" ? tr("{0} 账号管理", appAccounts.plugins.find(a => a.app === appAccountsApp)?.title || appAccountsApp) : managementPage === "app-desktop" ? shownAppDesktopApp?.title || appDesktop?.app || "" : tr("Claude 账号管理")}</h1>
+                  <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "project-chat" ? projectChat?.title || tr("新会话") : managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : managementPage === "app-accounts" ? tr("{0} 账号管理", appAccounts.plugins.find(a => a.app === appAccountsApp)?.title || appAccountsApp) : managementPage === "app-desktop" ? shownAppDesktopApp?.title || appDesktop?.app || "" : tr("Claude 账号管理")}</h1>
                 </header>
               )}
               <div className="management-content">
-                {pluginDesktopOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
+                {managementPage === "project-chat" ? projectChat && <ProjectChat key={chatKey(projectChat)}
+                  target={projectChat} model={projectAgents} ready={running && !busy && !storageRecovery}
+                  visible={windowVisible && !settingsOpen} onDesktop={() => openChatWindow(projectChat)}
+                  onResume={openSessionTerminal} onTerminal={showTerminal} onWeb={url => openBrowserPage(url, false)}
+                  onCreated={item => { projectAgents.setTarget(item); projectAgents.refresh(); }} />
+                : pluginDesktopOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
                   titleId={managementPage + "-title"}
                   autoStart={!pluginDesktopStopped[openPage.key]}
                   refreshSignal={pluginDesktopSignal}
@@ -2526,8 +2590,8 @@ function App() {
                           ? tr("Cage 环境正在连接")
                           : tr("Cage 环境已就绪")
                         : setupProxy
-                          ? tr("为 Claude 准备独立工作区")
-                          : "Claude Cage"}
+                          ? tr("为 Agent 准备独立工作区")
+                          : "Cage"}
                   </h1>
                   {/* One line under the title holds the job or connection
                       state, or else the steps while the environment is

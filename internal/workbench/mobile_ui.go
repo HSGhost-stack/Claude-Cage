@@ -49,9 +49,13 @@ func mobileUIListed() ([]byte, mobilelink.UIManifest, bool) {
 // GET /api/mobile/ui/manifest answers the signed list of the interface's
 // files, 404 when this build has none.
 func (s *Server) mobileUIManifest(w http.ResponseWriter, r *http.Request) {
-	raw, _, ok := mobileUIListed()
+	raw, manifest, ok := mobileUIListed()
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if plugin := s.phoneUIPlugin(r, &manifest); plugin != nil {
+		jsonReply(w, plugin.reply)
 		return
 	}
 	reply := mobilelink.UIManifestReply{Manifest: base64.StdEncoding.EncodeToString(raw)}
@@ -64,6 +68,15 @@ func (s *Server) mobileUIManifest(w http.ResponseWriter, r *http.Request) {
 // GET /api/mobile/ui/files/{path} answers one file the manifest lists.
 func (s *Server) mobileUIFileServe(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("path")
+	if plugin := s.phoneUIPlugin(r, nil); plugin != nil {
+		data, listed := plugin.files[name]
+		if !listed {
+			http.NotFound(w, r)
+			return
+		}
+		serveMobileUIFile(w, name, data)
+		return
+	}
 	_, manifest, ok := mobileUIListed()
 	if !ok || !mobileUIFile.MatchString(name) {
 		http.NotFound(w, r)
@@ -82,6 +95,10 @@ func (s *Server) mobileUIFileServe(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	serveMobileUIFile(w, name, data)
+}
+
+func serveMobileUIFile(w http.ResponseWriter, name string, data []byte) {
 	kind := mime.TypeByExtension(path.Ext(name))
 	if kind == "" {
 		kind = "application/octet-stream"

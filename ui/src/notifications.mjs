@@ -64,12 +64,12 @@ export function buildNotificationContent(event, tr = (text, ...values) =>
   }
   if (event?.kind === "approval_requested") {
     return {
-      title: tr("Claude Code 等待确认"),
+      title: tr("Agent 等待确认"),
       body: label ? tr("{0} · 点击前往终端处理", label) : tr("终端有操作等待确认，点击返回终端"),
     };
   }
   return {
-    title: tr("Claude Code 已完成回复"),
+    title: tr("Agent 已完成回复"),
     body: label ? tr("{0} · 点击返回终端", label) : tr("本轮回复已结束，点击返回终端"),
   };
 }

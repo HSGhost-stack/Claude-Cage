@@ -41,7 +41,8 @@ export function mobileManifest(directory = defaultDirectory, version = "") {
     }
   }
   const files = [...listed.values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-  return { version: 1, app: version, files };
+  const { pluginVersion, minCage } = JSON.parse(readFileSync(new URL("../../mobile/workbench.json", import.meta.url), "utf8"));
+  return { version: 1, app: version, pluginVersion, minCage, files };
 }
 
 export function writeMobileManifest(directory = defaultDirectory, keyFile = process.env.CAGE_MOBILE_UI_KEY || "") {

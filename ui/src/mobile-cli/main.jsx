@@ -22,7 +22,7 @@ import { AgentTerminal, NewConversationDialog } from "./agent-terminal.jsx";
 import { startAccount, terminalID } from "./agent-terminal.mjs";
 import { AgentConversation, DesktopChoice, SourceSettings } from "./agent-conversation.jsx";
 import { appKey } from "./desktop-apps.jsx";
-import { conversationKey, conversationPath, desktopOrigin, newChoices, validTarget } from "./agent-conversations.mjs";
+import { conversationKey, conversationPath, desktopOrigin, newChoices, settingsAgents, validTarget, visibleClaudeSessions } from "./agent-conversations.mjs";
 import { PluginCards, PluginFrame, QuickActions, usePhoneDialogs, usePluginViewsBase, viewKey } from "./plugin-views.jsx";
 
 const labels = {
@@ -190,7 +190,7 @@ function App() {
         for (const session of list.sessions || []) archivedSessions.current.delete(session.id);
         setCatalog(previous => ({ ...info, sessions: (list.sessions || []).map(session => list.notice ? {...session, active:false} : session),
           agents: agentTerminals?.agents || [], terminals: agentTerminals?.terminals || [],
-          conversationAgents: conversationAgents?.agents || [], hiddenSources: conversationAgents?.hidden || [], views: pluginViews?.views || [],
+          conversationAgents: conversationAgents?.agents || [], hiddenSources: conversationAgents?.hidden || previous?.hiddenSources || [], cli: conversationAgents?.cli || previous?.cli, views: pluginViews?.views || [],
           // A computer too old to list its programs keeps Claude Desktop.
           apps: desktopApps?.apps || [{ id: "claude", title: "Claude Desktop" }],
           conversations: { ...(previous?.conversations || {}), ...Object.fromEntries(lists) } })); setGate(""); setError(mobileBackendText(list.notice) || "");
@@ -222,7 +222,7 @@ function App() {
   }, []);
   const projects = catalog?.projects || [];
   const project = projects.find((p) => p.path === current.project || p.folders?.includes(current.project)) || projects[0];
-  const sessions = catalog?.sessions.filter((s) => (project?.folders || [project?.path]).includes(s.workspace))
+  const sessions = visibleClaudeSessions(catalog?.sessions, catalog?.hiddenSources).filter((s) => (project?.folders || [project?.path]).includes(s.workspace))
     .sort(sortSessions) || [];
   const missingSession = useCallback(() => {
     const selected = route();
@@ -317,9 +317,8 @@ function App() {
   const startNew = target => {
     if (!target) return;
     const choices = newChoices(catalog);
-    if (choices.length > 1) setNewConversation(target);
-    else if (choices.length === 1) pickNew(target, choices[0]);
-    else setError(mobileText("所有会话来源都已在设置里停用，请先启用一个。"));
+    if (choices.length === 1) pickNew(target, choices[0]);
+    else setNewConversation(target);
   };
   const pickNew = (target, choice) => {
     if (choice.kind === "terminal") void startTerminal(target, choice.agent);
@@ -455,7 +454,7 @@ function App() {
             : <div className="topbar-title-slot"><span>{current.tool === "archived" ? mobileText("已归档会话") : current.tool === "settings" ? mobileText("设置")
               : current.tool === "code" && current.terminal ? catalog?.terminals?.find(entry => entry.id === current.terminal)?.title || mobileText("终端")
               : current.tool === "view" ? catalog?.views?.find(view => viewKey(view) === current.view)?.title || mobileText("插件")
-              : current.tool === "desktop" && current.desktopApp ? current.desktopApp.title || mobileText("桌面程序") : activeTool?.name || "Claude Code"}</span></div>
+              : current.tool === "desktop" && current.desktopApp ? current.desktopApp.title || mobileText("桌面程序") : activeTool?.name || mobileText("Agent 会话")}</span></div>
       ) : (
         <div className="top-actions"><div className="connection-host"><Monitor size={16} /><span>{catalog?.host || mobileText("连接电脑")}</span></div></div>
       )}
@@ -471,8 +470,8 @@ function App() {
               {current.tool === "archived" ? <ArchivedSessions request={request} ready={catalog.ready}
                 onRestored={id => {archivedSessions.current.delete(id); refreshAll();}} />
                 : <><h1>{mobileText("设置")}</h1><button className="action secondary" onClick={() => settingsPage("archived")}><Archive size={18} />{mobileText("已归档会话")}</button>
-                  <SourceSettings agents={catalog.conversationAgents} hidden={catalog.hiddenSources} onDenied={restricted}
-                    onSaved={hidden => setCatalog(old => old && ({...old, hiddenSources: hidden}))} /></>}
+                  <SourceSettings agents={settingsAgents(catalog)} cli={catalog.cli} hidden={catalog.hiddenSources} onDenied={restricted}
+                    onSaved={hidden => { catalogGeneration.current++; setCatalog(old => old && ({...old, hiddenSources: hidden})); refreshAll(); }} /></>}
             </section>
           : current.displayID
             ? <RemoteDisplay controls={browserControls} key={current.displayID + (current.desktopApp?.app || "")} id={current.displayID} tool={current.tool} addressSlot={addressSlot}
@@ -935,7 +934,7 @@ function Chat({ id, drafts, ready, visible, refresh, headerSlot, onOpenWeb, onDe
     queueLength: queue.length,
     queuePaused,
   });
-  const chatTitle = session?.title || mobileText("Claude Code 会话");
+  const chatTitle = session?.title || mobileText("Agent 会话");
   const headerContent = <>
     <div className="chat-header chat-header--inline">
       {onBack && <button type="button" className="icon-button" aria-label={mobileText("返回会话列表")} onClick={onBack}><ArrowLeft size={18} /></button>}
@@ -949,12 +948,12 @@ function Chat({ id, drafts, ready, visible, refresh, headerSlot, onOpenWeb, onDe
     {!uncertain && (readError || connectionError) && <Notice onRetry={() => retry(true)} label={mobileText("再次连接")}>{readError || connectionError}</Notice>}
     {(sendProgress || connectionProgress || readProgress) && <p className="note" role="status">{sendProgress || tr(connectionProgress) || readProgress}</p>}
     {session?.connection_notice && session.connection_notice !== connectionProgress && <Notice>{mobileBackendText(session.connection_notice)}</Notice>}
-    {session?.history_truncated && <p className="note">{mobileText("手机显示的历史已截断，完整内容保存在电脑 Claude Code 中。")}</p>}
+    {session?.history_truncated && <p className="note">{mobileText("手机仅显示部分历史，完整记录保存在电脑上。")}</p>}
     <section className="transcript" ref={transcript} aria-label={mobileText("会话消息")} onScroll={(e) => {
       const box = e.currentTarget; follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 64;
     }}>
       {!session && !readError && <Empty icon={LoaderCircle} title={mobileText("正在读取会话…")} />}
-      {session && !session.turns?.length && !showPending && !queue.length && <Empty icon={Terminal} title={mobileText("发送第一条消息")}>{mobileText("Claude Code 会在所选项目中处理你的请求。")}</Empty>}
+      {session && !session.turns?.length && !showPending && !queue.length && <Empty icon={Terminal} title={mobileText("发送第一条消息")}>{mobileText("新会话将在所选项目中开始。")}</Empty>}
       <TranscriptContext.Provider value={transcriptContext}>{session?.turns?.map((turn) => <React.Fragment key={turn.id}>
         <article className="message user" aria-label={mobileText("你的消息")}><MessageBody text={turn.prompt} /></article>
         <article className="message" aria-label={mobileText("回复")}>
@@ -994,7 +993,7 @@ function Chat({ id, drafts, ready, visible, refresh, headerSlot, onOpenWeb, onDe
       {session?.paused && <PausedSession id={id} request={request} disabled={!ready || busy}
         onContinued={snapshot => accept(snapshot, session.generation)} />}
       <div className="composer-field">
-        <textarea ref={composerInput} aria-label={mobileText("消息")} rows="1" placeholder={session?.paused ? tr("Claude 已暂停") : running ? mobileText("正在运行，可继续输入排队发送") : willQueue ? mobileText("可继续输入，将按顺序排队发送") : mobileText("给 Claude Code 发消息")} value={draft} disabled={!canEditDraft({ ready, session })}
+        <textarea ref={composerInput} aria-label={mobileText("消息")} rows="1" placeholder={session?.paused ? tr("已暂停") : running ? mobileText("正在运行，可继续输入排队发送") : willQueue ? mobileText("可继续输入，将按顺序排队发送") : mobileText("输入消息")} value={draft} disabled={!canEditDraft({ ready, session })}
           onChange={(e) => {
             const value = e.target.value;
             draftRef.current = value;
@@ -1022,7 +1021,7 @@ function Approval({ approval, busy, feedback, onDecide }) {
     <h2>{mobileText("允许使用 {0}？", approval.tool)}</h2>
     {input === null ? <p className="note">{mobileText("无法显示完整参数，请拒绝或重新读取。")}</p>
       : <pre tabIndex={0} aria-label={approval.preview ? mobileText("工具参数预览") : mobileText("完整工具参数")}>{input}</pre>}
-    {approval.preview && <p className="note">{mobileText("参数预览由 Claude Code 提供。若显示省略内容，请在电脑查看完整参数后处理。")}</p>}
+    {approval.preview && <p className="note">{mobileText("若参数预览有省略，请先在电脑上查看完整参数。")}</p>}
     {feedback && <p className="note" role="status">{feedback.message}</p>}
     <div className="approval-actions">
       <button type="button" className="action secondary" disabled={busy || feedback?.checking} onClick={() => onDecide(false)}>{mobileText("拒绝")}</button>

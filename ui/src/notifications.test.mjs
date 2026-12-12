@@ -33,11 +33,11 @@ test("shouldDeliverNotification honors unfocused, always, and off modes", () => 
 
 test("buildNotificationContent uses generic completion copy without leaking transcript data", () => {
   const turn = buildNotificationContent({ kind: "turn_completed", workspace_name: "demo", terminal_title: "Claude 1" });
-  assert.equal(turn.title, "Claude Code 已完成回复");
+  assert.equal(turn.title, "Agent 已完成回复");
   assert.equal(turn.body, "demo · Claude 1 · 点击返回终端");
 
   const approval = buildNotificationContent({ kind: "approval_requested" });
-  assert.equal(approval.title, "Claude Code 等待确认");
+  assert.equal(approval.title, "Agent 等待确认");
   assert.equal(approval.body, "终端有操作等待确认，点击返回终端");
 });
 
