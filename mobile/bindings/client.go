@@ -40,6 +40,9 @@ func OpenSaved(relayOrigin, lookupToken, trustedHostPin string, device DeviceSig
 }
 
 func (c *Client) StartUI(directory string) (string, error) { return c.native.StartUI(directory) }
+func (c *Client) StartHostUI(bundled, cache string) (string, error) {
+	return c.native.StartHostUI(bundled, cache)
+}
 func (c *Client) Suspend()                                 { c.native.Suspend() }
 func (c *Client) Resume() bool                             { return c.native.Resume() }
 func (c *Client) Close() error                             { return c.native.Close() }

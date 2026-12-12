@@ -32,6 +32,50 @@ var terminalPath = regexp.MustCompile(`^/api/mobile/cli/terminals(?:/[0-9a-f]{16
 
 var terminalQuery = regexp.MustCompile(`^after=(?:0|[1-9][0-9]{0,18})$`)
 
+// uiFilePath is one file of the phone interface the host serves: its page
+// or one of the assets the page loads.
+var uiFilePath = regexp.MustCompile(`^/api/mobile/ui/files/(?:mobile\.html|assets/[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$`)
+
+// phoneRoute and phoneQuery bound what a phone sends on to its host: any
+// mobile route in plain characters. The phone does not keep the host's
+// list of routes, so a host that adds one needs no new phone app; the host
+// keeps the exact list (allowed) and refuses everything else.
+var phoneRoute = regexp.MustCompile(`^/api/mobile/[A-Za-z0-9_~-][A-Za-z0-9_.~-]*(?:/[A-Za-z0-9_.~-]+)*$`)
+var phoneQuery = regexp.MustCompile(`^[A-Za-z0-9_.~=&%-]*$`)
+
+// phoneAllowed is the phone's side of the check: a mobile route in plain
+// characters, GET or POST, no path tricks.
+func phoneAllowed(method string, u *url.URL) bool {
+	if u == nil || u.RawPath != "" || u.Opaque != "" || u.User != nil || u.Fragment != "" || u.ForceQuery {
+		return false
+	}
+	if method != http.MethodGet && method != http.MethodPost {
+		return false
+	}
+	if len(u.Path) > 1024 || len(u.RawQuery) > 1024 || !phoneRoute.MatchString(u.Path) || !phoneQuery.MatchString(u.RawQuery) {
+		return false
+	}
+	segments := strings.Split(u.Path, "/")
+	if len(segments) > 20 {
+		return false
+	}
+	for _, segment := range segments {
+		if segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// checkFor is the check of one side of the link: the host's exact list, or
+// the phone's plain-route rule.
+func checkFor(host bool) func(string, *url.URL) bool {
+	if host {
+		return allowed
+	}
+	return phoneAllowed
+}
+
 var epochID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 var frameQuery = regexp.MustCompile(`^after=([0-9a-f]{32})$`)
@@ -56,11 +100,14 @@ func allowed(method string, u *url.URL) bool {
 		switch u.Path {
 		case "/api/mobile/browser/open", "/api/mobile/desktop/open", "/api/mobile/device":
 			return method == http.MethodPost
-		case "/api/mobile/cli/projects":
+		case "/api/mobile/cli/projects", "/api/mobile/ui/manifest":
 			return method == http.MethodGet
 		case "/api/mobile/cli/sessions", "/api/mobile/browser/favorites", "/api/mobile/browser/history":
 			return method == http.MethodGet || method == http.MethodPost
 		}
+	}
+	if uiFilePath.MatchString(u.Path) {
+		return method == http.MethodGet && u.RawQuery == ""
 	}
 	if match := surfacePath.FindStringSubmatch(u.Path); match != nil {
 		if match[1] == "upload" {
@@ -164,11 +211,14 @@ func limited(r io.Reader, limit int64) ([]byte, error) {
 
 // operations checks the method and route before reading data. Callers establish
 // the peer identity or the local browser session before invoking this handler.
-func operations(do performFunc) http.Handler {
+// host selects the host's exact list of routes; the phone's side passes any
+// plain mobile route on and leaves the list to the host.
+func operations(do performFunc, host bool) http.Handler {
+	check := checkFor(host)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if !allowed(r.Method, r.URL) {
+		if !check(r.Method, r.URL) {
 			http.NotFound(w, r)
 			return
 		}
@@ -203,7 +253,7 @@ func operations(do performFunc) http.Handler {
 
 func request(ctx context.Context, client http.RoundTripper, origin, method, path string, body []byte, localOrigin bool) (*Reply, error) {
 	u, err := url.ParseRequestURI(path)
-	if err != nil || u.IsAbs() || u.Host != "" || !allowed(method, u) || len(body) > maxRequest || (method == http.MethodGet && len(body) > 0) {
+	if err != nil || u.IsAbs() || u.Host != "" || !checkFor(localOrigin)(method, u) || len(body) > maxRequest || (method == http.MethodGet && len(body) > 0) {
 		return nil, errors.New("mobile operation refused")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)

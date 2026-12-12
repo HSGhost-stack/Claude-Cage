@@ -1,0 +1,19 @@
+.device-heading { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.device-heading h2 { font-size: 16px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; flex: 1; margin: 0; }
+.device-heading svg { flex: none; }
+.device-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.device-row, .device-rename, .device-remove { display: flex; align-items: center; gap: 6px; }
+.device-select { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 52px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); color: var(--ink); font: inherit; text-align: left; }
+.device-select[aria-current] { border-color: var(--accent, var(--ink)); }
+.device-select span { display: grid; min-width: 0; }
+.device-select strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.device-select small { font-size: 12px; opacity: .7; }
+.device-rename input { flex: 1; min-width: 0; min-height: 44px; }
+.device-rename button, .device-remove button { min-height: 40px; min-width: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); color: var(--ink); font: inherit; }
+.device-remove { flex-wrap: wrap; font-size: 14px; }
+.device-remove span { flex-basis: 100%; }
+.device-remove .danger { color: #c0392b; }
+.device-dialog footer { display: flex; justify-content: flex-end; }
+.device-dialog footer button { min-height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); color: var(--ink); font: inherit; }
+.interface-notice { display: flex; align-items: center; gap: 6px; margin: 8px 12px 0; padding: 8px 10px; border-radius: 10px; background: var(--soft); font-size: 12px; line-height: 1.5; }
+.interface-notice svg { flex: none; }

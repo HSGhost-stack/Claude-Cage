@@ -401,6 +401,29 @@ func (c *Client) Resume() bool {
 // The native shell must allow navigation only to this exact loopback origin
 // and avoid logging the URL. Call Close when discarding this connection.
 func (c *Client) StartUI(assetsDirectory string) (string, error) {
+	return c.startUI(assetsDirectory, mobilelink.UISourceBundled, "")
+}
+
+// StartHostUI serves the computer's own phone interface when it offers one
+// signed with the release key, kept in cacheDirectory (a folder of this
+// computer's own); otherwise the app's interface in bundledDirectory. The
+// page reads which one from /link-shell.json.
+func (c *Client) StartHostUI(bundledDirectory, cacheDirectory string) (string, error) {
+	directory, reason := bundledDirectory, mobilelink.UIReasonNotConfigured
+	if cacheDirectory != "" {
+		var host string
+		host, reason = mobilelink.PrepareHostUI(context.Background(), c, cacheDirectory)
+		if host != "" {
+			directory = host
+		}
+	}
+	if directory == bundledDirectory {
+		return c.startUI(directory, mobilelink.UISourceBundled, reason)
+	}
+	return c.startUI(directory, mobilelink.UISourceHost, "")
+}
+
+func (c *Client) startUI(assetsDirectory, source, reason string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.server != nil || !filepath.IsAbs(assetsDirectory) {
@@ -416,6 +439,7 @@ func (c *Client) StartUI(assetsDirectory string) (string, error) {
 		listener.Close()
 		return "", err
 	}
+	browser.SetInterface(source, reason)
 	server := newLoopbackServer(browser)
 	c.server, c.listener, c.listenAddr, c.browser = server, listener, addr, browser
 	go c.serveLoopback(server, listener)

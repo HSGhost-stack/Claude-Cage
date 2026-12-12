@@ -114,5 +114,5 @@ func (t localTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 func (b *Workbench) handler() http.Handler {
 	return operations(func(ctx context.Context, method, path string, body []byte) (*Reply, error) {
 		return request(ctx, localTransport{b}, b.origin, method, path, body, true)
-	})
+	}, true)
 }

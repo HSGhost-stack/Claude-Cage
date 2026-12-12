@@ -187,7 +187,7 @@ func parsePhoneRecords(b []byte) ([]phoneRecord, error) {
 // The transport proof grants only phone operations and is revoked with the
 // active room. It never grants native desktop administration to a session cookie.
 func (s *Server) pairedPhoneRoom(r *http.Request) context.Context {
-	if r.URL.Path != "/api/mobile/device" && !strings.HasPrefix(r.URL.Path, "/api/mobile/cli/") && !strings.HasPrefix(r.URL.Path, "/api/mobile/browser/") && !strings.HasPrefix(r.URL.Path, "/api/mobile/desktop/") {
+	if r.URL.Path != "/api/mobile/device" && !strings.HasPrefix(r.URL.Path, "/api/mobile/cli/") && !strings.HasPrefix(r.URL.Path, "/api/mobile/browser/") && !strings.HasPrefix(r.URL.Path, "/api/mobile/desktop/") && !forkPhoneRoute(r.URL.Path) {
 		return nil
 	}
 	s.phones.mu.Lock()
@@ -196,6 +196,7 @@ func (s *Server) pairedPhoneRoom(r *http.Request) context.Context {
 	if slot == nil {
 		return nil
 	}
+	s.notePhoneActivityLocked()
 	return slot.roomCtx
 }
 
@@ -224,7 +225,7 @@ func (s *Server) restorePhone() error {
 
 func (s *Server) ensurePowerLocked() {
 	p := &s.phones
-	if p.activityOnly || p.closed || p.powerCtx != nil || len(p.slots) == 0 {
+	if p.activityOnly || p.closed || p.powerCtx != nil || len(p.slots) == 0 || !s.phoneActiveLocked() {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())

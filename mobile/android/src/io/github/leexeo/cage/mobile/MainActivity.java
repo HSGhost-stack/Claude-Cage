@@ -68,7 +68,8 @@ public final class MainActivity extends Activity {
         ScriptHandler script;
         String name;
         ConnectedDevice(String hostKey, Client client, Uri launch, String name) {
-            this.id=java.util.UUID.randomUUID().toString(); this.hostKey=hostKey;
+            String[] parts = hostKey.split("\n", 2);
+            this.id=HostCredentials.id(parts[0], parts.length > 1 ? parts[1] : ""); this.hostKey=hostKey;
             this.client=client; this.launch=launch; this.name=name;
         }
     }
@@ -673,7 +674,7 @@ public final class MainActivity extends Activity {
                     ? Cagemobile.openSaved(relay, credentials.lookup(relay, pin), pin, device)
                     : Cagemobile.open(relay, item.room, item.token, pin, device);
                 if (item == null) opened.reportDevice("android", deviceModel());
-                String launch = opened.startUI(directory);
+                String launch = opened.startHostUI(directory, hostInterfaceCache(relay, pin).getAbsolutePath());
                 Uri url = Uri.parse(launch);
                 if (!"http".equals(url.getScheme()) || !"127.0.0.1".equals(url.getHost()) || url.getPort()<1 || url.getUserInfo()!=null) throw new IOException();
                 Client connected = opened;
@@ -681,8 +682,9 @@ public final class MainActivity extends Activity {
                     if (attempt != generation || isDestroyed()) { close(connected); return; }
                     setConnecting(false);
                     if (didBackground) worker.execute(connected::suspend);
+                    String known = savedName(HostCredentials.id(relay, pin));
                     ConnectedDevice next = new ConnectedDevice(relay + "\n" + pin, connected, url,
-                        getString(R.string.computer_numbered, connections.size() + 1));
+                        known.isEmpty() ? getString(R.string.computer_numbered, connections.size() + 1) : known);
                     connections.put(next.hostKey, next);
                     createBrowser(next);
                     enterDevice(next);
@@ -706,6 +708,16 @@ public final class MainActivity extends Activity {
             android.view.ViewGroup group = (android.view.ViewGroup)view;
             for (int i = 0; i < group.getChildCount(); i++) enableActions(group.getChildAt(i), enabled);
         } else if (view.isClickable() || view instanceof EditText) view.setEnabled(enabled);
+    }
+    // Each computer's own interface is kept apart (Client.startHostUI).
+    private File hostInterfaceCache(String relay, String pin) {
+        return new File(new File(getFilesDir(), "host-ui"), HostCredentials.id(relay, pin));
+    }
+    private static void removeTree(File file) {
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) removeTree(child);
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
     }
     private String extractUI() throws IOException {
         File root = new File(getCacheDir(), "cage-mobile-ui");
@@ -732,16 +744,30 @@ public final class MainActivity extends Activity {
         JSONObject state = new JSONObject();
         JSONArray devices = new JSONArray();
         try {
+            java.util.Set<String> listed = new java.util.HashSet<>();
             for (ConnectedDevice connected : connections.values()) {
                 JSONObject item = new JSONObject();
-                item.put("id", connected.id); item.put("name", connected.name); devices.put(item);
+                item.put("id", connected.id); item.put("name", connected.name); item.put("connected", true); devices.put(item);
+                listed.add(connected.id);
+            }
+            // Saved computers not connected now, for the page to offer.
+            JSONArray saved = credentials.hosts();
+            for (int i = 0; i < saved.length(); i++) {
+                JSONObject host = saved.getJSONObject(i);
+                if (listed.contains(host.getString("id"))) continue;
+                JSONObject item = new JSONObject();
+                item.put("id", host.getString("id")); item.put("name", host.getString("name")); item.put("connected", false); devices.put(item);
             }
             state.put("current", current.id); state.put("devices", devices);
         } catch (org.json.JSONException impossible) {throw new IllegalStateException(impossible);}
         return state;
     }
+    // SHELL says what this app can do for the page it loads from a computer:
+    // the page offers a feature only when the app lists it.
+    private static final String SHELL = "{\"version\":2,\"capabilities\":[\"host-ui\",\"device-select\",\"device-rename\",\"device-forget\"]}";
     private String deviceScript(ConnectedDevice current) {
-        return "window.__cageDevices=" + deviceSnapshot(current).toString() +
+        return "window.__cageShell=" + SHELL + ";" +
+            "window.__cageDevices=" + deviceSnapshot(current).toString() +
             ";window.dispatchEvent(new CustomEvent('cage-devices',{detail:window.__cageDevices}));";
     }
     private void broadcastDevices() {
@@ -761,14 +787,84 @@ public final class MainActivity extends Activity {
             String action = command.optString("action");
             if ("name".equals(action)) {
                 String name = command.optString("name").trim();
-                if (!name.isEmpty() && name.length() <= 120 && !name.equals(source.name)) {
-                    source.name = name; broadcastDevices();
+                if (!name.isEmpty() && name.length() <= 120) {
+                    String[] host = source.hostKey.split("\n", 2);
+                    worker.execute(() -> { try { credentials.name(host[0], host[1], name, false); } catch (Exception ignored) {} runOnUiThread(this::broadcastDevices); });
+                    if (customName(source.id).isEmpty() && !name.equals(source.name)) { source.name = name; broadcastDevices(); }
                 }
                 return;
             }
             if (!viewingWorkspace || source != activeDevice) return;
             if ("home".equals(action)) showSetup();
+            String target = command.optString("id");
+            if ("select".equals(action)) selectDevice(target);
+            if ("rename".equals(action)) renameDevice(target, command.optString("name").trim());
+            if ("forget".equals(action)) forgetDevice(target);
         } catch (org.json.JSONException ignored) {}
+    }
+    private String savedName(String id) {
+        JSONArray saved = credentials.hosts();
+        for (int i = 0; i < saved.length(); i++) {
+            JSONObject host = saved.optJSONObject(i);
+            if (host != null && id.equals(host.optString("id"))) return host.optString("name");
+        }
+        return "";
+    }
+    private String customName(String id) {
+        JSONArray saved = credentials.hosts();
+        for (int i = 0; i < saved.length(); i++) {
+            JSONObject host = saved.optJSONObject(i);
+            if (host != null && id.equals(host.optString("id")) && host.optBoolean("custom")) return host.optString("name");
+        }
+        return "";
+    }
+    private ConnectedDevice connectedById(String id) {
+        for (ConnectedDevice connected : connections.values()) if (connected.id.equals(id)) return connected;
+        return null;
+    }
+    private String[] savedHost(String id) {
+        JSONArray saved = credentials.hosts();
+        for (int i = 0; i < saved.length(); i++) {
+            JSONObject host = saved.optJSONObject(i);
+            if (host != null && id.equals(host.optString("id"))) return new String[]{host.optString("relay"), host.optString("pin")};
+        }
+        return null;
+    }
+    // selectDevice shows a connected computer, or connects a saved one.
+    private void selectDevice(String id) {
+        ConnectedDevice connected = connectedById(id);
+        if (connected != null) { enterDevice(connected); return; }
+        String[] host = savedHost(id);
+        if (host == null || busy) return;
+        int attempt = ++generation;
+        worker.execute(() -> {
+            try { credentials.save(host[0], host[1], null); } catch (Exception e) { return; }
+            runOnUiThread(() -> { if (attempt == generation) { showSetup(); connect(); } });
+        });
+    }
+    private void renameDevice(String id, String name) {
+        if (name.length() > 120) return;
+        String[] host = savedHost(id);
+        if (host == null) return;
+        worker.execute(() -> {
+            try { credentials.name(host[0], host[1], name, true); } catch (Exception e) { return; }
+            runOnUiThread(() -> {
+                ConnectedDevice connected = connectedById(id);
+                if (connected != null && !name.isEmpty()) connected.name = name;
+                broadcastDevices();
+            });
+        });
+    }
+    private void forgetDevice(String id) {
+        String[] host = savedHost(id);
+        if (host == null) return;
+        ConnectedDevice connected = connectedById(id);
+        if (connected != null) disconnectDevice(connected);
+        worker.execute(() -> {
+            try { credentials.forget(host[0], host[1]); } catch (Exception e) { return; }
+            removeTree(hostInterfaceCache(host[0], host[1]));
+            runOnUiThread(this::broadcastDevices);
+        });
     }
     private void createBrowser(ConnectedDevice connected) {
         WebView view = new WebView(this);

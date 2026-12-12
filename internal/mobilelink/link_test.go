@@ -189,9 +189,16 @@ func TestNativeRequestsAcrossRealRelay(t *testing.T) {
 		t.Fatalf("approval reply failed: %v", err)
 	}
 	before := f.upstream.Load()
-	for _, path := range []string{"/api/account", "/api/launch", "/api/mobile/cli/sessions/../projects", session + "/%73top", session + "?after=1&after=2", session + "?after=-1", "http://localhost/api/mobile/cli/projects", "//localhost/api/mobile/cli/projects"} {
+	for _, path := range []string{"/api/account", "/api/launch", "/api/mobile/cli/sessions/../projects", session + "/%73top", "http://localhost/api/mobile/cli/projects", "//localhost/api/mobile/cli/projects"} {
 		if _, err := c.Request("GET", path, nil); err == nil {
 			t.Errorf("unsafe operation accepted: %s", path)
+		}
+	}
+	// A plain mobile route passes the phone, which keeps no list of routes;
+	// the host's exact list refuses it before the workbench sees it.
+	for _, path := range []string{session + "?after=1&after=2", session + "?after=-1", "/api/mobile/not-a-route"} {
+		if p, err := c.Request("GET", path, nil); err != nil || p.Status != 404 {
+			t.Errorf("host did not refuse %s: %+v %v", path, p, err)
 		}
 	}
 	if f.upstream.Load() != before {

@@ -14,6 +14,9 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 // The public address and verified fingerprint also authenticate the ciphertext.
 // Keep the AES key separate from the P-256 device identity so forgetting a host
@@ -21,6 +24,10 @@ import javax.crypto.spec.GCMParameterSpec;
 final class HostCredentials {
     private static final String ALIAS = "cage-mobile-saved-host-aes-v1";
     private static final String SEALED = "sealed-lookup-v1";
+    // Every computer this phone has paired with, newest first: relay, pin,
+    // the name its Cage reports and the name the user gave it. The sealed
+    // reconnect capability of each stays under entry(relay, pin).
+    private static final String HOSTS = "saved-hosts-v1";
     private final SharedPreferences prefs;
     HostCredentials(SharedPreferences prefs) { this.prefs = prefs; }
     boolean saved() { return prefs.contains(SEALED); }
@@ -61,6 +68,7 @@ final class HostCredentials {
             try { encrypted = cipher.doFinal(plain); } finally { Arrays.fill(plain, (byte) 0); }
             String value = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + "." + Base64.encodeToString(encrypted, Base64.NO_WRAP);
             change.putString(SEALED, value).putString(entry(relay, pin), value);
+            change.putString(HOSTS, withHost(relay, pin).toString());
         } else if (!matches(relay, pin)) {
             String saved = prefs.getString(entry(relay, pin), null);
             if (saved == null) change.remove(SEALED); else change.putString(SEALED, saved);
@@ -81,9 +89,84 @@ final class HostCredentials {
             return token;
         } finally { Arrays.fill(plain, (byte) 0); }
     }
+    static String id(String relay, String pin) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest((relay + "\n" + pin).getBytes(StandardCharsets.UTF_8));
+            StringBuilder out = new StringBuilder("h");
+            for (int i = 0; i < 8; i++) out.append(String.format(java.util.Locale.ROOT, "%02x", digest[i]));
+            return out.toString();
+        } catch (Exception impossible) { throw new IllegalStateException(impossible); }
+    }
+    private JSONArray stored() {
+        JSONArray list;
+        try { list = new JSONArray(prefs.getString(HOSTS, "[]")); } catch (JSONException e) { list = new JSONArray(); }
+        // A phone paired before the list existed has its one computer only.
+        String relay = prefs.getString("relay", ""), pin = prefs.getString("pin", "");
+        if (list.length() == 0 && !relay.isEmpty() && !pin.isEmpty() && prefs.contains(SEALED)) {
+            try { list.put(new JSONObject().put("relay", relay).put("pin", pin)); } catch (JSONException ignored) {}
+        }
+        return list;
+    }
+    private JSONArray withHost(String relay, String pin) {
+        JSONArray list = stored(), next = new JSONArray();
+        JSONObject found = null;
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject item = list.optJSONObject(i);
+            if (item == null) continue;
+            if (relay.equals(item.optString("relay")) && pin.equals(item.optString("pin"))) found = item;
+            else next.put(item);
+        }
+        try {
+            if (found == null) found = new JSONObject().put("relay", relay).put("pin", pin);
+            JSONArray ordered = new JSONArray().put(found);
+            for (int i = 0; i < next.length(); i++) ordered.put(next.get(i));
+            return ordered;
+        } catch (JSONException e) { return list; }
+    }
+    // hosts lists the saved computers: each with relay, pin, id, name.
+    synchronized JSONArray hosts() {
+        JSONArray list = stored(), out = new JSONArray();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject item = list.optJSONObject(i);
+            if (item == null) continue;
+            String relay = item.optString("relay"), pin = item.optString("pin");
+            if (relay.isEmpty() || pin.isEmpty()) continue;
+            try {
+                if (!prefs.contains(entry(relay, pin)) && !(matches(relay, pin) && prefs.contains(SEALED))) continue;
+                String name = item.optString("custom", "");
+                if (name.isEmpty()) name = item.optString("name", "");
+                out.put(new JSONObject().put("relay", relay).put("pin", pin).put("id", id(relay, pin)).put("name", name)
+                    .put("custom", !item.optString("custom", "").isEmpty()));
+            } catch (Exception ignored) {}
+        }
+        return out;
+    }
+    // name records a computer's name: the one its Cage reports, or (custom)
+    // the one the user gave it, which wins; an empty custom name clears it.
+    synchronized void name(String relay, String pin, String name, boolean custom) throws Exception {
+        JSONArray list = stored();
+        boolean changed = false;
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject item = list.optJSONObject(i);
+            if (item == null || !relay.equals(item.optString("relay")) || !pin.equals(item.optString("pin"))) continue;
+            String key = custom ? "custom" : "name";
+            if (!name.equals(item.optString(key, ""))) { item.put(key, name); changed = true; }
+        }
+        if (changed && !prefs.edit().putString(HOSTS, list.toString()).commit()) throw new IOException("无法保存电脑名称。");
+    }
+    // forget removes one saved computer; the current one becomes none.
+    synchronized void forget(String relay, String pin) throws Exception {
+        JSONArray list = stored(), next = new JSONArray();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject item = list.optJSONObject(i);
+            if (item != null && !(relay.equals(item.optString("relay")) && pin.equals(item.optString("pin")))) next.put(item);
+        }
+        SharedPreferences.Editor change = prefs.edit().remove(entry(relay, pin)).putString(HOSTS, next.toString());
+        if (matches(relay, pin)) change.remove(SEALED).remove("relay").remove("pin");
+        if (!change.commit()) throw new IOException("无法移除主机。");
+    }
     synchronized void forget() throws Exception {
         // Other computers share the encryption key. Forget only the selected host.
-        if (!prefs.edit().remove(entry(prefs.getString("relay", ""), prefs.getString("pin", "")))
-                .remove(SEALED).remove("relay").remove("pin").commit()) throw new IOException("无法移除主机。");
+        forget(prefs.getString("relay", ""), prefs.getString("pin", ""));
     }
 }

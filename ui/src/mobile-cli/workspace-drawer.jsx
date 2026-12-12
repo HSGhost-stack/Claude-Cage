@@ -4,6 +4,7 @@ import { Folder, FolderOpen, Globe2, LoaderCircle, LogOut, Monitor, Plus, Settin
 import { InlineSelect } from "./inline-select";
 import { SessionRow, sortSessions } from "./session-row";
 import { AgentTerminalRows, ClaudeGroupTitle, agentTreeTitle } from "./agent-terminal.jsx";
+import { DeviceHeading, InterfaceNotice } from "./device-switcher.jsx";
 
 export const workspaceTools = [
   {id:"browser", name:mobileText("浏览器"), icon:Globe2},
@@ -67,7 +68,8 @@ export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, 
 
 function WorkspaceSidebarBody({active, name, onTool, onExit, onSettings, nativePhone, children}) {
   return <>
-    <header className="drawer-heading"><Monitor size={18} /><h2>{name || mobileText("远程工作台")}</h2></header>
+    <DeviceHeading name={name} />
+    <InterfaceNotice />
     <div className="drawer-content">
       <nav className="workspace-tools" aria-label={mobileText("远程工具")}>{workspaceTools.map(({id, name:toolName, icon:Icon}) =>
         <button key={id} type="button" className="tool-link" aria-current={id === active ? "page" : undefined} onClick={() => onTool(id)}>

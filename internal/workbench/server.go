@@ -759,7 +759,8 @@ func (s *Server) handler() http.Handler {
 		bootstrapRoute := r.URL.Path == "/api/session" || r.URL.Path == "/api/launch" || r.URL.Path == "/api/handoff" || r.URL.Path == "/api/remote/manifest"
 		trustedDesktop := s.hasTrustedView(r)
 		phoneRoom := s.pairedPhoneRoom(r)
-		if strings.HasPrefix(r.URL.Path, "/api/") && !accountRoute && !bootstrapRoute && !strings.HasPrefix(r.URL.Path, "/api/diagnostics") && !(r.Method == "GET" && r.URL.Path == "/api/appearance") {
+		phoneInterface := phoneRoom != nil && r.Method == "GET" && phoneUIRoute(r.URL.Path)
+		if strings.HasPrefix(r.URL.Path, "/api/") && !accountRoute && !bootstrapRoute && !phoneInterface && !strings.HasPrefix(r.URL.Path, "/api/diagnostics") && !(r.Method == "GET" && r.URL.Path == "/api/appearance") {
 			epoch, access := s.account.accessStateFor(trustedDesktop, phoneRoom != nil)
 			if access != accountAccessGranted {
 				if access == accountAccessDesktopOnly {

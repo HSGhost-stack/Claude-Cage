@@ -34,6 +34,18 @@ type Browser struct {
 	cookie    string
 	root      *os.Root
 	api       http.Handler
+	// uiSource and uiReason say whether the page is the computer's
+	// interface or the app's own, and why the app's (UISource*, UIReason*).
+	uiSource string
+	uiReason string
+}
+
+// SetInterface records which interface this browser serves, for the page
+// to read from /link-shell.json.
+func (b *Browser) SetInterface(source, reason string) {
+	b.mu.Lock()
+	b.uiSource, b.uiReason = source, reason
+	b.mu.Unlock()
 }
 
 func randomToken() string {
@@ -64,7 +76,7 @@ func NewBrowser(origin, directory string, client OperationClient) (browser *Brow
 		return nil, "", errors.New("build directory must contain mobile.html")
 	}
 	token := randomToken()
-	b := &Browser{origin: u, root: root, api: operations(client.Do), launch: sha256.Sum256([]byte(token)), launchTTL: time.Now().Add(2 * time.Minute), cookie: randomToken()}
+	b := &Browser{origin: u, root: root, api: operations(client.Do, false), launch: sha256.Sum256([]byte(token)), launchTTL: time.Now().Add(2 * time.Minute), cookie: randomToken()}
 	return b, origin + "/link-bootstrap#" + token, nil
 }
 
@@ -127,6 +139,17 @@ func (b *Browser) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		b.api.ServeHTTP(w, r)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/link-shell.json" && r.URL.RawQuery == "" {
+		b.mu.Lock()
+		source, reason := b.uiSource, b.uiReason
+		b.mu.Unlock()
+		if source == "" {
+			source = UISourceBundled
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"ui": source, "reason": reason})
 		return
 	}
 	if r.Method != http.MethodGet {
