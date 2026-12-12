@@ -225,9 +225,13 @@ function readDesktopQuality() {
   }
 }
 
-export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initialURL, controls, addressSlot}) {
+// With tool "desktop", app (an agent id such as "codex") and optionally
+// account show that agent's desktop application instead of Claude Desktop;
+// appTitle names it (for example "Codex").
+export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initialURL, controls, addressSlot, app = "", account = "", appTitle = ""}) {
   const desktop = tool === "desktop";
-  const name = desktop ? "Claude Desktop" : tool === "claude" ? "Claude.ai" : mobileText("远程浏览器");
+  const otherApp = desktop && !!app;
+  const name = desktop ? appTitle || (otherApp ? mobileText("桌面程序") : "Claude Desktop") : tool === "claude" ? "Claude.ai" : mobileText("远程浏览器");
   const [reading, setReading] = useState(false);
   const [desktopQuality, setDesktopQuality] = useState(readDesktopQuality);
   const desktopQualityRef = useRef(desktopQuality);
@@ -261,7 +265,7 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
     const session = connectDisplay(stage.current, next => {
       if (!next.frame) {gesture.current = null; setKeyboard(""); setFavorites(false); setHistoryOpen(false);}
       setState(next);
-    }, id, start, tool, initialURL, desktop ? { quality: desktopQualityRef.current } : undefined);
+    }, id, start, tool, initialURL, desktop ? { quality: desktopQualityRef.current, app, account, title: name } : undefined);
     controls.current = session;
     const visibility = () => {
       gesture.current = null; setKeyboard("");
@@ -284,7 +288,7 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
       session.close();
       controls.current = null;
     };
-  }, [id, start, tool, initialURL, preview, controls]);
+  }, [id, start, tool, initialURL, preview, controls, app, account]);
 
   const startPhotoBatch = async items => {
     if (!items.length) return;
@@ -390,7 +394,7 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
                 else controls.current.refresh();
               }}>{state.reopen ? mobileText("重新打开") : mobileText("重新读取画面")}</button></> :
               <><LoaderCircle className="spin" aria-hidden="true" /><p>{state.waiting
-                ? desktop ? mobileText("正在启动远程 Claude Desktop…") : mobileText("正在启动远程浏览器…")
+                ? otherApp ? mobileText("正在连接远程{0}…", name) : desktop ? mobileText("正在启动远程 Claude Desktop…") : mobileText("正在启动远程浏览器…")
                 : mobileText("正在读取远程画面…")}</p></>}
         </div>}
     </div>
@@ -467,6 +471,6 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
       <Tool label={mobileText("输入文字")} icon={Keyboard} disabled={!focus || state.busy || overlayOpen}
         onClick={() => flushSync(() => setKeyboard(focus))} />
     </nav>}
-    {desktop && frame?.login_supported === false && <p className="remote-home-note" role="status">{mobileText("需要登录时，请在电脑的 Cage 中完成 Claude Desktop 登录，手机会继续使用同一登录状态。")}</p>}
+    {desktop && !otherApp && frame?.login_supported === false && <p className="remote-home-note" role="status">{mobileText("需要登录时，请在电脑的 Cage 中完成 Claude Desktop 登录，手机会继续使用同一登录状态。")}</p>}
   </section>;
 }

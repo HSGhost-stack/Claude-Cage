@@ -75,10 +75,15 @@ export function framePoint(rect, frame, x, y) {
 
 // Only frame reads repeat. One input or resize is followed by a fresh frame
 // before the next input is accepted. A failed write is never replayed.
+// options.app / options.account (desktop only) pick the agent's desktop
+// application whose window the computer shows instead of Claude Desktop;
+// options.title names it in messages.
 export function connectDisplay(stage, update, id, start, tool, initialURL, options = {}) {
   const desktop = tool === "desktop";
   const request = desktop ? desktopRequest : browserRequest;
-  const toolName = desktop ? "Claude Desktop" : mobileText("远程浏览器");
+  const app = desktop && typeof options?.app === "string" ? options.app : "";
+  const account = app && typeof options?.account === "string" ? options.account : "";
+  const toolName = desktop ? (typeof options?.title === "string" && options.title) || "Claude Desktop" : mobileText("远程浏览器");
   let waitingSince = 0, homeNotice = "";
   const base = "/" + id;
   let alive = true, visible = true, opened = false, opening = true, writing = false;
@@ -296,6 +301,8 @@ export function connectDisplay(stage, update, id, start, tool, initialURL, optio
       const body = {id, ...viewportSize(stage)};
       if (tool === "browser" && initialURL) body.url = initialURL;
       if (tool === "claude") body.url = "https://claude.ai/";
+      if (app) body.app = app;
+      if (account) body.account = account;
       const result = await request("/open", {body});
       if (result?.id !== id) throw new Error(mobileText("主机未确认这次画面连接。"));
       if (tool === "browser" && typeof result.home_notice === "string") homeNotice = result.home_notice;

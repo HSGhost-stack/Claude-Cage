@@ -121,6 +121,11 @@ func (s *Server) serveMobileDesktopUpload(w http.ResponseWriter, r *http.Request
 		http.Error(w, "Claude Desktop 会话已结束，请重新打开", http.StatusGone)
 		return
 	}
+	if b.app.instance != "" {
+		// The photo transfer reaches Claude Desktop's file broker only.
+		http.Error(w, "图片暂时只能添加到 Claude Desktop", http.StatusConflict)
+		return
+	}
 	if !s.phoneSurfaceNetwork(r.Context()) {
 		s.retirePhoneSurfaceState(state, phoneDesktop, b)
 		http.Error(w, "请在电脑启动 Cage，并确保网络检查已放行。", http.StatusConflict)

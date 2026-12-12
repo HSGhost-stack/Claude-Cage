@@ -1,0 +1,244 @@
+"""Offline checks for the phone view of a plugin desktop application (Codex, Antigravity...).
+
+Run from this folder: python3 -m unittest test_app_view
+"""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import Mock, patch
+
+import control
+
+INSTANCE = '0123456789abcdef01234567'
+
+
+def load_view_module():
+    pil = types.ModuleType('PIL')
+    pil.Image = types.SimpleNamespace(Resampling=types.SimpleNamespace(LANCZOS=1))
+    xlib = types.ModuleType('Xlib')
+    xlib.X = types.SimpleNamespace(AnyPropertyType=0, IsViewable=2, ZPixmap=2, KeyPress=2, KeyRelease=3,
+                                   ButtonPress=4, ButtonRelease=5, MotionNotify=6)
+    xlib.XK = types.SimpleNamespace(string_to_keysym=lambda name: 1)
+    xlib.Xutil = types.SimpleNamespace(PMinSize=1)
+    xlib.display = types.SimpleNamespace(Display=Mock)
+    xlib.error = types.SimpleNamespace(XError=Exception)
+    xlib_ext = types.ModuleType('Xlib.ext')
+    xlib_ext.composite = types.SimpleNamespace(RedirectAutomatic=0)
+    xlib_ext.xtest = types.SimpleNamespace(fake_input=Mock())
+    path = Path(__file__).resolve().with_name('view.py')
+    spec = importlib.util.spec_from_file_location('phone_desktop_app_view_test', path)
+    module = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, {'PIL': pil, 'Xlib': xlib, 'Xlib.ext': xlib_ext}):
+        spec.loader.exec_module(module)
+    return module
+
+
+class AppViewTests(unittest.TestCase):
+    def setUp(self):
+        self.view = load_view_module()
+
+    def test_without_app_the_view_keeps_claude_desktop_paths(self):
+        with patch.dict(os.environ, {'PHONE_APP': ''}):
+            self.assertEqual(self.view.app_instance(), '')
+            self.assertEqual(self.view.session_dir(), Path('/run/desktop-session'))
+            self.assertEqual(self.view.input_socket(), Path.home() / '.cache/input-method/input.sock')
+
+    def test_app_uses_its_own_runtime_and_input_method(self):
+        with patch.dict(os.environ, {'PHONE_APP': INSTANCE}):
+            self.assertEqual(self.view.session_dir(), Path('/run/desktop-' + INSTANCE))
+            self.assertEqual(self.view.input_socket(),
+                             Path.home() / '.local/share/desktop-apps' / INSTANCE / 'input/.cache/input-method/input.sock')
+
+    def test_invalid_app_instance_is_refused(self):
+        for value in ('../desktop-session', 'ABCDEF0123456789abcdef01', INSTANCE + '0'):
+            with patch.dict(os.environ, {'PHONE_APP': value}), self.assertRaises(self.view.Failure) as caught:
+                self.view.session_dir()
+            self.assertEqual(caught.exception.status, 400)
+
+    def test_app_process_matches_only_the_application_service(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc = Path(root)
+            (proc / '41').mkdir()
+            (proc / '41' / 'cgroup').write_text(f'0::/system.slice/desktop-{INSTANCE}.service\n')
+            (proc / '42').mkdir()
+            (proc / '42' / 'cgroup').write_text('0::/system.slice/desktop-session.service\n')
+            (proc / '43').mkdir()
+            # A unit whose name only starts with the instance is another unit.
+            (proc / '43' / 'cgroup').write_text(f'0::/system.slice/desktop-{INSTANCE}.service-x/app\n')
+            (proc / '44').mkdir()
+            (proc / '44' / 'cgroup').write_text(f'0::/system.slice/desktop-{INSTANCE}.service/app.scope\n')
+            self.assertTrue(self.view.app_process(41, INSTANCE, proc))
+            self.assertFalse(self.view.app_process(42, INSTANCE, proc))
+            self.assertFalse(self.view.app_process(43, INSTANCE, proc))
+            self.assertTrue(self.view.app_process(44, INSTANCE, proc))
+            self.assertFalse(self.view.app_process(45, INSTANCE, proc))
+
+    def make_view(self, app):
+        view = self.view.View.__new__(self.view.View)
+        view.app = app
+        view.conn = Mock()
+        view.values = lambda win, name: [os.getpid()]
+        return view
+
+    def window(self, wm_class):
+        win = Mock()
+        win.get_attributes.return_value = types.SimpleNamespace(map_state=2)
+        win.get_wm_class.return_value = wm_class
+        return win
+
+    def test_app_role_follows_the_service_not_the_window_class(self):
+        view = self.make_view(INSTANCE)
+        with patch.object(self.view, 'app_process', return_value=True) as inside:
+            self.assertEqual(view.role(self.window(('codex', 'Codex'))), 'desktop')
+            inside.assert_called_once_with(os.getpid(), INSTANCE)
+        with patch.object(self.view, 'app_process', return_value=False):
+            # A Claude window on the application's display is still refused.
+            self.assertEqual(view.role(self.window(('claude', 'Claude'))), '')
+
+    def test_claude_view_still_requires_the_claude_executable(self):
+        view = self.make_view('')
+        with patch.object(self.view, 'app_process', return_value=True) as inside:
+            self.assertEqual(view.role(self.window(('claude', 'Claude'))), '')
+            inside.assert_not_called()
+
+    def test_layout_names_the_held_application(self):
+        # The computer's resize script looks for the instance in this record.
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            view = self.make_view(INSTANCE)
+            view.root = Mock()
+            view.root.get_geometry.return_value = types.SimpleNamespace(width=2000, height=1400)
+            view.values = lambda win, name: []
+            view.pixels, view.size, view.scale, view.requested_scale, view.dynamic_scale = None, (390, 640), 2, 2, False
+            with patch.object(self.view, 'layout_file', root / 'layout.json'), \
+                    patch.object(self.view, 'session_dir', return_value=root), \
+                    patch.object(self.view, 'display_size') as resized:
+                view.fit_display()
+            layout = json.loads((root / 'layout.json').read_text())
+            self.assertEqual(layout['app'], INSTANCE)
+            self.assertEqual((layout['width'], layout['height']), (2000, 1400))
+            resized.assert_called_once_with(780, 1280)
+            self.assertIn('"app": "' + INSTANCE + '"', (root / 'layout.json').read_text())
+
+
+class AppControlTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        self.sessions = Path(self.root.name)
+        patcher = patch.object(control, 'SESSIONS', self.sessions)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.record = self.sessions / 'owner'
+        self.calls = []
+        self.states = {}
+
+    def command(self, *args, timeout=10):
+        self.calls.append(args)
+        if args[:2] == ('systemctl', 'show'):
+            unit, prop = args[2], args[4]
+            if prop == 'MainPID':
+                return b'4242\n'
+            return self.states.get(unit, b'inactive') + b'\n'
+        return b''
+
+    def app_runtime(self, display='12'):
+        runtime = self.sessions / ('desktop-' + INSTANCE)
+        runtime.mkdir()
+        (runtime / 'keyring-ready').touch()
+        (runtime / 'display').write_text(display + '\n')
+        return runtime
+
+    def launch(self, request, links=None):
+        links = links or {'/proc/4242/ns/net': 'net:[1]', '/proc/1/ns/net': 'net:[1]'}
+        user = types.SimpleNamespace(pw_dir='/home/cage', pw_name='cage', pw_gid=1000)
+        with patch.object(control, 'command', self.command), patch.object(control.pwd, 'getpwnam', return_value=user), \
+                patch.object(control.os, 'readlink', side_effect=lambda path: links[path]):
+            control.launch(request, self.record)
+        return [call for call in self.calls if call[0] == 'systemd-run']
+
+    def request(self, **extra):
+        return {'id': '01234567-89ab-cdef-0123-456789abcdef', 'width': 390, 'height': 640, **extra}
+
+    def test_app_field_is_validated(self):
+        self.assertEqual(control.app_instance({}), '')
+        self.assertEqual(control.app_instance({'app': ''}), '')
+        self.assertEqual(control.app_instance({'app': INSTANCE}), INSTANCE)
+        for value in ('desktop-session', INSTANCE.upper(), 12, ['x']):
+            with self.assertRaises(control.Failure) as caught:
+                control.app_instance({'app': value})
+            self.assertEqual(caught.exception.status, 400)
+
+    def test_app_that_is_not_running_is_a_precondition_failure(self):
+        self.app_runtime()
+        with self.assertRaises(control.Failure) as caught:
+            self.launch(self.request(app=INSTANCE))
+        self.assertEqual(caught.exception.status, 412)
+        self.assertFalse(self.record.exists())
+
+    def test_app_without_display_record_is_not_ready(self):
+        runtime = self.app_runtime(display='x')
+        self.states['desktop-' + INSTANCE + '.service'] = b'active'
+        with self.assertRaises(control.Failure) as caught:
+            self.launch(self.request(app=INSTANCE))
+        self.assertEqual(caught.exception.status, 412)
+        (runtime / 'keyring-ready').unlink()
+        (runtime / 'display').write_text('12\n')
+        with self.assertRaises(control.Failure):
+            self.launch(self.request(app=INSTANCE))
+
+    def test_app_view_binds_to_the_application_display(self):
+        runtime = self.app_runtime()
+        self.states['desktop-' + INSTANCE + '.service'] = b'active'
+        runs = self.launch(self.request(app=INSTANCE))
+        self.assertEqual(len(runs), 1)
+        args = runs[0]
+        self.assertIn('--property=BindsTo=desktop-' + INSTANCE + '.service', args)
+        self.assertIn('--property=ReadWritePaths=' + str(runtime), args)
+        self.assertIn('--setenv=PHONE_APP=' + INSTANCE, args)
+        self.assertIn('--setenv=PHONE_DISPLAY=12', args)
+        self.assertFalse(any('NetworkNamespacePath' in arg for arg in args))
+        self.assertFalse(any('desktop-session' in arg for arg in args))
+        self.assertEqual(json.loads(self.record.read_text()),
+                         {'id': self.request()['id'], 'mode': 'shared', 'app': INSTANCE})
+
+    def test_app_with_its_own_network_is_joined(self):
+        self.app_runtime()
+        self.states['desktop-' + INSTANCE + '.service'] = b'active'
+        runs = self.launch(self.request(app=INSTANCE), {'/proc/4242/ns/net': 'net:[2]', '/proc/1/ns/net': 'net:[1]'})
+        self.assertIn('--property=NetworkNamespacePath=/proc/4242/ns/net', runs[0])
+
+    def test_switching_from_claude_desktop_relaunches_the_view(self):
+        self.app_runtime()
+        self.states['desktop-' + INSTANCE + '.service'] = b'active'
+        self.states[control.UNIT] = b'active'
+        self.record.write_text(json.dumps({'id': self.request()['id'], 'mode': 'shared'}))
+        runs = self.launch(self.request(app=INSTANCE))
+        self.assertEqual(len(runs), 1)
+        self.assertIn(('systemctl', 'stop', control.UNIT), self.calls)
+        # The same application again keeps the running view.
+        self.calls.clear()
+        self.assertEqual(self.launch(self.request(app=INSTANCE)), [])
+
+    def test_claude_desktop_request_is_unchanged(self):
+        runtime = self.sessions / 'desktop-session'
+        runtime.mkdir()
+        (runtime / 'keyring-ready').touch()
+        self.states['desktop-session.service'] = b'active'
+        with patch.object(control, 'Path', side_effect=lambda value: Path(value) if value != '/usr/bin/claude-desktop'
+                          else types.SimpleNamespace(is_file=lambda: True)):
+            runs = self.launch(self.request())
+        args = runs[0]
+        self.assertIn('--property=BindsTo=desktop-session.service', args)
+        self.assertIn('--property=ReadWritePaths=' + str(runtime), args)
+        self.assertFalse(any('PHONE_APP' in arg or 'PHONE_DISPLAY' in arg for arg in args))
+        self.assertEqual(json.loads(self.record.read_text()), {'id': self.request()['id'], 'mode': 'shared'})
+
+
+if __name__ == '__main__':
+    unittest.main()

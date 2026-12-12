@@ -508,7 +508,7 @@ func (s *Server) serveDesktopApp(w http.ResponseWriter, r *http.Request, target 
 		// The application's unit has the runtime directory and display record
 		// of a Desktop instance. It shares the environment's namespaces, so
 		// entering those of its main process changes nothing.
-		output, err := s.guestQuick(ctx, accountDesktopResizeScript(target.id, size.Width, size.Height, scale))
+		output, err := s.guestQuick(ctx, desktopAppResizeScript(target.id, size.Width, size.Height, scale))
 		if err != nil {
 			http.Error(w, "应用画面尺寸未能调整", 502)
 			return

@@ -48,7 +48,14 @@ function route() {
   return {tool, displayID, project: typeof value?.project === "string" ? value.project : "", session: typeof value?.session === "string" ? value.session : "",
     terminal: tool === "code" && typeof value?.terminal === "string" && terminalID.test(value.terminal) ? value.terminal : "",
     conversation: tool === "code" && validTarget(value?.conversation) ? { agent: value.conversation.agent, account: value.conversation.account, id: value.conversation.id } : null,
-    view: pluginPage};
+    view: pluginPage, desktopApp: tool === "desktop" && displayID ? desktopAppOf(value?.desktopApp) : null};
+}
+// desktopAppOf keeps a remembered desktop program of another agent, the
+// window "continue in the desktop version" shows; null is Claude Desktop.
+function desktopAppOf(value) {
+  if (!value || typeof value.app !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(value.app) || value.app === "claude") return null;
+  const account = typeof value.account === "string" && /^[0-9a-f]{24}$/.test(value.account) ? value.account : "";
+  return { app: value.app, account, title: typeof value.title === "string" ? value.title.slice(0, 80) : "" };
 }
 function saveRoute(next, push) {
   history[push ? "pushState" : "replaceState"]({ ...history.state, cageCLI: next }, "");
@@ -344,11 +351,19 @@ function App() {
     if (tool !== current.tool || !push) {
       const id = crypto.randomUUID();
       openBrowserRequest.current = {id, url};
-      const next = {...current, tool, displayID:id};
+      const next = {...current, tool, displayID:id, desktopApp:null};
       pageGeneration.current++;
       saveRoute(next, push); setCurrent(next);
     }
     setDrawer(false);
+  };
+  // A desktop program of another agent, on its account's window.
+  const openDesktopApp = (app, account, title, push = true) => {
+    const id = crypto.randomUUID();
+    openBrowserRequest.current = {id, url: ""};
+    const next = {...current, tool: "desktop", displayID: id, desktopApp: desktopAppOf({app, account, title})};
+    pageGeneration.current++;
+    saveRoute(next, push); setCurrent(next); setDrawer(false);
   };
   const leaveDisplay = () => {
     browserControls.current?.close();
@@ -388,7 +403,7 @@ function App() {
     return () => window.removeEventListener("cage-open-archives", openArchives);
   }, [current.project]);
   const sidebarProps = {
-    active: current.tool === "view" ? "view:" + current.view : current.tool,
+    active: current.tool === "view" ? "view:" + current.view : current.desktopApp ? "" : current.tool,
     pluginPages, onPluginPage: openPluginPage,
     name: catalog?.host || devices.devices.find(d => d.id === devices.current)?.name,
     onTool: selectTool,
@@ -437,9 +452,12 @@ function App() {
                 : <><h1>{mobileText("设置")}</h1><button className="action secondary" onClick={() => settingsPage("archived")}><Archive size={18} />{mobileText("已归档会话")}</button></>}
             </section>
           : current.displayID
-            ? <RemoteDisplay controls={browserControls} key={current.displayID} id={current.displayID} tool={current.tool} addressSlot={addressSlot}
+            ? <RemoteDisplay controls={browserControls} key={current.displayID + (current.desktopApp?.app || "")} id={current.displayID} tool={current.tool} addressSlot={addressSlot}
+              app={current.desktopApp?.app || ""} account={current.desktopApp?.account || ""} appTitle={current.desktopApp?.title || ""}
               start={openBrowserRequest.current?.id === current.displayID} initialURL={openBrowserRequest.current?.url || ""} visible={visible}
-              onBack={leaveDisplay} onReopen={() => selectTool(current.tool, false, openBrowserRequest.current?.url)} />
+              onBack={leaveDisplay} onReopen={() => current.desktopApp
+                ? openDesktopApp(current.desktopApp.app, current.desktopApp.account, current.desktopApp.title, false)
+                : selectTool(current.tool, false, openBrowserRequest.current?.url)} />
           : current.tool === "view"
             ? <section className="plugin-page" aria-label={mobileText("插件页面")}>{(() => {
               const view = catalog.views?.find(entry => viewKey(entry) === current.view);
@@ -450,7 +468,9 @@ function App() {
             ? <AgentConversation key={conversationKey(current.conversation)} target={current.conversation} ready={catalog.ready} visible={visible}
               agent={catalog.conversationAgents?.find(agent => agent.id === current.conversation.agent)} headerSlot={phoneWorkspace ? headerSlot : null}
               onDenied={restricted} onMissing={leaveConversation} onOpenWeb={url => selectTool("browser", true, url)}
-              onTerminal={view => continueInTerminal(current.conversation, view)} onDesktop={() => selectTool("desktop")}
+              onTerminal={view => continueInTerminal(current.conversation, view)}
+              onDesktop={() => openDesktopApp(current.conversation.agent, current.conversation.account === "default" ? "" : current.conversation.account,
+                catalog.conversationAgents?.find(agent => agent.id === current.conversation.agent)?.title || "")}
               actions={<QuickActions compact views={catalog.views} workspace={project?.path} onNotify={phoneDialogs.notify} onConfirm={phoneDialogs.confirm} onDenied={restricted} />} />
           : current.tool === "code" && current.terminal
             ? <AgentTerminal key={current.terminal} id={current.terminal} visible={visible} onDenied={restricted} onMissing={leaveTerminal} onClosed={leaveTerminal}

@@ -14,6 +14,8 @@ import sys
 STATE = Path('/run/phone-desktop-owner')
 RUNTIME = Path('/run/phone-desktop')
 TOOLS = '/usr/local/lib/phone-desktop'
+# Where desktop sessions keep their runtime directories.
+SESSIONS = Path('/run')
 UNIT = 'phone-desktop.service'
 
 
@@ -39,8 +41,48 @@ def stop():
         command('systemctl', 'reset-failed', UNIT)
 
 
+def app_instance(request):
+    """The plugin desktop application the phone asked for, or '' for Claude Desktop."""
+    value = request.get('app', '')
+    if value in ('', None):
+        return ''
+    if not isinstance(value, str) or not re.fullmatch('[0-9a-f]{24}', value):
+        raise Failure(400)
+    return value
+
+
+def app_display(instance):
+    """Unit, runtime directory, X display and extra unit properties of a
+    running plugin application. Status 412 means it is not running."""
+    unit, runtime = 'desktop-' + instance + '.service', SESSIONS / ('desktop-' + instance)
+    if command('systemctl', 'show', unit, '-p', 'ActiveState', '--value').strip() != b'active':
+        raise Failure(412)
+    if not (runtime / 'keyring-ready').exists():
+        raise Failure(412)
+    try:
+        number = (runtime / 'display').read_text().strip()
+    except OSError:
+        raise Failure(412)
+    if not re.fullmatch('[0-9]{1,4}', number):
+        raise Failure(412)
+    props = []
+    # An account with an egress node runs in a network of its own; its X
+    # server's abstract socket is there, so the view joins that network.
+    pid = command('systemctl', 'show', unit, '-p', 'MainPID', '--value').strip()
+    if not pid.isdigit() or int(pid) <= 1:
+        raise Failure(412)
+    namespace = '/proc/' + pid.decode() + '/ns/net'
+    try:
+        if os.readlink(namespace) != os.readlink('/proc/1/ns/net'):
+            props.append('NetworkNamespacePath=' + namespace)
+    except OSError:
+        raise Failure(412)
+    return unit, runtime, number, props
+
+
 def launch(request, record):
-    if not Path('/usr/bin/claude-desktop').is_file():
+    instance = app_instance(request)
+    if not instance and not Path('/usr/bin/claude-desktop').is_file():
         raise Failure(501)
     ident = request['id']
     w, h = request['width'], request['height']
@@ -52,10 +94,19 @@ def launch(request, record):
         raise Failure(400)
     if type(w) is not int or type(h) is not int or not (240 <= w <= 1440 and 160 <= h <= 1600):
         raise Failure(400)
-    desktop = command('systemctl', 'show', 'desktop-session.service', '-p', 'ActiveState', '--value').strip()
-    if desktop != b'active' or not Path('/run/desktop-session/keyring-ready').exists():
-        raise Failure(412)
+    env, props = [], []
+    if instance:
+        unit, runtime, number, props = app_display(instance)
+        env = [('PHONE_APP', instance), ('PHONE_DISPLAY', number)]
+    else:
+        unit, runtime = 'desktop-session.service', SESSIONS / 'desktop-session'
+        desktop = command('systemctl', 'show', unit, '-p', 'ActiveState', '--value').strip()
+        if desktop != b'active' or not (runtime / 'keyring-ready').exists():
+            raise Failure(412)
     owner = {'id': ident, 'mode': 'shared'}
+    if instance:
+        # Another application, or Claude Desktop, needs a view of its own.
+        owner['app'] = instance
     state = unit_state()
     if record.exists() and json.loads(record.read_bytes()) == owner and state in (b'active', b'activating'):
         return
@@ -67,13 +118,13 @@ def launch(request, record):
     for prop in ['RuntimeDirectory=phone-desktop',
                  'RuntimeDirectoryMode=0700', 'UMask=0077', 'KillMode=control-group', 'TimeoutStopSec=8',
                  'ProtectSystem=strict', 'ProtectHome=read-only',
-                 'ReadWritePaths=/run/desktop-session',
+                 'ReadWritePaths=' + str(runtime),
                  'ExecStopPost=' + TOOLS + '/session.sh --restore',
-                 'BindsTo=desktop-session.service', 'After=desktop-session.service',
-                 'StandardOutput=null', 'StandardError=null']:
+                 'BindsTo=' + unit, 'After=' + unit,
+                 'StandardOutput=null', 'StandardError=null', *props]:
         args.append('--property=' + prop)
     for name, value in [('HOME', user.pw_dir), ('PHONE_ID', ident), ('PHONE_WIDTH', w), ('PHONE_HEIGHT', h),
-                        ('PHONE_PIXEL_RATIO', pixel_ratio), ('PHONE_QUALITY', quality)]:
+                        ('PHONE_PIXEL_RATIO', pixel_ratio), ('PHONE_QUALITY', quality), *env]:
         args.append('--setenv=' + name + '=' + str(value))
     command(*args, TOOLS + '/session.sh')
     temporary = record.with_suffix('.new')
@@ -99,7 +150,10 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         if req['op'] == 'open':
             launch(req, record)
-            return {'id': req['id']}
+            # Naming the application tells the host this helper attached to
+            # it; an earlier helper ignores the field and opens Claude Desktop.
+            instance = app_instance(req)
+            return {'id': req['id'], 'app': instance} if instance else {'id': req['id']}
         owner = json.loads(record.read_bytes()) if record.exists() else {}
         if owner.get('id') != req['id'] or owner.get('mode') != 'shared':
             raise Failure(410)

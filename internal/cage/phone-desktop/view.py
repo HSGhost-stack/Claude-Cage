@@ -1,5 +1,10 @@
 #!/usr/bin/python3
-"""Window-only capture and shared input for the existing Claude Desktop."""
+"""Window-only capture and shared input for the existing Claude Desktop.
+
+With PHONE_APP set to a plugin desktop application's instance, the same view
+serves that application's own display instead (/run/desktop-<instance>), and
+only windows of processes inside the application's service are shown.
+"""
 import base64
 import fcntl
 import hashlib
@@ -33,8 +38,41 @@ def run(*args):
 layout_file = Path('/run/phone-desktop/layout.json')
 
 
+def app_instance():
+    """The plugin application this view serves, or '' for Claude Desktop."""
+    value = os.environ.get('PHONE_APP', '')
+    if value and not (len(value) == 24 and all(c in '0123456789abcdef' for c in value)):
+        raise Failure(400)
+    return value
+
+
+def session_dir():
+    """Runtime directory of the display: its density, settings and locks."""
+    instance = app_instance()
+    return Path('/run/desktop-' + instance) if instance else Path('/run/desktop-session')
+
+
+def input_socket():
+    # A plugin application's input method keeps its sockets under a home of
+    # the instance's own (linux-app-desktop.sh); Claude Desktop's under the user's.
+    instance = app_instance()
+    if instance:
+        return Path.home() / '.local/share/desktop-apps' / instance / 'input/.cache/input-method/input.sock'
+    return Path.home() / '.cache/input-method/input.sock'
+
+
+def app_process(pid, instance, proc=Path('/proc')):
+    """Whether pid runs inside the application's own service."""
+    try:
+        groups = (proc / str(pid) / 'cgroup').read_text()
+    except OSError:
+        return False
+    unit = 'desktop-' + instance + '.service'
+    return any(unit in line.split(':', 2)[-1].strip().split('/') for line in groups.splitlines())
+
+
 def display_scale():
-    path = Path('/run/desktop-session/display-scale')
+    path = session_dir() / 'display-scale'
     value = float(path.read_text()) if path.exists() else 2
     # A computer showing more of the application on a 1x screen goes below 1.
     if not math.isfinite(value) or not .75 <= value <= 8:
@@ -44,21 +82,21 @@ def display_scale():
 
 def set_display_scale(value):
     dpi = round(value * 96 * 1024)
-    config = Path('/run/desktop-session/xsettings.conf')
+    config = session_dir() / 'xsettings.conf'
     temporary = config.with_suffix('.new')
     # A session started by an earlier version has no list of its other settings.
-    fixed = Path('/run/desktop-session/xsettings.fixed')
+    fixed = session_dir() / 'xsettings.fixed'
     rest = fixed.read_text() if fixed.exists() else 'Gtk/DecorationLayout ":"\n'
     temporary.write_text(
         f'Xft/DPI {dpi}\nGdk/WindowScalingFactor 1\nGdk/UnscaledDPI {dpi}\n'
         'Xft/Antialias 1\nXft/Hinting 1\nXft/HintStyle "hintslight"\nXft/RGBA "none"\n' + rest
     )
     temporary.replace(config)
-    pid = int(Path('/run/desktop-session/xsettings.pid').read_text())
+    pid = int((session_dir() / 'xsettings.pid').read_text())
     if Path(f'/proc/{pid}/comm').read_text().strip() != 'xsettingsd':
         raise Failure(503)
     os.kill(pid, signal.SIGHUP)
-    Path('/run/desktop-session/display-scale').write_text(str(value) + '\n')
+    (session_dir() / 'display-scale').write_text(str(value) + '\n')
 
 
 QUALITY_MODES = ('standard', 'smooth')
@@ -115,15 +153,15 @@ def display_size(width, height):
 def restore_layout():
     if not layout_file.exists():
         return
-    with open('/run/desktop-session/resize.lock', 'a') as lock:
+    with open(session_dir() / 'resize.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         layout = json.loads(layout_file.read_text())
         # A computer that resized meanwhile left its latest size and density.
-        pending = Path('/run/desktop-session/desktop-size')
+        pending = session_dir() / 'desktop-size'
         latest = pending.read_text().split() if pending.exists() else []
         if len(latest) > 2:
             layout['scale'] = float(latest[2])
-        if 'scale' in layout and Path('/run/desktop-session/xsettings.pid').exists():
+        if 'scale' in layout and (session_dir() / 'xsettings.pid').exists():
             set_display_scale(layout['scale'])
         conn = display.Display()
         for wid, saved in layout['minimums'].items():
@@ -156,7 +194,7 @@ def fitted_window(size, window):
 def native_input(payload):
     with socket.socket(socket.AF_UNIX) as conn:
         conn.settimeout(2)
-        conn.connect(str(Path.home() / '.cache/input-method/input.sock'))
+        conn.connect(str(input_socket()))
         conn.sendall(json.dumps(payload).encode() + b'\n')
         return json.loads(conn.makefile('rb').readline(32769))
 
@@ -192,7 +230,8 @@ class View:
         self.size = None
         self.pixels = None
         self.scale = display_scale()
-        self.dynamic_scale = Path('/run/desktop-session/xsettings.pid').exists()
+        self.app = app_instance()
+        self.dynamic_scale = (session_dir() / 'xsettings.pid').exists()
         self.requested_scale = self.scale
         self.quality = normalize_quality(os.environ.get('PHONE_QUALITY', 'standard'))
         self.scale_ready = 0
@@ -213,7 +252,7 @@ class View:
         self.fit_display()
 
     def fit_display(self):
-        with open('/run/desktop-session/resize.lock', 'a') as lock:
+        with open(session_dir() / 'resize.lock', 'a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             geometry = self.root.get_geometry()
             current = (geometry.width, geometry.height)
@@ -234,7 +273,11 @@ class View:
                     if hints and hints.flags & Xutil.PMinSize:
                         minimums[str(win.id)] = {'width':hints.min_width, 'height':hints.min_height,
                                                 'pid':int(self.values(win, '_NET_WM_PID')[0])}
-                save_layout({'width':current[0], 'height':current[1], 'scale':self.scale, 'minimums':minimums})
+                layout = {'width':current[0], 'height':current[1], 'scale':self.scale, 'minimums':minimums}
+                if getattr(self, 'app', ''):
+                    # The computer's resize of this display waits for the phone (accountDesktopResizeScript).
+                    layout['app'] = self.app
+                save_layout(layout)
             scale = min(self.requested_scale, 8192 / max(self.size)) if self.dynamic_scale else self.scale
             if scale != self.scale:
                 set_display_scale(scale)
@@ -284,6 +327,10 @@ class View:
             exe = os.readlink(process / 'exe')
         except OSError:
             return ''
+        if getattr(self, 'app', ''):
+            # The display is the application's own; its windows are those of
+            # processes in its service, whatever the application calls itself.
+            return 'desktop' if app_process(int(pid[0]), self.app) else ''
         klass = {s.lower() for s in (win.get_wm_class() or ())}
         if klass & {'com.anthropic.claude','claude','claude-desktop'}:
             if exe == '/usr/lib/claude-desktop/claude-desktop':
@@ -361,7 +408,7 @@ class View:
                 'pixel_ratio':self.scale, 'requested_pixel_ratio':self.requested_scale,
                 'pixel_ratio_control':self.dynamic_scale, 'action_frame_control': True,
                 'frame_tag_control': True, 'quality_control': True, 'quality': quality_mode,
-                'window': role, 'title': 'Claude Desktop', 'shared': True}
+                'window': role, 'title': '' if getattr(self, 'app', '') else 'Claude Desktop', 'shared': True}
 
     def switch(self, role):
         for wid in reversed(self.values(self.root, '_NET_CLIENT_LIST_STACKING')):

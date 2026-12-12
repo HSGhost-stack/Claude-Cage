@@ -89,6 +89,8 @@ type phoneSurfaceSession struct {
 	openInput      phoneSurfaceInput
 	readyUntil     time.Time
 	uploads        map[string]*mobileDesktopUpload
+	// app is the application window a desktop session shows (mobile_desktop_apps.go).
+	app phoneDesktopApp
 }
 
 type phoneSurfaceInput struct {
@@ -110,9 +112,17 @@ type phoneSurfaceInput struct {
 	Focus       string   `json:"focus,omitempty"`
 	Text        string   `json:"text,omitempty"`
 	Key         string   `json:"key,omitempty"`
+	// App and Account: on a desktop open, the agent (and its account) whose
+	// desktop application the phone shows. The host sends the guest the
+	// application's instance in App and no Account.
+	App     string `json:"app,omitempty"`
+	Account string `json:"account,omitempty"`
 }
 
 func (in phoneSurfaceInput) valid(surface phoneSurface, op string) bool {
+	if (in.App != "" || in.Account != "") && (surface != phoneDesktop || op != "open" || !validPhoneDesktopApp(in.App, in.Account)) {
+		return false
+	}
 	if in.PixelRatio != 0 && (surface != phoneDesktop || in.PixelRatio < 1 || in.PixelRatio > 8 ||
 		(op != "open" && !(op == "action" && in.Type == "resize"))) {
 		return false
@@ -293,6 +303,17 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		http.Error(w, "操作参数或画面尺寸无效", 400)
 		return
 	}
+	var app phoneDesktopApp
+	if surface == phoneDesktop && op == "open" {
+		var status int
+		var message string
+		if app, status, message = s.resolvePhoneDesktopApp(input.App, input.Account); status != 0 {
+			http.Error(w, message, status)
+			return
+		}
+		// The guest is told the application's instance, not the agent or account.
+		input.App, input.Account = app.instance, ""
+	}
 	defaultHome := op == "open" && surface == phoneBrowser && input.URL == ""
 	if op == "open" && surface == phoneBrowser {
 		input.Profile = profile
@@ -311,7 +332,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		return
 	}
 	b := state.session
-	if b != nil && (b.ctx.Err() != nil || op == "open" && b.id != input.ID) {
+	if b != nil && (b.ctx.Err() != nil || op == "open" && (b.id != input.ID || b.app != app)) {
 		s.retirePhoneSurfaceState(state, surface, b)
 		b = nil
 	}
@@ -338,12 +359,13 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		s.mu.Lock()
 		token := s.credentials.Token
 		s.mu.Unlock()
-		b = &phoneSurfaceSession{id: input.ID, token: token, ctx: sessionCtx, cancel: cancel, stopEpoch: context.AfterFunc(epoch, cancel)}
+		b = &phoneSurfaceSession{id: input.ID, token: token, ctx: sessionCtx, cancel: cancel, stopEpoch: context.AfterFunc(epoch, cancel), app: app}
 		if surface == phoneDesktop {
 			b.readyUntil = time.Now().Add(90 * time.Second)
 		}
 		state.session = b
-		if surface == phoneDesktop {
+		// Only Claude Desktop hides its windows while nobody views them.
+		if surface == phoneDesktop && app.instance == "" {
 			release, err := s.acquireDesktopView()
 			if err != nil {
 				s.retirePhoneSurfaceState(state, surface, b)
@@ -353,6 +375,10 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 			b.releaseDisplay = release
 		}
 		context.AfterFunc(sessionCtx, func() { state.op.Lock(); defer state.op.Unlock(); s.retirePhoneSurfaceState(state, surface, b) })
+	}
+	label := surface.label()
+	if surface == phoneDesktop {
+		label = b.app.label()
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	stop := context.AfterFunc(b.ctx, cancel)
@@ -368,14 +394,24 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 			http.Error(w, "正在打开电脑上的 Claude Desktop", http.StatusTooEarly)
 			return
 		}
-		_, status, err := s.phoneSurfaceGuest(ctx, surface, b.token, "open", b.openInput)
+		reply, status, err := s.phoneSurfaceGuest(ctx, surface, b.token, "open", b.openInput)
+		if err == nil && status == http.StatusPreconditionFailed && b.app.instance != "" {
+			s.retirePhoneSurfaceState(state, surface, b)
+			phoneDesktopAppNotRunning(w, b.app)
+			return
+		}
 		if err != nil || status != 200 {
 			if err == nil && desktopPreparing(status) && time.Now().Before(b.readyUntil) {
-				http.Error(w, "正在打开 Claude Desktop", http.StatusTooEarly)
+				http.Error(w, "正在打开 "+label, http.StatusTooEarly)
 				return
 			}
 			s.retirePhoneSurfaceState(state, surface, b)
-			http.Error(w, "无法连接电脑上的 Claude Desktop，请重新打开", 502)
+			http.Error(w, "无法连接电脑上的 "+label+"，请重新打开", 502)
+			return
+		}
+		if !phoneDesktopAppConfirmed(reply, b.app) {
+			s.retirePhoneSurfaceState(state, surface, b)
+			phoneDesktopAppOutdated(w, b.app)
 			return
 		}
 		b.startJob, b.openInput = "", phoneSurfaceInput{}
@@ -398,6 +434,20 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 			s.retirePhoneSurfaceState(state, surface, b)
 		}
 		return
+	}
+	if surface == phoneDesktop && b.app.instance != "" && err == nil {
+		// A plugin application is not started from the phone: its window
+		// opens on the computer, where its sign-in and updates are.
+		if status == http.StatusPreconditionFailed {
+			s.retirePhoneSurfaceState(state, surface, b)
+			phoneDesktopAppNotRunning(w, b.app)
+			return
+		}
+		if op == "open" && status == 200 && !phoneDesktopAppConfirmed(out, b.app) {
+			s.retirePhoneSurfaceState(state, surface, b)
+			phoneDesktopAppOutdated(w, b.app)
+			return
+		}
 	}
 	if surface == phoneDesktop && op == "open" && err == nil && status == http.StatusPreconditionFailed {
 		// The phone view attaches to the default Desktop only. Without one a
@@ -428,7 +478,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 			return
 		}
 		if op == "frame" {
-			http.Error(w, "正在等待 Claude Desktop 窗口", http.StatusTooEarly)
+			http.Error(w, "正在等待 "+label+" 窗口", http.StatusTooEarly)
 			return
 		}
 	}
@@ -456,24 +506,24 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 			needsUpdate := s.guestUpdateRequired
 			s.mu.Unlock()
 			if op == "open" && needsUpdate {
-				http.Error(w, "请在电脑上更新 Cage 环境后再打开"+surface.label(), 409)
+				http.Error(w, "请在电脑上更新 Cage 环境后再打开"+label, 409)
 			} else {
-				http.Error(w, surface.label()+"操作无效，请检查输入后再试", 400)
+				http.Error(w, label+"操作无效，请检查输入后再试", 400)
 			}
 		case 409:
 			if surface == phoneDesktop && op == "frame" {
-				http.Error(w, "正在等待 Claude Desktop 窗口", http.StatusTooEarly)
+				http.Error(w, "正在等待 "+label+" 窗口", http.StatusTooEarly)
 				return
 			}
 			http.Error(w, "画面或焦点已变化，请查看最新画面后再操作", 409)
 		case 410:
-			http.Error(w, surface.label()+"会话已结束，请重新打开", 410)
+			http.Error(w, label+"会话已结束，请重新打开", 410)
 		case 404:
-			http.Error(w, "当前客机未提供"+surface.label()+"，请在电脑上更新环境", 409)
+			http.Error(w, "当前客机未提供"+label+"，请在电脑上更新环境", 409)
 		case 403:
 			http.Error(w, "客机拒绝此次访问", 403)
 		case 426:
-			http.Error(w, "请在电脑的 Cage 中更新客机组件，再从手机打开 Claude Desktop。", http.StatusUpgradeRequired)
+			http.Error(w, "请在电脑的 Cage 中更新客机组件，再从手机打开 "+label+"。", http.StatusUpgradeRequired)
 		case 501:
 			if surface == phoneDesktop {
 				http.Error(w, "请先在电脑的 Cage 中安装 Claude Desktop，再从手机打开", 501)
@@ -481,7 +531,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 				http.Error(w, "请在电脑上更新 Cage 环境", 501)
 			}
 		default:
-			http.Error(w, surface.label()+"暂时不可用，请检查电脑上的环境", 502)
+			http.Error(w, label+"暂时不可用，请检查电脑上的环境", 502)
 		}
 		return
 	}
@@ -533,7 +583,12 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 				frame["quality_supported"] = json.RawMessage("true")
 				changed = true
 			}
-			frame["photo_upload_supported"] = json.RawMessage("true")
+			if b.app.instance == "" {
+				frame["photo_upload_supported"] = json.RawMessage("true")
+			} else if title, err := json.Marshal(b.app.title); err == nil {
+				// Photos go to Claude Desktop's file broker only.
+				frame["title"] = title
+			}
 			changed = true
 			if changed {
 				out, _ = json.Marshal(frame)

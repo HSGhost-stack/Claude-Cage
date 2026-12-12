@@ -182,6 +182,12 @@ func accountDesktopCredentials(b []byte) (map[string]any, bool) {
 // network, in its own network namespace: the mode commands run in both, as
 // the workspace user. id is a validated instance ID.
 func accountDesktopResizeScript(id string, wid, hei int, scale string) string {
+	return instanceResizeScript(id, wid, hei, scale, "")
+}
+
+// instanceResizeScript is accountDesktopResizeScript with hold, as
+// displayResizeScript takes it (desktopAppResizeScript holds for a phone).
+func instanceResizeScript(id string, wid, hei int, scale, hold string) string {
 	run := "/run/desktop-" + id
 	prelude := `pid=$(systemctl show --property=MainPID --value desktop-` + id + `.service)
 test "${pid:-0}" -gt 1
@@ -189,7 +195,7 @@ display=$(cat ` + run + `/display)
 case $display in ''|*[!0-9]*) exit 1 ;; esac
 `
 	enter := `sudo -n nsenter --target "$pid" --mount --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/env DISPLAY=":$display" XAUTHORITY=` + run + `/Xauthority /bin/bash -se`
-	return displayResizeScript(run, prelude, "", enter, wid, hei, scale)
+	return displayResizeScript(run, prelude, hold, enter, wid, hei, scale)
 }
 
 func (s *Server) changeAccountDesktop(parent context.Context, instance string, account claudeAccount, action string) error {
