@@ -199,6 +199,10 @@ func (s *Server) addAppAccount(ctx context.Context, p pluginApp, workspace strin
 	if p.problem != "" {
 		return nil, errors.New(p.problem)
 	}
+	// Do not persist a pending sign-in when maintenance prevents its window from opening.
+	if p.app.Login.Kind == hostbridge.LoginDesktop && p.desktop != nil && !desktopAppSessionAllowedDuringJob(s.jobs.snapshot(), desktopAppTargetKey(*p.desktop)) {
+		return nil, errJobBusy
+	}
 	var id string
 	if err := s.changeAppAccounts(p.app.App, func(list *appAccountList) error {
 		id = newAppAccountID(*list)

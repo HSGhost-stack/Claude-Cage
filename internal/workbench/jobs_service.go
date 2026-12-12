@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -60,7 +61,19 @@ func (s *Server) submitJobWithInitiatorTarget(initiator, kind, target string, ru
 		afterSuccess = func() error { return s.account.lockAccess(true) }
 	}
 	intentFailed := false
-	job, err := s.jobs.submitWithInitiatorTarget(&s.op, kind, target, initiator, s.safety.pauseVersion, func() error {
+	// Only a targeted plugin package task can overlap a built-in desktop
+	// session. The job manager still serializes package tasks. VM operations
+	// and account registry writes need the exclusive lock as before.
+	var lock sync.Locker = &s.op
+	if concurrentDesktopPackage(kind, target) {
+		lock = s.op.RLocker()
+	} else if kind == "stop" {
+		s.desktopSessions.cancelRunningBy(initiator)
+	} else if s.desktopSessions.snapshot().Running {
+		s.mu.Unlock()
+		return Job{}, errJobBusy
+	}
+	job, err := s.jobs.submitWithInitiatorTarget(lock, kind, target, initiator, s.safety.pauseVersion, func() error {
 		if kind == "safety" || (kind == "start" || kind == "restore") {
 			if err := s.saveNetworkIntentLocked(false); err != nil {
 				intentFailed = true
@@ -92,4 +105,34 @@ func (s *Server) operationContext() context.Context {
 		return execution.ctx
 	}
 	return s.lifetimeContext()
+}
+
+func concurrentDesktopPackage(kind, target string) bool {
+	return target != "" && (kind == "desktop-app-install" || kind == "desktop-app-update" || kind == "desktop-app-remove")
+}
+
+func (s *Server) findJob(id string) (Job, bool) {
+	if job, ok := s.jobs.find(id); ok {
+		return job, true
+	}
+	return s.desktopSessions.find(id)
+}
+
+// Keep the usual global job when idle. During an unrelated plugin install
+// the built-in display service has its own progress, log and cancellation.
+// The default and numbered windows share one guest preparation unit.
+func (s *Server) submitDesktopSession(initiator, kind string, run func(*jobExecution) error) (Job, error) {
+	job, err := s.submitJobWithInitiator(initiator, kind, func() error { return run(s.jobs.execution()) })
+	if !errors.Is(err, errJobBusy) {
+		return job, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	active := s.jobs.snapshot()
+	if s.closing || s.storageRecoveryError != "" || !active.Running || !concurrentDesktopPackage(active.Kind, active.Target) {
+		return job, err
+	}
+	return s.desktopSessions.submitWithInitiator(s.op.RLocker(), kind, initiator, s.safety.pauseVersion, nil, nil, func() error {
+		return run(s.desktopSessions.execution())
+	})
 }

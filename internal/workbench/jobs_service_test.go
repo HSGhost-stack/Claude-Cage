@@ -138,3 +138,66 @@ func TestAcceptedJobOutlivesSubmittingHTTPRequest(t *testing.T) {
 		t.Fatalf("independent job failed: %+v", state)
 	}
 }
+
+func TestDesktopSessionDuringPluginPackage(t *testing.T) {
+	s := testServer(t)
+	installStarted, sessionStarted := make(chan struct{}), make(chan struct{})
+	release := make(chan struct{})
+	defer func() { close(release); s.desktopSessions.close(); s.jobs.close() }()
+	install, err := s.submitJobWithInitiatorTarget(jobInitiatorDesktop, "desktop-app-install", "codex-app/codex", func() error {
+		s.setMessage("package")
+		close(installStarted)
+		<-release
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitJobSignal(t, installStarted)
+	op, err := s.submitDesktopSession(jobInitiatorDesktop, "desktop-instance-start", func(e *jobExecution) error {
+		e.message("session")
+		close(sessionStarted)
+		<-e.ctx.Done()
+		return e.ctx.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitJobSignal(t, sessionStarted)
+	if j := s.jobs.snapshot(); j.ID != install.ID || j.Message != "package" {
+		t.Fatal(j)
+	}
+	w := request(s, "GET", "/api/agent/jobs/"+op.ID, s.origin, "", true)
+	var got Job
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.ID != op.ID || got.Message != "session" {
+		t.Fatalf("session polling: %d %s", w.Code, w.Body)
+	}
+	if _, err := s.submitDesktopSession(jobInitiatorDesktop, "claude-desktop-stop", func(*jobExecution) error { return nil }); !errors.Is(err, errJobBusy) {
+		t.Fatal("overlapping built-in session", err)
+	}
+	if _, err := s.submitJob("claude-desktop-update", func() error { return nil }); !errors.Is(err, errJobBusy) {
+		t.Fatal("overlapping package operation", err)
+	}
+	if s.op.TryLock() {
+		s.op.Unlock()
+		t.Fatal("exclusive operation admitted")
+	}
+	s.desktopSessions.cancelRunning()
+	if j := awaitJobIdle(t, &s.desktopSessions); !j.Canceled {
+		t.Fatal(j)
+	}
+	if j := s.jobs.snapshot(); !j.Running || j.ID != install.ID || j.Canceled {
+		t.Fatal("session canceled installer", j)
+	}
+}
+
+func TestDesktopSessionRejectsUnrelatedUnsafeJobs(t *testing.T) {
+	for _, job := range []Job{{Kind: "desktop-app-install"}, {Kind: "claude-desktop-update"}, {Kind: "stop"}, {Kind: "settings"}} {
+		s := testServer(t)
+		job.Running = true
+		s.setJobForTest(job)
+		if _, err := s.submitDesktopSession(jobInitiatorDesktop, "claude-desktop-start", func(*jobExecution) error { return nil }); !errors.Is(err, errJobBusy) {
+			t.Fatal(job.Kind, err)
+		}
+	}
+}

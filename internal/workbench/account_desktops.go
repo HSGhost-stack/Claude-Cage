@@ -118,7 +118,7 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		displayResizeReply(w, size, scale, output)
 		return
 	}
-	s.launchRequest(w, r, "desktop-instance-"+action, func() error {
+	execute := func(e *jobExecution) error {
 		// Reload inside the job's operation lock. A draft can be removed or
 		// its dedicated-network selection can change between admission and execution.
 		s.claudeAccounts.mu.Lock()
@@ -147,7 +147,7 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		if selected == nil && current.PendingDesktop != id {
 			return errors.New("Desktop 归属已变化，请刷新列表")
 		}
-		ctx := s.operationContext()
+		ctx := e.ctx
 		if browser {
 			page := ""
 			if action == "browser-ip" {
@@ -157,8 +157,15 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 			}
 			return s.openAccountBrowserPage(ctx, owner, page)
 		}
-		return s.changeAccountDesktop(ctx, id, owner, action)
-	})
+		return s.changeAccountDesktopFor(ctx, e, id, owner, action)
+	}
+	kind := "desktop-instance-" + action
+	if browser {
+		s.launchRequest(w, r, kind, func() error { return execute(s.jobs.execution()) })
+		return
+	}
+	job, err := s.submitDesktopSession(requestInitiator(r), kind, execute)
+	writeJobReply(w, job, err)
 }
 
 // accountDesktopCredentials reads the password, whether native input is
@@ -199,6 +206,9 @@ case $display in ''|*[!0-9]*) exit 1 ;; esac
 }
 
 func (s *Server) changeAccountDesktop(parent context.Context, instance string, account claudeAccount, action string) error {
+	return s.changeAccountDesktopFor(parent, s.jobs.execution(), instance, account, action)
+}
+func (s *Server) changeAccountDesktopFor(parent context.Context, e *jobExecution, instance string, account claudeAccount, action string) error {
 	if s.desktopAction != nil {
 		return s.desktopAction(parent, instance, account, action)
 	}
@@ -231,7 +241,7 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 		}
 		defer clear(key)
 		support := cage.DesktopFileSupportScript() + cage.AccountBrowserSupportScript()
-		if err = s.runDesktopScript("set -euo pipefail\n"+support, 20*time.Second); err != nil {
+		if err = s.runDesktopScriptFor(parent, e, "set -euo pipefail\n"+support, 20*time.Second); err != nil {
 			return err
 		}
 	}
@@ -244,7 +254,7 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 		if code == "default" {
 			prep += fmt.Sprintf(" \"$HOME/.local/share/desktop-profiles/%s/code\"", instance)
 		}
-		if prepErr := s.runDesktopScript("set -euo pipefail\n"+prep+"\n", 15*time.Second); prepErr == nil {
+		if prepErr := s.runDesktopScriptFor(parent, e, "set -euo pipefail\n"+prep+"\n", 15*time.Second); prepErr == nil {
 			s.syncHostToolsConfigNow(parent)
 		}
 	}

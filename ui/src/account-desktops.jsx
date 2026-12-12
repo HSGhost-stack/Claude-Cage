@@ -40,6 +40,8 @@ import {
   soleDesktopInstance,
 } from "./account-desktop-state.mjs";
 
+import { desktopAvailability } from "./plugin-desktop-app-state.mjs";
+
 const entry = (id) => "/desktop-instances/" + id;
 
 export function DesktopAccountLabel({ account }) {
@@ -182,7 +184,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       if (action === "start" && panesRef.current.some(p => p.id === account.id) && account.running && !account.browser_only) {
         onShow(); focus(account.id); return true;
       }
-      if (action !== "focus") {
+      if (action !== "focus" && !(action === "start" && account.running && !account.browser_only)) {
         let job = await api(entry(account.id) + "/" + action, {});
         while (job.running) {
           await new Promise((resolve) => setTimeout(resolve, 500));
@@ -293,9 +295,12 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   };
 }
 
-export function DesktopList({ model, disabled, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
+export function DesktopList({ model, access, selected, defaultRunning = false, onDefault, onDefaultStop, onRename }) {
   const tr = useTranslation();
   const { catalog, expanded, panes, pending } = model;
+  const disabled = !access.maintain;
+  const cannotOpen = running => Boolean(pending) || !(running ? access.view : access.start);
+  const cannotStop = Boolean(pending) || !access.stop;
   const [creating, setCreating] = useState(false);
   const [accountID, setAccountID] = useState("");
   const instances = catalog?.instances ?? catalog?.accounts ?? [];
@@ -368,7 +373,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
             className="sidebar-link"
             title={flatDesktopTooltip(sole, tr("默认 Desktop"))}
             aria-current={flatSelected ? "page" : undefined}
-            disabled={Boolean(pending) || disabled}
+            disabled={cannotOpen(isSoleRunning && !sole?.browser_only)}
             onClick={openSole}
             onContextMenu={focusRowActions}
             onKeyDown={(event) => {
@@ -390,7 +395,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                 <DesktopRowAction
                   label={tr("关闭应用")}
                   icon={Power}
-                  disabled={Boolean(pending) || disabled}
+                  disabled={cannotStop}
                   onClick={stopSole}
                 />
               )}
@@ -454,7 +459,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                 className="sidebar-link"
                 title={title(defaultEntry)}
                 aria-pressed={defaultSelected}
-                disabled={Boolean(pending) || disabled}
+                disabled={cannotOpen(isDefaultRunning)}
                 onClick={onDefault}
                 onContextMenu={focusRowActions}
                 onKeyDown={(event) => {
@@ -471,7 +476,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                     <DesktopRowAction
                       label={tr("关闭")}
                       icon={Power}
-                      disabled={Boolean(pending) || disabled}
+                      disabled={cannotStop}
                       onClick={(event) => onDefaultStop(defaultEntry, event.currentTarget)}
                     />
                   )}
@@ -508,7 +513,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                     aria-label={title(a) + (pending === a.id ? " " + tr("· 处理中") : a.running ? " " + tr("· 运行中") : " " + tr("· 未启动"))}
                     aria-pressed={active}
                     className="sidebar-link"
-                    disabled={Boolean(pending) || disabled}
+                    disabled={cannotOpen(a.running && !a.browser_only)}
                     onClick={() => model.act(a, "start")}
                     onContextMenu={focusRowActions}
                     onKeyDown={(event) => {
@@ -525,7 +530,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                         <DesktopRowAction
                           label={tr("并排打开")}
                           icon={Columns2}
-                          disabled={Boolean(pending) || disabled}
+                          disabled={cannotOpen(a.running && !a.browser_only)}
                           onClick={() => model.act(a, "start", true)}
                         />
                       )}
@@ -533,7 +538,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                         <DesktopRowAction
                           label={tr("关闭")}
                           icon={Power}
-                          disabled={Boolean(pending) || disabled}
+                          disabled={cannotStop}
                           onClick={(event) => model.act(a, "stop", false, false, event.currentTarget)}
                         />
                       )}
@@ -910,6 +915,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
   const tr = useTranslation();
   const [focusedID, setFocusedID] = useState("");
   const [closedChooser, setClosedChooser] = useState("");
+  const access = desktopAvailability(status);
   const desktopUpdating = Boolean(status?.job?.running && status.job.kind === "claude-desktop-update");
   const controls = useRef(new Map());
   const setControl = useCallback((id, control) => {
@@ -984,7 +990,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
           const node = a.proxy_node_id && proxySources.flatMap(source => source.nodes).find(item => item.id === a.proxy_node_id);
           const route = a.proxy_node_id ? node?.name || tr("已绑定节点不可用") : tr("跟随环境出口");
           const blocked = Boolean(a.proxy_node_id && (!node || node.blocked_reason || node.relay_required));
-          const run = Boolean(model.pending) || !ready || desktopUpdating;
+          const run = Boolean(model.pending) || !ready || !access.maintain;
           return <DesktopPane
             key={a.id}
             account={a}
@@ -1000,7 +1006,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
               <button disabled={run || blocked} onClick={() => model.act(a, "browser-claude")}>claude.ai</button>
               {!a.account_bound && <button disabled={run || blocked || Boolean(enrollmentID)}
                 onClick={() => authorizeAccount(a.account_id, undefined, true).catch(error => onStatus(error.message))}>{tr("授权 Code")}</button>}
-              {a.browser_only && <button disabled={run || blocked || Boolean(enrollmentID)}
+              {a.browser_only && <button disabled={!access.start || Boolean(model.pending) || blocked || Boolean(enrollmentID)}
                 onClick={() => model.act(a, "start")}>{tr("打开 Desktop")}</button>}
               {enrollmentID && enrollmentAccountID === a.account_id && <button disabled={run} onClick={() => cancelLogin().catch(error => onStatus(error.message))}>{tr("取消授权")}</button>}
             </span> || undefined}
@@ -1015,7 +1021,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             onStatus={onStatus}
             onFallback={onFallback}
             onControl={setControl}
-            busy={Boolean(model.pending) || desktopUpdating}
+            busy={Boolean(model.pending) || !access.stop}
             close={() => model.act(a, "stop")}
           />;
         })}

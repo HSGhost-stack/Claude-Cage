@@ -227,7 +227,10 @@ func TestClaudeDraftCancellationRespectsAdmissionsAndBoundIdentities(t *testing.
 	}
 	var discarded []string
 	s.claudeAccounts.discardProfile = func(_ context.Context, id string) error {
-		for _, lock := range []*sync.Mutex{&s.op, &s.claudeAccounts.mu} {
+		for _, lock := range []interface {
+			TryLock() bool
+			Unlock()
+		}{&s.op, &s.claudeAccounts.mu} {
 			if !lock.TryLock() {
 				t.Error("the guest call ran while cancellation still held its locks")
 				continue

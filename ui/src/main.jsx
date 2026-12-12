@@ -2261,7 +2261,7 @@ function App() {
               desktop: {
                 selection: managementPage === "app-desktop" ? appDesktop : null,
                 pageOpen: managementPage === "plugin-view" ? pluginView : "",
-                defaultRunning: pluginDesktopRunning, pending: appDesktopPending, disabled: !running,
+                defaultRunning: pluginDesktopRunning, pending: appDesktopPending, status,
                 onDefault: openPluginView, onDefaultStop: stopPluginDesktopApp,
                 onAccount: (app, account) => openAppDesktop(app.app, account.id),
                 onAccountStop: stopAppDesktop, onAdd: addAppDesktop,
@@ -2334,7 +2334,7 @@ function App() {
               if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
             }}
             desktopOpen={!managementPage && desktopOpen}
-            onClaudeWeb={() => openBrowserPage("https://claude.ai/")}
+            desktopStatus={status}
             defaultDesktopRunning={defaultDesktopRunning}
             onDefaultDesktopStop={stopDefaultDesktop}
             accountDesktops={status.account_desktops_supported ? accountDesktops : null}
@@ -2424,7 +2424,7 @@ function App() {
                   onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
                   onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }} />
                   : <p role="status">{appAccounts.apps === null ? tr("正在读取账号…") : localizeBackendMessage("账号不存在，请刷新后重试", tr)}</p>
-                : managementPage === "app-accounts" ? <AppAccountsPanel appId={appAccountsApp} store={appAccounts} running={status.vm_running} proxySources={proxy?.sources || []} onConfirm={confirm}
+                : managementPage === "app-accounts" ? <AppAccountsPanel appId={appAccountsApp} store={appAccounts} status={status} running={status.vm_running} proxySources={proxy?.sources || []} onConfirm={confirm}
                   onTerminal={showTerminal} onDesktop={openAppDesktop} visible={!settingsOpen && windowVisible}
                   onDefaultDesktop={(id) => { const group = appDesktopGroups(appAccounts.apps, pages).find((g) => g.app.app === id); if (group) openPluginView(group.page); }} />
                 : managementPage === "plugins" ? pluginPage && <HostPluginsPanel model={hostPlugins} page={pluginPage} onPage={openPluginPage} status={status} onConfirm={confirm} /> : managementPage === "tailscale" ? <TailscalePanel status={status}

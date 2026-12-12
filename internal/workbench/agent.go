@@ -346,7 +346,7 @@ func agentRequest(ctx context.Context, configPath, method, path string, input js
 
 func (s *Server) agentRoutes(mux routeRegistrar) {
 	mux.HandleFunc("GET /api/agent/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
-		job, ok := s.jobs.find(r.PathValue("id"))
+		job, ok := s.findJob(r.PathValue("id"))
 		if !ok {
 			http.Error(w, "Original job no longer available", http.StatusGone)
 			return
@@ -408,7 +408,7 @@ func (s *Server) lockedAgentRead(w http.ResponseWriter, r *http.Request) bool {
 	if !ok || id == "" || strings.Contains(id, "/") {
 		return false
 	}
-	job, found := s.jobs.find(id)
+	job, found := s.findJob(id)
 	if !found {
 		http.Error(w, "Original job no longer available", http.StatusGone)
 		return true

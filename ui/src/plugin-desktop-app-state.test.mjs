@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   derivePluginDesktopAppState,
+  desktopAvailability,
   isDesktopAppSessionAllowedDuringJob,
   isOwnDesktopAppJob,
   isVMLifecycleJobRunning,
@@ -117,4 +118,28 @@ test("legacy jobs without target only match when tracked by jobID and fail close
   assert.equal(isOwnDesktopAppJob(untargeted, "antigravity", "antigravity", ""), false);
   assert.equal(isOwnDesktopAppJob(untargeted, "antigravity", "antigravity", "old-1"), true);
   assert.equal(isDesktopAppSessionAllowedDuringJob(untargeted, "antigravity", "antigravity"), false);
+});
+
+test("targeted maintenance only locks that package's sessions, including account windows", () => {
+  for (const kind of ["desktop-app-install", "desktop-app-update", "desktop-app-remove"]) {
+    const status = { vm_running: true, ready: true, job: { running: true, kind, target: "codex-app/codex" } };
+    const other = { view: true, start: true, stop: true, maintain: false };
+    assert.deepEqual(desktopAvailability(status), other);
+    assert.deepEqual(desktopAvailability(status, "other", "codex"), other);
+    assert.deepEqual(desktopAvailability(status, "codex-app", "codex"), { ...other, start: false, stop: false });
+    delete status.job.target;
+    assert.equal(desktopAvailability(status).start, false);
+  }
+});
+
+test("offline windows stay accessible, VM actions suspend all desktops", () => {
+  const status = { vm_running: true, ready: true, job: { running: false, network_check_failed: true } };
+  for (const app of [[], ["codex-app", "codex"]]) {
+    assert.deepEqual(desktopAvailability(status, ...app), { view: true, start: true, stop: true, maintain: true });
+    assert.deepEqual(desktopAvailability({ ...status, ready: false }, ...app), { view: true, start: false, stop: true, maintain: false });
+    for (const kind of ["stop", "restore", "rebuild", "environment-update"]) {
+      assert.deepEqual(desktopAvailability({ ...status, job: { running: true, kind } }, ...app),
+        { view: false, start: false, stop: false, maintain: false });
+    }
+  }
 });

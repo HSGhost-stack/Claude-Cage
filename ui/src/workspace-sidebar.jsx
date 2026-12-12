@@ -30,7 +30,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import logo from "./logo.png";
-import claudeLogo from "./claude-logo.svg";
+import { desktopAvailability } from "./plugin-desktop-app-state.mjs";
 import { dropAfter, isClientProjectPath, moveItem, orderedProjects as sortProjects, projectAppearance, projectName } from "./workspace-state.mjs";
 import { ProjectAppearanceDialog, ProjectIcon } from "./project-appearance";
 import { WorkspaceTabs } from "./workspace-tabs";
@@ -273,7 +273,7 @@ export function WorkspaceSidebar({
   claudeDesktopHidden = false,
   claudeAccountsHidden = false,
   appAccounts,
-  onClaudeWeb,
+  desktopStatus,
   onClaudeDesktop,
   defaultDesktopRunning,
   onDefaultDesktopStop,
@@ -353,6 +353,7 @@ export function WorkspaceSidebar({
       setCollapsed((previous) => ({ ...previous, [activeWorkspace]: false }));
   }, [active, activeWorkspace]);
   if (ssh?.expanded) return null;
+  const access = desktopAvailability(desktopStatus);
   const healthy = ready && network.mode === "open";
   // The default window of an app with accounts is listed with that app's
   // windows above, not again among the plugin pages.
@@ -396,20 +397,11 @@ export function WorkspaceSidebar({
             <Globe2 size={17} />
             {tr("浏览器")}
           </button>
-          <button
-            className="icon-button sidebar-claude-shortcut"
-            onClick={onClaudeWeb}
-            disabled={!ready || busy}
-            aria-label="claude.ai"
-            title={tr("打开 claude.ai")}
-          >
-            <img src={claudeLogo} width="18" height="18" alt="" />
-          </button>
         </div>
         {claudeDesktopHidden ? null : accountDesktops ? (
           <DesktopList
             model={accountDesktops}
-            disabled={!running || busy}
+            access={access}
             selected={desktopOpen}
             defaultRunning={defaultDesktopRunning}
             onDefault={onClaudeDesktop}
@@ -421,7 +413,7 @@ export function WorkspaceSidebar({
             <button
               className="sidebar-link"
               onClick={onClaudeDesktop}
-              disabled={!running || busy}
+              disabled={!(defaultDesktopRunning ? access.view : access.start)}
             >
               <Monitor size={17} />
               Claude Desktop
@@ -435,7 +427,7 @@ export function WorkspaceSidebar({
                   className="icon-button"
                   aria-label={tr("关闭应用")}
                   title={tr("关闭应用")}
-                  disabled={!running || busy}
+                  disabled={!access.stop}
                   onClick={(event) => onDefaultDesktopStop(null, event.currentTarget)}
                 >
                   <Power size={14} />
@@ -461,7 +453,7 @@ export function WorkspaceSidebar({
                 selected={plugins.pageOpen}
                 floatingOpen={plugins.floatingOpen}
                 desktopRunning={plugins.desktopRunning}
-                disabled={!running}
+                status={desktopStatus}
                 onOpen={plugins.onView}
                 onDesktopStop={plugins.onDesktopStop}
               />

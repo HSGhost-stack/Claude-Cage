@@ -11,7 +11,7 @@ import { localizeBackendMessage } from "./backend-message.mjs";
 import { SafetyMessage } from "./safety-message";
 import { RemoteView } from "./views";
 import { useWindowVisibility } from "./window-visibility";
-import { isVMLifecycleJobRunning } from "./plugin-desktop-app-state.mjs";
+import { desktopAvailability } from "./plugin-desktop-app-state.mjs";
 import { claudeDesktopSizeKey, resetDisplaySizeWarning } from "./display-size-warnings.mjs";
 import "./claude-desktop.css";
 import { useTranslation } from "./interface-language.mjs";
@@ -46,8 +46,9 @@ export function ClaudeDesktop({
   const lastRunning = useRef(null);
   const ownJob = status.job?.kind?.startsWith("claude-desktop-");
   const updating = Boolean(status.job?.running && status.job?.kind === "claude-desktop-update");
-  const busy = submitting || Boolean(status.job?.running) || Boolean(jobID);
-  const pollBlocked = isVMLifecycleJobRunning(status.job) || Boolean(status.job?.running && ownJob);
+  const access = desktopAvailability(status);
+  const busy = submitting || Boolean(jobID);
+  const pollBlocked = !access.view || Boolean(status.job?.running && ownJob);
   const refresh = async (valid = () => true) => {
     const revision = statusRevision.current;
     const request = statusRequest.current ??= api("/claude-desktop");
@@ -70,8 +71,17 @@ export function ClaudeDesktop({
     setSubmitting(true);
     setError("");
     try {
-      const job = await api(`/claude-desktop/${action}`, {});
-      setJobID(job.id);
+      let job = await api(`/claude-desktop/${action}`, {});
+      if (action !== "start") {
+        setJobID(job.id);
+        return;
+      }
+      while (job.running) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        job = await api("/agent/jobs/" + job.id);
+      }
+      if (job.error || job.canceled) throw new Error(job.error || tr("操作已取消"));
+      await refresh();
     } catch (e) {
       setError(e.message);
     } finally {
@@ -100,7 +110,7 @@ export function ClaudeDesktop({
       const value = await refresh(() => !disposed);
       if (disposed) return;
       if (value && !opened.current) {
-        if (autoStart && value.installed && !value.running && !value.failed && !jobID && !status.job?.running) {
+        if (autoStart && value.installed && !value.running && !value.failed && !jobID && access.start) {
           opened.current = true;
           await run("start");
         } else if (!autoStart || value.running || value.failed || !value.installed) {
@@ -114,7 +124,7 @@ export function ClaudeDesktop({
       disposed = true;
       clearTimeout(timer);
     };
-  }, [screenVisible, status.vm_running, pollBlocked, status.job?.running]);
+  }, [screenVisible, status.vm_running, pollBlocked, access.start, autoStart]);
   useEffect(() => {
     if (!jobID || status.job?.id !== jobID || status.job.running) return;
     setJobID("");
@@ -152,7 +162,7 @@ export function ClaudeDesktop({
         </div>
       )}
       {desktop?.running && desktop.managed === false && !desktop.native_user_session && <div className="connection-banner" role="status">{tr("当前应用尚未接入 Cage 账户解锁。请先保存并关闭应用，再重新打开。")}</div>}
-      {busy && ownJob && (
+      {status.job?.running && ownJob && (
         <div className="desktop-progress" role="status">
           <RefreshCw size={16} className="spin" />
           {localizeBackendMessage(status.job.message, tr)}
@@ -191,7 +201,7 @@ export function ClaudeDesktop({
               {desktop && (
                 <button
                   className="primary"
-                  disabled={busy || !status.vm_running}
+                  disabled={busy || !(desktop.installed ? access.start : access.maintain)}
                   onClick={() => run(desktop.installed ? "start" : "install")}
                 >
                   {desktop.installed ? (
@@ -205,7 +215,7 @@ export function ClaudeDesktop({
               {desktop?.installed && (
                 <button
                   className="quiet-button"
-                  disabled={busy}
+                  disabled={busy || !access.maintain}
                   onClick={() => run("install")}
                 >
                   {tr("更新 / 修复安装")}

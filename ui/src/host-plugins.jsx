@@ -12,6 +12,7 @@ import { activeInterfaceLanguage, translate, useTranslation } from "./interface-
 import { formatMarketAuthor, localizedPluginText } from "./plugin-i18n.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { DisplaySizeWarning } from "./display-size-warning";
+import { desktopAvailability } from "./plugin-desktop-app-state.mjs";
 import { desktopAppPath } from "./plugin-desktop-app";
 import { PluginDesktopAppLaunchSettings } from "./desktop-launch-args";
 import { claudeComponentTexts } from "./claude-components-state.mjs";
@@ -467,18 +468,20 @@ export function PluginPageIcon({ src }) {
   return <img className="plugin-page-icon" src={src} alt="" draggable="false" onError={() => setFailed(true)} />;
 }
 
-export function PluginPagesNav({ pages, selected, floatingOpen = [], desktopRunning = {}, disabled = false, onOpen, onDesktopStop }) {
+export function PluginPagesNav({ pages, selected, floatingOpen = [], desktopRunning = {}, status, onOpen, onDesktopStop }) {
   const tr = useTranslation();
   return pages.map(page => {
     const isSelected = !page.floating && selected === page.key;
     const isFloatingOpen = page.floating && floatingOpen.includes(page.key);
     if (page.kind === "desktop-app") {
       const isRunning = Boolean(desktopRunning[page.key]);
+      const access = desktopAvailability(status, page.plugin, page.app.id);
       return (
         <div key={page.key} className={`account-desktop-row ${isSelected ? "active" : ""}`}>
           <button
             className="sidebar-link"
             aria-current={isSelected ? "page" : undefined}
+            disabled={!access.view}
             onClick={() => onOpen(page)}
             aria-label={tr("打开 {0}", (page.title))}
           >
@@ -494,7 +497,7 @@ export function PluginPagesNav({ pages, selected, floatingOpen = [], desktopRunn
                 className="icon-button"
                 aria-label={tr("关闭应用")}
                 title={tr("关闭应用")}
-                disabled={disabled}
+                disabled={!access.stop}
                 onClick={(event) => onDesktopStop(page, event.currentTarget)}
               >
                 <Power size={14} />

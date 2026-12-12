@@ -103,11 +103,12 @@ type Server struct {
 	tickets                                          sessionTickets
 	browserControl                                   *browserClient
 	controlSession                                   guestSession
-	op                                               sync.Mutex
+	op                                               sync.RWMutex
 	profile, configPath, exe, origin, token, session string
 	mu                                               sync.Mutex
 	preferences                                      Preferences
 	jobs                                             jobManager
+	desktopSessions                                  jobManager
 	desktopAppOps                                    desktopAppOpManager
 	desktopAppLaunchMu                               sync.Mutex
 	desktopAppOpRunner                               func(context.Context, desktopAppTarget, string) error

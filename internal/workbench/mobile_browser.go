@@ -384,7 +384,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 	stop := context.AfterFunc(b.ctx, cancel)
 	defer func() { stop(); cancel() }()
 	if b.startJob != "" || b.openInput.ID != "" {
-		job := s.jobs.snapshot()
+		job, _ := s.findJob(b.startJob)
 		if b.startJob != "" && job.ID == b.startJob && !job.Running && job.Error != "" {
 			s.retirePhoneSurfaceState(state, surface, b)
 			http.Error(w, "电脑上的 Claude Desktop 未能启动，请在电脑上查看操作详情", 502)
@@ -460,7 +460,11 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		job := s.jobs.snapshot()
 		var err error
 		if !job.Running || job.Kind != "claude-desktop-start" {
-			job, err = s.submitJob("claude-desktop-start", s.startClaudeDesktop)
+			if opening := s.desktopSessions.snapshot(); opening.Running && opening.Kind == "claude-desktop-start" {
+				job = opening
+			} else {
+				job, err = s.submitDesktopSession(jobInitiatorDesktop, "claude-desktop-start", s.startDesktopSession)
+			}
 		}
 		if err != nil {
 			s.retirePhoneSurfaceState(state, surface, b)

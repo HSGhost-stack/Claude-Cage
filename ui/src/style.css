@@ -1882,9 +1882,6 @@ svg {
 .sidebar-browser-row > .sidebar-link:hover:not(:disabled) {
   background: transparent;
 }
-.sidebar-claude-shortcut {
-  margin-right: 4px;
-}
 .sidebar-link kbd,
 .shortcut-hint {
   margin-left: auto;

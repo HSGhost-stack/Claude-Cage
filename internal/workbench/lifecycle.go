@@ -103,6 +103,7 @@ func (s *Server) beginClose() {
 // before it can finish and release its resources.
 func (s *Server) closeBackground() {
 	s.beginClose()
+	s.desktopSessions.close()
 	s.jobs.close()
 	s.monitors.Wait()
 }

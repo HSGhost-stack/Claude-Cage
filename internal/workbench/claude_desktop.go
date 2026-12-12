@@ -104,6 +104,19 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请先启动 Cage 环境", 409)
 		return
 	}
+	if action == "start" || action == "stop" {
+		job, err := s.submitDesktopSession(requestInitiator(r), "claude-desktop-"+action, func(e *jobExecution) error {
+			if action == "start" {
+				return s.startDesktopSession(e)
+			}
+			s.desktopStatus.invalidate()
+			defer s.desktopStatus.invalidate()
+			e.message("正在关闭 Claude Desktop…")
+			return s.runDesktopScriptFor(e.ctx, e, stopDefaultDesktop, 30*time.Second)
+		})
+		writeJobReply(w, job, err)
+		return
+	}
 	s.launchRequest(w, r, "claude-desktop-"+action, func() error {
 		s.desktopStatus.invalidate()
 		defer s.desktopStatus.invalidate()
@@ -123,13 +136,8 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 			s.mu.Unlock()
 			script := cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
 			return RunMaintenanceScript(s.operationContext(), s.configPath, script, s.jobs.execution(), s.jobs.execution())
-		case "update":
-			return s.updateClaudeDesktop()
-		case "start":
-			return s.startClaudeDesktop()
 		default:
-			s.setMessage("正在关闭 Claude Desktop…")
-			return s.runDesktopScript(stopDefaultDesktop, 30*time.Second)
+			return s.updateClaudeDesktop()
 		}
 	})
 }
@@ -332,17 +340,18 @@ func (s *Server) restoreUpdatedDesktops(ctx context.Context, path string, pendin
 	return errors.Join(append(failures, err)...)
 }
 
-func (s *Server) startClaudeDesktop() error {
+func (s *Server) startClaudeDesktop() error { return s.startDesktopSession(s.jobs.execution()) }
+func (s *Server) startDesktopSession(e *jobExecution) error {
 	defer func() { s.desktopViews.reset(); s.desktopViews.background(s.changeDesktopVisibility) }()
 	s.desktopStatus.invalidate()
 	defer s.desktopStatus.invalidate()
-	s.setMessage("正在打开 Claude Desktop…")
+	e.message("正在打开 Claude Desktop…")
 	key, err := s.account.desktopKey()
 	if err != nil {
 		return err
 	}
 	defer clear(key)
-	scope, err := s.defaultDesktopScope(s.operationContext())
+	scope, err := s.defaultDesktopScope(e.ctx)
 	if err != nil {
 		return err
 	}
@@ -351,28 +360,35 @@ func (s *Server) startClaudeDesktop() error {
 	if s.hostToolsServing() {
 		script += "\nmkdir -p \"$HOME/.config/Claude\"\n"
 	}
-	if err = s.runDesktopScript(script, 20*time.Second); err != nil {
+	if err = s.runDesktopScriptFor(e.ctx, e, script, 20*time.Second); err != nil {
 		return err
 	}
-	s.syncHostToolsConfigNow(s.operationContext())
-	ctx, cancel := context.WithTimeout(s.operationContext(), cage.ClaudeDesktopOpenTimeout)
+	s.syncHostToolsConfigNow(e.ctx)
+	ctx, cancel := context.WithTimeout(e.ctx, cage.ClaudeDesktopOpenTimeout)
 	defer cancel()
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", "/usr/local/libexec/claude-desktop-start")
 	cmd.Stdin = bytes.NewReader(key)
-	cmd.Stdout, cmd.Stderr = s.jobs.execution(), s.jobs.execution()
+	cmd.Stdout, cmd.Stderr = e, e
 	if err = cmd.Run(); err != nil {
-		return executionFailure("打开 Claude Desktop", errors.Join(ctx.Err(), err), s.jobs.snapshot().Log)
+		return executionFailure("打开 Claude Desktop", errors.Join(ctx.Err(), err), e.owner.snapshot().Log)
 	}
 	s.watchDesktopLogins()
 	return nil
 }
 
 func (s *Server) runDesktopScript(script string, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(s.operationContext(), timeout)
+	return s.runDesktopScriptFor(s.operationContext(), s.jobs.execution(), script, timeout)
+}
+func (s *Server) runDesktopScriptFor(parent context.Context, e *jobExecution, script string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	// A guest cgroup owns apt and all descendants, including across SSH loss.
 	// The application's persistent service is separate from this operation.
-	command := fmt.Sprintf("sudo systemd-run --quiet --pipe --wait --collect --unit=desktop-operation --property=User=cage --property=RuntimeMaxSec=%d --property=KillMode=control-group --setenv=HOME=/home/cage --working-directory=/home/cage /bin/bash -se", int(timeout.Seconds()))
+	unit := "desktop-operation"
+	if e.owner == &s.desktopSessions {
+		unit = "desktop-session-operation"
+	}
+	command := fmt.Sprintf("sudo systemd-run --quiet --pipe --wait --collect --unit=%s --property=User=cage --property=RuntimeMaxSec=%d --property=KillMode=control-group --setenv=HOME=/home/cage --working-directory=/home/cage /bin/bash -se", unit, int(timeout.Seconds()))
 	var renderErr error
 	command, renderErr = s.linuxTemplate(command)
 	if renderErr != nil {
@@ -384,15 +400,15 @@ func (s *Server) runDesktopScript(script string, timeout time.Duration) error {
 	}
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
 	cmd.Stdin = strings.NewReader(script)
-	cmd.Stdout, cmd.Stderr = s.jobs.execution(), s.jobs.execution()
+	cmd.Stdout, cmd.Stderr = e, e
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
 			defer finish()
-			_, _ = s.guest(cleanup, "sudo systemctl stop desktop-operation.service")
+			_, _ = s.guest(cleanup, "sudo systemctl stop "+unit+".service")
 			return ctx.Err()
 		}
-		return executionFailure("准备或关闭 Claude Desktop", err, s.jobs.snapshot().Log)
+		return executionFailure("准备或关闭 Claude Desktop", err, e.owner.snapshot().Log)
 	}
 	return nil
 }

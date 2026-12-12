@@ -1,4 +1,5 @@
 const vmLifecycleJobKinds = new Set([
+  "rebuild",
   "start",
   "stop",
   "setup",
@@ -58,6 +59,21 @@ export function isDesktopAppSessionAllowedDuringJob(job, plugin, appID) {
   return sessionAllowedGlobalJobKinds.has(job.kind);
 }
 
+// Viewing a running window needs no start request. Only the session
+// controls touch a display service, while package changes remain global.
+// A network check can close egress without stopping the local environment.
+export function desktopAvailability(status, plugin, appID) {
+  const job = status?.job;
+  const view = Boolean(status?.vm_running && !status.storage_recovery?.required && !isVMLifecycleJobRunning(job));
+  const idle = !job?.running;
+  const otherPackage = job?.target && ["desktop-app-install", "desktop-app-update", "desktop-app-remove"].includes(job.kind);
+  const session = view && Boolean(plugin
+    ? isDesktopAppSessionAllowedDuringJob(job, plugin, appID)
+    : idle || otherPackage);
+  const ready = status?.ready !== false && !status?.environment_update_required;
+  return { view, start: session && ready, stop: session, maintain: view && ready && idle };
+}
+
 export function derivePluginDesktopAppState({
   plugin,
   appID,
@@ -69,21 +85,21 @@ export function derivePluginDesktopAppState({
   windowVisible = true,
 }) {
   const job = status?.job;
-  const vmRunning = Boolean(status?.vm_running);
+  const access = desktopAvailability(status, plugin, appID);
   const globalJobRunning = Boolean(job?.running);
   const ownJob = isOwnDesktopAppJob(job, plugin, appID, jobID);
   const ownGlobalJobRunning = globalJobRunning && ownJob;
   const ownSessionBusy = Boolean(state?.busy);
   const sessionBlockedByGlobalJob =
-    globalJobRunning && !isDesktopAppSessionAllowedDuringJob(job, plugin, appID);
+    !access.start;
   const trackingGlobalJob = Boolean(jobID);
   const sessionBusy =
-    submitting || ownSessionBusy || sessionBlockedByGlobalJob || trackingGlobalJob;
+    submitting || ownSessionBusy || !(state?.running ? access.stop : access.start) || trackingGlobalJob;
   const maintenanceBusy =
-    submitting || globalJobRunning || ownSessionBusy || trackingGlobalJob;
+    submitting || !access.maintain || ownSessionBusy || trackingGlobalJob;
   const otherGlobalJobRunning = globalJobRunning && !ownJob;
   const canPollStatus = Boolean(
-    visible && windowVisible && vmRunning && !isVMLifecycleJobRunning(job),
+    visible && windowVisible && access.view,
   );
   const pollIntervalMs = ownSessionBusy ? 800 : 5000;
   const progressMessage = ownGlobalJobRunning
@@ -92,7 +108,7 @@ export function derivePluginDesktopAppState({
       ? state?.message || ""
       : "";
   const progressHasDetails = Boolean(ownGlobalJobRunning && progressMessage);
-  const refreshDisabled = submitting || !vmRunning || isVMLifecycleJobRunning(job);
+  const refreshDisabled = submitting || !access.view;
 
   return {
     ownJob,
