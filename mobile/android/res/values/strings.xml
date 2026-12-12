@@ -19,6 +19,8 @@
     <string name="disconnect_hint">长按设备可取消连接</string>
     <string name="open_device">%1$s  ·  进入</string>
     <string name="some_connections_expired">部分设备的连接已失效，请重新连接。</string>
+    <string name="saved_computers">已配对的电脑</string>
+    <string name="connect_saved">%1$s  ·  连接</string>
     <string name="reconnect_paired">重新连接已配对电脑</string>
     <string name="back">返回</string>
     <string name="theme_system">跟随系统</string>

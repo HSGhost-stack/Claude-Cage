@@ -19,6 +19,8 @@
     <string name="disconnect_hint">Чтобы отключиться, нажмите и удерживайте название компьютера.</string>
     <string name="open_device">%1$s · Открыть</string>
     <string name="some_connections_expired">Связь с частью устройств потеряна. Подключитесь снова.</string>
+    <string name="saved_computers">Сохранённые компьютеры</string>
+    <string name="connect_saved">%1$s · Подключить</string>
     <string name="reconnect_paired">Подключиться к сохранённому компьютеру</string>
     <string name="back">Назад</string>
     <string name="theme_system">Как в системе</string>

@@ -421,7 +421,7 @@ public final class MainActivity extends Activity {
                 entry.setOnLongClickListener(v -> {confirmDisconnect(connected); return true;});
             }
         }
-        if (credentials.saved() && !code) button(form, getString(R.string.reconnect_paired), false, v -> connect());
+        if (!code) savedComputerButtons();
         statusView();
         form.setFocusableInTouchMode(true);
         form.requestFocus();
@@ -442,6 +442,28 @@ public final class MainActivity extends Activity {
         }
     }
 
+    // savedComputerButtons offers every computer this phone has paired with
+    // and is not connected to now; tapping one connects that computer.
+    private void savedComputerButtons() {
+        JSONArray saved = credentials.hosts();
+        java.util.List<JSONObject> offline = new java.util.ArrayList<>();
+        for (int i = 0; i < saved.length(); i++) {
+            JSONObject host = saved.optJSONObject(i);
+            if (host != null && connectedById(host.optString("id")) == null) offline.add(host);
+        }
+        if (offline.isEmpty()) {
+            if (credentials.saved() && connections.isEmpty()) button(form, getString(R.string.reconnect_paired), false, v -> connect());
+            return;
+        }
+        label(getString(R.string.saved_computers), 15);
+        for (int i = 0; i < offline.size(); i++) {
+            JSONObject host = offline.get(i);
+            String name = host.optString("name");
+            if (name.isEmpty()) name = getString(R.string.computer_numbered, i + 1);
+            String id = host.optString("id");
+            button(form, getString(R.string.connect_saved, name), false, v -> selectDevice(id));
+        }
+    }
     private void settingsPage(Page next, String name, Runnable back) {
         layout(next);
         ScrollView scroll = new ScrollView(this);
