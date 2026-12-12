@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -71,6 +72,20 @@ func TestReviewMarketArchiveAndSign(t *testing.T) {
 	old := catalog.UpdateKey
 	t.Cleanup(func() { catalog.UpdateKey = old })
 	catalog.UpdateKey = string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub}))
+	folded := bytes.ReplaceAll(keyPEM, []byte("\n"), []byte(" "))
+	wide := []byte{0xff, 0xfe}
+	for _, c := range folded {
+		wide = append(wide, c, 0)
+	}
+	for _, data := range [][]byte{append([]byte("\ufeff"), keyPEM...), folded, wide} {
+		_, err := signed(doc, data)
+		must(err)
+	}
+	for _, data := range [][]byte{wide[:len(wide)-1], []byte("-----BEGIN PRIVATE KEY----- !!! -----END PRIVATE KEY-----"), folded[:len(folded)-5]} {
+		if _, err := signed(doc, data); err == nil {
+			t.Fatal("accepted malformed key")
+		}
+	}
 	env, err := signed(doc, keyPEM)
 	must(err)
 	checked, err := desktopreview.Verify(env)

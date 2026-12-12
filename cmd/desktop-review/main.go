@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -18,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/desktopreview"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
@@ -168,8 +170,43 @@ func reviewGrant(repo, plugin, app string, hosts []string) (desktopreview.Grant,
 	return desktopreview.Grant{Plugin: plugin, App: app, Digest: digest, Hosts: hosts}, nil
 }
 
+// Match the Windows and workbench publishers. Editors can save a PEM
+// with a BOM or fold its line breaks into spaces. Normalize in memory only.
+func releasePEM(data []byte) *pem.Block {
+	if b, _ := pem.Decode(data); b != nil {
+		return b
+	}
+	text := string(data)
+	if len(data) >= 2 && data[0] == 0xff && data[1] == 0xfe {
+		if len(data)%2 != 0 {
+			return nil
+		}
+		words := make([]uint16, 0, len(data)/2-1)
+		for i := 2; i < len(data); i += 2 {
+			words = append(words, uint16(data[i])|uint16(data[i+1])<<8)
+		}
+		text = string(utf16.Decode(words))
+	}
+	for _, kind := range []string{"EC PRIVATE KEY", "PRIVATE KEY"} {
+		_, rest, ok := strings.Cut(text, "-----BEGIN "+kind+"-----")
+		if !ok {
+			continue
+		}
+		body, _, ok := strings.Cut(rest, "-----END "+kind+"-----")
+		if !ok {
+			return nil
+		}
+		der, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(body), ""))
+		if err != nil || len(der) == 0 {
+			return nil
+		}
+		return &pem.Block{Type: kind, Bytes: der}
+	}
+	return nil
+}
+
 func signed(doc desktopreview.Document, keyData []byte) ([]byte, error) {
-	b, _ := pem.Decode(keyData)
+	b := releasePEM(keyData)
 	if b == nil {
 		return nil, errors.New("签名密钥格式无效")
 	}
