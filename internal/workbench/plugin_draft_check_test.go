@@ -599,3 +599,20 @@ func TestReviewShowsChangesSinceTheInstalledVersion(t *testing.T) {
 		t.Fatalf("manifest forms:\n%s\n---\n%s", file.InstalledContent, file.CompareContent)
 	}
 }
+
+func TestConversationDraftNeedsReviewWhenCapabilitiesChange(t *testing.T) {
+	before := hostbridge.Manifest{Name: "adapter", Kind: hostbridge.KindGuest, Roles: []string{"conversations"}, Contributes: &hostbridge.Contributes{
+		Conversations: []hostbridge.ConversationsApp{{App: "demo", Sources: []hostbridge.ConversationSource{{ID: "desktop", Kind: "desktop"}}}},
+	}}
+	if !strings.Contains(draftForm(before), `"conversations"`) || !strings.Contains(draftForm(before), `"roles"`) {
+		t.Fatal("the review diff must preserve the installed role")
+	}
+	if changes := devSurfaceChanges(before, before); len(changes) != 0 {
+		t.Fatalf("unchanged capabilities: %v", changes)
+	}
+	after := before
+	after.Contributes = &hostbridge.Contributes{Conversations: []hostbridge.ConversationsApp{{App: "demo", Sources: []hostbridge.ConversationSource{{ID: "desktop", Kind: "desktop", Continue: &hostbridge.ConversationContinue{Send: true}}}}}}
+	if changes := devSurfaceChanges(before, after); len(changes) != 1 || changes[0] != "conversations" {
+		t.Fatalf("sending must require review: %v", changes)
+	}
+}

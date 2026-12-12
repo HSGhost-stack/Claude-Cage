@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
+	"github.com/Lee-xeo/Claude-Cage/internal/conversations"
 )
 
 // DraftManifestFile is the neutral manifest filename authored inside extension
@@ -42,7 +42,7 @@ type DraftManifest struct {
 	Platforms   []string     `json:"platforms,omitempty"`
 	Permissions []string     `json:"permissions"`
 	Categories  []string     `json:"categories,omitempty"`
-	Roles       []string     `json:"roles,omitempty"` // the accounts role only
+	Roles       []string     `json:"roles,omitempty"`
 	Contributes *Contributes `json:"contributes"`
 }
 
@@ -76,8 +76,13 @@ func ParseDraftManifest(data []byte) (DraftManifest, error) {
 		return DraftManifest{}, errors.New("at most one MCP server is supported")
 	}
 	for _, role := range draft.Roles {
-		if role != accounts.Role {
+		if !guestRole(role) {
 			return DraftManifest{}, fmt.Errorf("role %q is not supported in drafts", role)
+		}
+	}
+	if slices.Contains(draft.Roles, conversations.Role) {
+		if draft.Target != DraftTargetWorkspace || len(draft.Contributes.Conversations) == 0 || len(draft.Contributes.MCPServers) != 1 || len(draft.Contributes.MCPServers[0].Command) == 0 {
+			return DraftManifest{}, errors.New("the conversations role needs a workspace server and conversation sources")
 		}
 	}
 	if draft.Target == DraftTargetWorkspace && len(draft.Platforms) > 0 {
@@ -102,50 +107,13 @@ func TranslateDraftManifest(draft DraftManifest, overrideKind, minEngine string)
 		}
 		kind = overrideKind
 	}
+	// Use the same feature floors as market plugins, including desktop
+	// launchers. An explicit range is still checked by parseManifest.
 	if minEngine == "" {
 		minEngine = DefaultDraftEngineRange
-		// A draft never names an engine range; one that uses view presentation
-		// gets the first version that reads it.
-		for _, view := range draft.Contributes.Views {
-			if view.Presentation != "" || view.Width != 0 || view.Height != 0 {
-				minEngine = fmt.Sprintf(">=%d.%d.%d", floatingViewsSince[0], floatingViewsSince[1], floatingViewsSince[2])
-				break
-			}
-		}
-		// A forwarded service needs the first version that connects to one.
-		for _, server := range draft.Contributes.MCPServers {
-			if server.Proxy != nil {
-				minEngine = fmt.Sprintf(">=%d.%d.%d", proxySince[0], proxySince[1], proxySince[2])
-			}
-			// Declared tools need the first version that reads them.
-			if floor, ok := engineFloor(minEngine); server.Tools != nil && (!ok || slices.Compare(floor[:], declaredToolsSince[:]) < 0) {
-				minEngine = fmt.Sprintf(">=%d.%d.%d", declaredToolsSince[0], declaredToolsSince[1], declaredToolsSince[2])
-			}
-		}
-		// Accounts need the first version that keeps them.
-		if floor, ok := engineFloor(minEngine); (len(draft.Contributes.Accounts) > 0 || len(draft.Roles) > 0) && (!ok || slices.Compare(floor[:], accountsSince[:]) < 0) {
-			minEngine = fmt.Sprintf(">=%d.%d.%d", accountsSince[0], accountsSince[1], accountsSince[2])
-		}
-		// Fallback client files need the first version that reads them.
-		for _, app := range draft.Contributes.Accounts {
-			if floor, ok := engineFloor(minEngine); app.SearchClient != nil && len(app.SearchClient.MCPConfig.FallbackFiles) > 0 && (!ok || slices.Compare(floor[:], fallbackFilesSince[:]) < 0) {
-				minEngine = fmt.Sprintf(">=%d.%d.%d", fallbackFilesSince[0], fallbackFilesSince[1], fallbackFilesSince[2])
-			}
-		}
-		// Client declarations need the first version that reads them.
-		if floor, ok := engineFloor(minEngine); len(draft.Contributes.Clients) > 0 && (!ok || slices.Compare(floor[:], clientsSince[:]) < 0) {
-			minEngine = fmt.Sprintf(">=%d.%d.%d", clientsSince[0], clientsSince[1], clientsSince[2])
-		}
-		// What makes a declared application an agent of the workbench
-		// needs the first version that reads it.
-		agentTraits := slices.ContainsFunc(draft.Contributes.Clients, ClientDeclaration.usesAgentTraits) ||
-			slices.ContainsFunc(draft.Contributes.Accounts, func(app AccountsApp) bool { return app.CLI != nil && len(app.CLI.Resume) > 0 })
-		if floor, ok := engineFloor(minEngine); agentTraits && (!ok || slices.Compare(floor[:], agentTraitsSince[:]) < 0) {
-			minEngine = fmt.Sprintf(">=%d.%d.%d", agentTraitsSince[0], agentTraitsSince[1], agentTraitsSince[2])
-		}
-		// The platform API needs the first version that serves it.
-		if floor, ok := engineFloor(minEngine); draft.Contributes.Platform != nil && (!ok || slices.Compare(floor[:], platformSince[:]) < 0) {
-			minEngine = fmt.Sprintf(">=%d.%d.%d", platformSince[0], platformSince[1], platformSince[2])
+		need := (Manifest{Roles: draft.Roles, Contributes: draft.Contributes}).requiredEngineFloor()
+		if floor, ok := engineFloor(minEngine); !ok || slices.Compare(need[:], floor[:]) > 0 {
+			minEngine = fmt.Sprintf(">=%d.%d.%d", need[0], need[1], need[2])
 		}
 	}
 	platforms := draft.Platforms
@@ -260,6 +228,15 @@ func ValidateDraftDir(dir, expectedName, overrideKind, minEngine string) (Manife
 	if manifest.Kind == KindHost && len(manifest.serverCommand()) > 0 {
 		if _, declared := manifest.DeclaredTools(); !declared {
 			return Manifest{}, nil, ErrNoDeclaration
+		}
+	}
+
+	for _, app := range manifest.Contributes.DesktopApps {
+		if app.CLIPathEnv != "" {
+			info, err := os.Lstat(filepath.Join(dir, "desktop-cli.py"))
+			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+				return Manifest{}, nil, errors.New("cliPathEnv needs a non-empty desktop-cli.py in the draft")
+			}
 		}
 	}
 

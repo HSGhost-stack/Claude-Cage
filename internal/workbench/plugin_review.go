@@ -83,7 +83,7 @@ func draftForm(m hostbridge.Manifest) string {
 		perms = []string{}
 	}
 	data, _ := json.MarshalIndent(hostbridge.DraftManifest{Name: m.Name, DisplayName: m.DisplayName, Version: m.Version, Description: m.Description,
-		Icon: m.Icon, Target: target, Platforms: m.Platforms, Permissions: perms, Categories: m.Categories, Contributes: m.Contributes}, "", "  ")
+		Icon: m.Icon, Target: target, Platforms: m.Platforms, Permissions: perms, Categories: m.Categories, Roles: m.Roles, Contributes: m.Contributes}, "", "  ")
 	return string(data) + "\n"
 }
 

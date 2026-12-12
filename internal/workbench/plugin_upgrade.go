@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -93,6 +94,12 @@ func devSurfaceChanges(before, after hostbridge.Manifest) []string {
 	}
 	if !sameStrings(desktopApps(before), desktopApps(after)) {
 		changes = append(changes, "desktopApps")
+	}
+	if !sameStrings(before.Roles, after.Roles) {
+		changes = append(changes, "roles")
+	}
+	if !reflect.DeepEqual(before.Conversations(), after.Conversations()) {
+		changes = append(changes, "conversations")
 	}
 	if !sameStrings(before.PlatformShape(), after.PlatformShape()) {
 		changes = append(changes, "platform")

@@ -1,6 +1,8 @@
 package hostbridge
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -79,5 +81,39 @@ func TestDesktopCLIPathRequiresConversationPlugin(t *testing.T) {
 		if _, err := parseManifest([]byte(invalid)); err == nil {
 			t.Fatal("invalid desktop CLI entry accepted")
 		}
+	}
+}
+
+func TestConversationDraftTranslation(t *testing.T) {
+	raw := `{"name":"demo-app","version":"1.0.0","description":"A desktop adapter.","target":"workspace","permissions":[],"roles":["conversations"],
+		"contributes":{"mcpServers":[{"id":"adapter","command":["python3","server.py"]}],
+		"conversations":[{"app":"demo","sources":[{"id":"desktop","kind":"desktop","continue":{"send":true}}]}],
+		"desktopApps":[{"id":"demo","title":"Demo","command":["demo"],"cliPathEnv":"DEMO_CLI_PATH",
+		"source":{"type":"archive","resolve":["resolve.py"],"hosts":["example.org"]}}]}}`
+	dir := t.TempDir()
+	write := func(file, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(DraftManifestFile, raw)
+	if _, _, err := ValidateDraftDir(dir, "demo-app", "", ""); err == nil || !strings.Contains(err.Error(), "desktop-cli.py") {
+		t.Fatalf("missing launcher: %v", err)
+	}
+	write("desktop-cli.py", "#!/usr/bin/python3\n")
+	m, _, err := ValidateDraftDir(dir, "demo-app", "", "")
+	if err != nil || m.Engines.Cage != ">=0.2.14" || !m.HasRole("conversations") || !m.Conversations()[0].Sources[0].Continue.Send {
+		t.Fatalf("translation: %+v, %v", m, err)
+	}
+	if _, _, err := ValidateDraftDir(dir, "demo-app", KindHost, ""); err == nil {
+		t.Fatal("accepted a host override")
+	}
+	if _, _, err := ValidateDraftDir(dir, "demo-app", "", ">=0.2.13"); err == nil {
+		t.Fatal("accepted a launcher on an old engine")
+	}
+	write(DraftManifestFile, strings.Replace(raw, `"cliPathEnv":"DEMO_CLI_PATH",`, "", 1))
+	if m, _, err := ValidateDraftDir(dir, "demo-app", "", ""); err != nil || m.Engines.Cage != ">=0.2.13" {
+		t.Fatalf("plain adapter: %+v, %v", m, err)
 	}
 }

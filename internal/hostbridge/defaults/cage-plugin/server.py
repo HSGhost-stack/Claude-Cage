@@ -104,7 +104,7 @@ Required fields:
 - `description`: concise one-sentence functional summary.
 - `target`: `"workspace"` (the default; runs beside the current session without a confirmation per call) or `"local"` (for tools that need the user's desktop apps, screen or input; the user confirms each call).
 - `permissions`: array of required capabilities from `["files", "commands", "screen", "input", "network"]`, or `[]`.
-- `contributes`: object containing `mcpServers` (at most 1 server), optional `views`, optional `settings`, optional `accounts`, and optional `platform`.
+- `contributes`: object containing `mcpServers` (at most 1 server), optional `views`, optional `settings`, optional `accounts`, `desktopApps`, `conversations` and `platform`.
 
 For API keys, prefer the vault over `secret` settings: declare `contributes.platform` and let the app keep the key and fill it into each request, so the key never reaches the workspace. The same declaration lets each credential use its own proxy node. See the `platform` topic.
 
@@ -112,7 +112,8 @@ To let the user keep several accounts of another app (a desktop or terminal assi
 
 To bring an MCP service that already runs on the user's computer (an IDE, a database client, a design tool) to the assistant, do not write a server that relays it: use the `proxy-mcp` template, a manifest only. See the `proxy` topic.
 
-Optional fields: `roles` (only `["accounts"]`, see the `accounts` topic), `displayName` (max 80 chars), `icon` (`.svg` or `.png` <= 256 KB), `categories` (up to 3 from `desktop`, `developer`, `system`, `network`, `files`, `productivity`, `example`), `platforms` (only when `target` is `"local"`: `darwin`, `linux`, `windows`).
+Optional fields: `roles` (`accounts` or `conversations` for workspace servers, see the `accounts` topic), `displayName` (max 80 chars), `icon` (`.svg` or `.png` <= 256 KB), `categories` (up to 3 from `desktop`, `developer`, `system`, `network`, `files`, `productivity`, `example`), `platforms` (only when `target` is `"local"`: `darwin`, `linux`, `windows`).
+For phone conversations declare the `conversations` role and `contributes.conversations`. Each app names its sources (id and kind `cli` or `desktop`). Provide conversations_list and conversation_read, plus conversation_send, conversation_stop and conversation_respond when continue.send is true. A desktopApps entry with cliPathEnv also needs desktop-cli.py.
 No unknown fields are allowed anywhere in `extension.json`.
 """,
     "mcp": """# MCP Server Rules
@@ -1520,6 +1521,61 @@ def account_tools_needed(manifest: dict[str, Any]) -> set[str]:
     return needed
 
 
+def validate_conversation_apps(data: dict[str, Any], servers: list[Any]) -> list[str]:
+    """Check the draft shape here. The workbench checks sources and commands before submission."""
+    contributes = data["contributes"]
+    apps = contributes.get("conversations", [])
+    desktops = contributes.get("desktopApps", [])
+    role = "conversations" in (data.get("roles") or [])
+    if not isinstance(apps, list) or not isinstance(desktops, list):
+        return ["conversations and desktopApps must be arrays"]
+    if not (apps or desktops or role):
+        return []
+    errors = []
+    if data.get("target") != "workspace":
+        errors.append('conversations and desktopApps need target "workspace"')
+    if len(apps) > 4 or len(desktops) > 4:
+        errors.append("at most four entries each in conversations and desktopApps")
+    if role != bool(apps) or (role and (len(servers) != 1 or not isinstance(servers[0], dict) or not servers[0].get("command"))):
+        errors.append("conversations needs the matching role, sources and one workspace server")
+    for app in apps:
+        if not isinstance(app, dict) or set(app) != {"app", "sources"} or not valid_id(app.get("app")):
+            errors.append("each conversations entry needs an app id and sources")
+            continue
+        if not isinstance(app["sources"], list) or not 1 <= len(app["sources"]) <= 4:
+            errors.append("a conversation app needs one to four sources")
+            continue
+        for source in app["sources"]:
+            if (not isinstance(source, dict) or set(source) - {"id", "kind", "title", "continue"}
+                    or not valid_id(source.get("id")) or source.get("kind") not in ("cli", "desktop")):
+                errors.append("a conversation source needs an id and kind cli or desktop")
+                continue
+            options = source.get("continue", {})
+            if not isinstance(options, dict) or set(options) - {"terminal", "desktop", "send"}:
+                errors.append("invalid conversation continuation options")
+    for app in desktops:
+        if (not isinstance(app, dict) or set(app) - {"id", "title", "icon", "command", "source", "schemes", "packages", "cliPathEnv"}
+                or not valid_id(app.get("id")) or not app.get("title") or not isinstance(app.get("command"), list) or not app["command"]):
+            errors.append("each desktopApps entry needs an id, title, source and command")
+            continue
+        source = app.get("source")
+        if not isinstance(source, dict) or source.get("type") not in ("apt", "deb", "archive"):
+            errors.append("desktopApps source must be apt, deb or archive")
+        if "cliPathEnv" in app and (not role or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,53}_CLI_PATH", str(app["cliPathEnv"]))):
+            errors.append("cliPathEnv needs a *_CLI_PATH name and the conversations role")
+    return errors
+
+
+def conversation_tools_needed(manifest: dict[str, Any]) -> set[str]:
+    apps = manifest["contributes"].get("conversations", [])
+    if not apps:
+        return set()
+    needed = {"conversations_list", "conversation_read"}
+    if any(source.get("continue", {}).get("send") for app in apps for source in app["sources"]):
+        needed.update(("conversation_send", "conversation_stop", "conversation_respond"))
+    return needed
+
+
 def validate_platform(platform: Any) -> list[str]:
     """Checks the shape of contributes.platform; the app checks the rest."""
     if platform is None:
@@ -1625,15 +1681,16 @@ def validate_manifest_dict(data: Any, expected_name: str) -> tuple[list[str], li
 
     if "roles" in data:
         roles = data["roles"]
-        if not isinstance(roles, list) or len(set(map(str, roles))) != len(roles) or not all(r == ACCOUNT_ROLE for r in roles):
-            errors.append('roles may only be ["accounts"] in a draft')
+        if not isinstance(roles, list) or len(set(map(str, roles))) != len(roles) or not all(r in (ACCOUNT_ROLE, "conversations") for r in roles):
+            errors.append('draft roles may include accounts and conversations once each')
+            return errors, warnings, None
 
     contributes = data.get("contributes")
     if not isinstance(contributes, dict):
         errors.append("contributes must be an object")
         return errors, warnings, None
 
-    allowed_contributes = {"mcpServers", "views", "settings", "accounts", "platform", "clients"}
+    allowed_contributes = {"mcpServers", "views", "settings", "accounts", "platform", "clients", "conversations", "desktopApps"}
     unknown_c = sorted(set(contributes.keys()) - allowed_contributes)
     if unknown_c:
         errors.append(f"contributes contains unknown fields: {', '.join(unknown_c)}")
@@ -1785,6 +1842,7 @@ def validate_manifest_dict(data: Any, expected_name: str) -> tuple[list[str], li
         elif "choices" in st and st["choices"]:
             errors.append(f"settings[{idx}].choices is only valid when type is choice")
 
+    errors.extend(validate_conversation_apps(data, servers))
     errors.extend(validate_accounts(contributes.get("accounts"), data, servers))
 
     return errors, warnings, data
@@ -2040,6 +2098,10 @@ def run_validation(name: str, update_declaration: bool = False) -> dict[str, Any
                 errors.append(f"icon file '{icon}' exceeds 256 KB")
 
         contributes = manifest.get("contributes") or {}
+        if not errors and any(app.get("cliPathEnv") for app in contributes.get("desktopApps", [])):
+            launcher = draft_dir / "desktop-cli.py"
+            if not launcher.is_file() or not launcher.stat().st_size:
+                errors.append("cliPathEnv needs a non-empty desktop-cli.py in the draft")
         for view in contributes.get("views") or []:
             v_err, v_warn = check_view_csp(draft_dir, view)
             errors.extend(v_err)
@@ -2064,6 +2126,8 @@ def run_validation(name: str, update_declaration: bool = False) -> dict[str, Any
                 errors.extend(m_err)
                 offered = {t.get("name") for t in raw_tools or [] if isinstance(t, dict)}
                 if raw_tools is not None:
+                    for tool in sorted(conversation_tools_needed(manifest) - offered):
+                        errors.append(f"the server does not offer {tool}, which the conversations role needs")
                     for tool in sorted(account_tools_needed(manifest) - offered):
                         errors.append(f"the server does not offer {tool}, which the accounts role needs (see the accounts topic)")
                 if raw_tools is not None and "tools" in servers[0]:
