@@ -17,3 +17,7 @@
 .device-dialog footer button { min-height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); color: var(--ink); font: inherit; }
 .interface-notice { display: flex; align-items: center; gap: 6px; margin: 8px 12px 0; padding: 8px 10px; border-radius: 10px; background: var(--soft); font-size: 12px; line-height: 1.5; }
 .interface-notice svg { flex: none; }
+.tool-row { display: flex; align-items: center; gap: 2px; }
+.tool-row .tool-link { flex: 1; min-width: 0; }
+.tool-expand { flex: none; width: 40px; height: 40px; }
+.tool-sub { min-height: 40px; padding-left: 44px; font-weight: 500; font-size: 14px; }

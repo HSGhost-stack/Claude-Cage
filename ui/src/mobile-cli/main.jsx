@@ -21,6 +21,7 @@ import { MessageBody, ToolActivity, TranscriptContext } from "./transcript";
 import { AgentTerminal, NewConversationDialog } from "./agent-terminal.jsx";
 import { startAccount, terminalID } from "./agent-terminal.mjs";
 import { AgentConversation, DesktopChoice } from "./agent-conversation.jsx";
+import { appKey } from "./desktop-apps.jsx";
 import { conversationKey, conversationPath, desktopOrigin, validTarget } from "./agent-conversations.mjs";
 import { PluginCards, PluginFrame, QuickActions, usePhoneDialogs, usePluginViewsBase, viewKey } from "./plugin-views.jsx";
 
@@ -177,8 +178,9 @@ function App() {
         // The agents' terminals come with the catalog. A host that does not
         // know them yet answers an error, which only leaves them out.
         const optional = promise => promise.catch(error => { if (controller.signal.aborted || accessDenied(error)) throw error; return null; });
-        const [info, list, agentTerminals, conversationAgents, pluginViews] = await Promise.all([request("/projects", options), request("/sessions", options),
-          optional(request("/terminals", options)), optional(mobileRequest("/agents", options)), optional(mobileRequest("/views", options))]);
+        const [info, list, agentTerminals, conversationAgents, pluginViews, desktopApps] = await Promise.all([request("/projects", options), request("/sessions", options),
+          optional(request("/terminals", options)), optional(mobileRequest("/agents", options)), optional(mobileRequest("/views", options)),
+          optional(mobileRequest("/apps", options))]);
         // Other agents' conversations, for the projects open in the list.
         const shown = (info.projects || []).filter((p, index) => p.path === route().project || expandedNow.current.get(p.path) || (!route().project && index === 0));
         const lists = conversationAgents?.agents?.some(agent => !agent.builtin) ? await Promise.all(shown.map(p =>
@@ -188,6 +190,8 @@ function App() {
         setCatalog(previous => ({ ...info, sessions: (list.sessions || []).map(session => list.notice ? {...session, active:false} : session),
           agents: agentTerminals?.agents || [], terminals: agentTerminals?.terminals || [],
           conversationAgents: conversationAgents?.agents || [], views: pluginViews?.views || [],
+          // A computer too old to list its programs keeps Claude Desktop.
+          apps: desktopApps?.apps || [{ id: "claude", title: "Claude Desktop" }],
           conversations: { ...(previous?.conversations || {}), ...Object.fromEntries(lists) } })); setGate(""); setError(mobileBackendText(list.notice) || "");
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -403,8 +407,10 @@ function App() {
     return () => window.removeEventListener("cage-open-archives", openArchives);
   }, [current.project]);
   const sidebarProps = {
-    active: current.tool === "view" ? "view:" + current.view : current.desktopApp ? "" : current.tool,
-    pluginPages, onPluginPage: openPluginPage,
+    active: current.tool === "view" ? "view:" + current.view : current.tool === "desktop" ? appKey(current.desktopApp?.app || "claude", current.desktopApp?.account || "") : current.tool,
+    pluginPages, onPluginPage: openPluginPage, apps: catalog?.apps || [],
+    onApp: (app, account, accountTitle) => app.id === "claude" ? selectTool("desktop")
+      : openDesktopApp(app.id, account, accountTitle ? app.title + " · " + accountTitle : app.title),
     name: catalog?.host || devices.devices.find(d => d.id === devices.current)?.name,
     onTool: selectTool,
     onSettings: () => settingsPage("settings"),
@@ -434,7 +440,8 @@ function App() {
             ? <div className="topbar-chat-slot" ref={setHeaderSlot} />
             : <div className="topbar-title-slot"><span>{current.tool === "archived" ? mobileText("已归档会话") : current.tool === "settings" ? mobileText("设置")
               : current.tool === "code" && current.terminal ? catalog?.terminals?.find(entry => entry.id === current.terminal)?.title || mobileText("终端")
-              : current.tool === "view" ? catalog?.views?.find(view => viewKey(view) === current.view)?.title || mobileText("插件") : activeTool?.name || "Claude Code"}</span></div>
+              : current.tool === "view" ? catalog?.views?.find(view => viewKey(view) === current.view)?.title || mobileText("插件")
+              : current.tool === "desktop" && current.desktopApp ? current.desktopApp.title || mobileText("桌面程序") : activeTool?.name || "Claude Code"}</span></div>
       ) : (
         <div className="top-actions"><div className="connection-host"><Monitor size={16} /><span>{catalog?.host || mobileText("连接电脑")}</span></div></div>
       )}

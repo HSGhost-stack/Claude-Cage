@@ -198,6 +198,8 @@ func TestHostAllowsForkRoutesExactly(t *testing.T) {
 		{"POST", "/api/mobile/conversations/codex/default/x/terminal", "", true},
 		{"GET", "/api/mobile/conversations/codex/acc1/x/send", "", false},
 		{"GET", "/api/mobile/views", "", true},
+		{"GET", "/api/mobile/apps", "", true},
+		{"POST", "/api/mobile/apps", "", false},
 		{"GET", "/api/mobile/views/icon/system-status/cpu", "", true},
 		{"GET", "/api/mobile/views/files/system-status/cpu/index.html", "", true},
 		{"GET", "/api/mobile/views/files/system-status/cpu/assets/app.js", "", true},

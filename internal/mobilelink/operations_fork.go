@@ -21,7 +21,7 @@ var (
 func forkAllowed(method string, u *url.URL) bool {
 	path, query := u.Path, u.RawQuery
 	switch {
-	case path == "/api/mobile/agents" || path == "/api/mobile/views":
+	case path == "/api/mobile/agents" || path == "/api/mobile/views" || path == "/api/mobile/apps":
 		return method == http.MethodGet && query == ""
 	case path == "/api/mobile/conversations":
 		return method == http.MethodGet && len(query) <= 2048 && workspaceQuery.MatchString(query)

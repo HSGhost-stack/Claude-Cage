@@ -7,6 +7,7 @@ import { AgentTerminalRows, ClaudeGroupTitle, agentTreeTitle } from "./agent-ter
 import { DeviceHeading, InterfaceNotice } from "./device-switcher.jsx";
 import { PluginPageTools } from "./plugin-views.jsx";
 import { ClaudeSessionRows } from "./agent-conversation.jsx";
+import { AppTools } from "./desktop-apps.jsx";
 
 export const workspaceTools = [
   {id:"browser", name:mobileText("浏览器"), icon:Globe2},
@@ -70,15 +71,16 @@ export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, 
   </section>;
 }
 
-function WorkspaceSidebarBody({active, name, onTool, onExit, onSettings, nativePhone, pluginPages = [], onPluginPage, children}) {
+function WorkspaceSidebarBody({active, name, onTool, onExit, onSettings, nativePhone, pluginPages = [], onPluginPage, apps = [], onApp, children}) {
   return <>
     <DeviceHeading name={name} />
     <InterfaceNotice />
     <div className="drawer-content">
-      <nav className="workspace-tools" aria-label={mobileText("远程工具")}>{workspaceTools.map(({id, name:toolName, icon:Icon}) =>
+      <nav className="workspace-tools" aria-label={mobileText("远程工具")}>{workspaceTools.filter(tool => tool.id === "browser").map(({id, name:toolName, icon:Icon}) =>
         <button key={id} type="button" className="tool-link" aria-current={id === active ? "page" : undefined} onClick={() => onTool(id)}>
           <Icon size={19} /><span>{toolName}</span>
         </button>)}
+        <AppTools apps={apps} active={active} onOpen={onApp} />
         <PluginPageTools pages={pluginPages} active={active} onOpen={onPluginPage} /></nav>
       {children}
     </div>
