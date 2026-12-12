@@ -185,6 +185,33 @@ def restore_layout():
         conn.close()
 
 
+# A plugin application keeps the layout it has on a computer. Squeezed to a
+# phone's width it drops to its narrow layout, which hides its side bar (Codex
+# switches at 768 CSS pixels and allows no window under 480x600), so its
+# display is never under this logical size. The phone sees it scaled to fit.
+# Claude Desktop reflows to the phone's own size instead.
+APP_LAYOUT_MIN = (800, 600)
+
+
+def app_geometry(size, requested, fixed, dynamic):
+    """Density and display pixels for a plugin application shown on a phone
+    of CSS `size` at pixel ratio `requested`.
+
+    The logical display keeps the phone's aspect ratio and is at least
+    APP_LAYOUT_MIN. A display that follows its viewer lowers its density, so
+    the larger layout still fills the phone's own pixels and stays sharp;
+    a fixed-density display grows instead and the frame is scaled down."""
+    k = max(1, APP_LAYOUT_MIN[0] / size[0], APP_LAYOUT_MIN[1] / size[1])
+    logical = (size[0] * k, size[1] * k)
+    if dynamic:
+        scale = max(.75, math.floor(requested / k * 64) / 64)
+        scale = min(scale, 8192 / max(logical))
+    else:
+        scale = fixed
+    # Rounded up, so the layout never ends a pixel under its minimum.
+    return scale, tuple(min(8192, math.ceil(value * scale - 1e-6)) for value in logical)
+
+
 def fitted_window(size, window):
     """Phone CSS rectangle actually occupied by the remote window."""
     ratio = min(size[0] / window.width, size[1] / window.height)
@@ -275,20 +302,29 @@ class View:
                                                 'pid':int(self.values(win, '_NET_WM_PID')[0])}
                 layout = {'width':current[0], 'height':current[1], 'scale':self.scale, 'minimums':minimums}
                 if getattr(self, 'app', ''):
-                    # The computer's resize of this display waits for the phone (accountDesktopResizeScript).
+                    # The computer's resize of this display waits for the phone (desktopAppResizeScript).
                     layout['app'] = self.app
                 save_layout(layout)
-            scale = min(self.requested_scale, 8192 / max(self.size)) if self.dynamic_scale else self.scale
+            pixels = None
+            if getattr(self, 'app', ''):
+                scale, pixels = app_geometry(self.size, self.requested_scale, self.scale, self.dynamic_scale)
+            else:
+                scale = min(self.requested_scale, 8192 / max(self.size)) if self.dynamic_scale else self.scale
             if scale != self.scale:
                 set_display_scale(scale)
                 self.scale = scale
                 self.scale_ready = time.monotonic() + .2
-            pixels = tuple(round(value * self.scale) for value in self.size)
+            if pixels is None:
+                pixels = tuple(round(value * self.scale) for value in self.size)
             if current != pixels:
                 display_size(*pixels)
             self.pixels = pixels
 
     def fit_window(self, win, geometry):
+        if getattr(self, 'app', ''):
+            # The application's display already has room for its layout. One
+            # whose own minimum is larger still is shown whole, scaled down.
+            return
         width, height = self.pixels
         if geometry.width <= width and geometry.height <= height:
             return
@@ -394,7 +430,8 @@ class View:
             return {'id': self.id, 'frame_tag': frame_tag, 'unchanged': True}
         image = Image.frombytes('RGB', (g.width, g.height), raw_bytes, 'raw', 'BGRX')
         ratio, left, top = fitted_window(self.size, g)
-        density = min(self.scale, 1 / ratio)
+        # An application's lowered density still fills the phone's pixels.
+        density = min(self.requested_scale if getattr(self, 'app', '') else self.scale, 1 / ratio)
         canvas = Image.new('RGB', (max(1, round(self.size[0] * density)),
                                    max(1, round(self.size[1] * density))), '#181818')
         image.thumbnail((max(1, round(g.width * ratio * density)), max(1, round(g.height * ratio * density))),

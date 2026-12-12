@@ -122,8 +122,56 @@ class AppViewTests(unittest.TestCase):
             layout = json.loads((root / 'layout.json').read_text())
             self.assertEqual(layout['app'], INSTANCE)
             self.assertEqual((layout['width'], layout['height']), (2000, 1400))
-            resized.assert_called_once_with(780, 1280)
+            # A fixed-density display grows to the application's layout (800 logical wide).
+            resized.assert_called_once_with(1600, 2626)
             self.assertIn('"app": "' + INSTANCE + '"', (root / 'layout.json').read_text())
+
+    def test_application_keeps_a_desktop_layout_on_a_phone(self):
+        geometry = self.view.app_geometry
+        # Portrait phone at 3x: the window is 800 logical pixels wide, drawn
+        # into the phone's own 1170 pixels at a lower density.
+        scale, pixels = geometry((390, 640), 3, 2, True)
+        self.assertEqual(scale, 1.453125)
+        self.assertEqual(pixels, (1163, 1908))
+        self.assertGreaterEqual(pixels[0] / scale, 800)
+        self.assertLessEqual(pixels[0], 1170)
+        # Landscape: the height decides (600 logical), aspect ratio kept.
+        scale, pixels = geometry((844, 390), 3, 2, True)
+        self.assertGreaterEqual(pixels[1] / scale, 600)
+        self.assertAlmostEqual(pixels[0] / pixels[1], 844 / 390, places=2)
+        # A phone already larger than the minimum keeps its own size and density.
+        self.assertEqual(geometry((1024, 768), 2, 2, True), (2, (2048, 1536)))
+        # Low-density phones: the density stays readable and the display grows.
+        scale, pixels = geometry((390, 640), 1, 2, True)
+        self.assertEqual(scale, .75)
+        self.assertEqual(pixels, (600, 985))
+        # Without a settings manager the density is fixed and the display grows.
+        self.assertEqual(geometry((390, 640), 3, 2, False), (2, (1600, 2626)))
+
+    def test_dynamic_density_is_lowered_for_the_application(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            view = self.make_view(INSTANCE)
+            view.root = Mock()
+            view.root.get_geometry.return_value = types.SimpleNamespace(width=2560, height=1600)
+            view.values = lambda win, name: []
+            view.pixels, view.size, view.scale, view.requested_scale, view.dynamic_scale = None, (390, 640), 2, 3, True
+            with patch.object(self.view, 'layout_file', root / 'layout.json'), \
+                    patch.object(self.view, 'session_dir', return_value=root), \
+                    patch.object(self.view, 'set_display_scale') as density, \
+                    patch.object(self.view, 'display_size') as resized:
+                view.fit_display()
+            density.assert_called_once_with(1.453125)
+            resized.assert_called_once_with(1163, 1908)
+            self.assertEqual(json.loads((root / 'layout.json').read_text())['scale'], 2)
+
+    def test_application_minimum_size_is_never_lowered(self):
+        view = self.make_view(INSTANCE)
+        view.pixels = (1163, 1908)
+        win = Mock()
+        view.fit_window(win, types.SimpleNamespace(width=1440, height=1887))
+        win.set_wm_normal_hints.assert_not_called()
+        win.get_wm_normal_hints.assert_not_called()
 
 
 class AppControlTests(unittest.TestCase):
