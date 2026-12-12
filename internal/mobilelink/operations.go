@@ -93,6 +93,9 @@ func allowed(method string, u *url.URL) bool {
 	if u == nil || u.RawPath != "" || u.Opaque != "" || u.User != nil || u.Fragment != "" || u.ForceQuery {
 		return false
 	}
+	if forkAllowed(method, u) {
+		return true
+	}
 	if u.Path == "/api/mobile/cli/sessions" && u.RawQuery == "archived=true" {
 		return method == http.MethodGet
 	}

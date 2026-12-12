@@ -1133,5 +1133,22 @@ class ChannelTests(unittest.TestCase):
                 self.assertEqual((event["id"], event["event"]), (f"{late}:approval:a1", "approval_requested"))
                 self.assertFalse(select.select([watcher.stdout], [], [], 0.3)[0], "unexpected extra event")
 
+class OriginTests(unittest.TestCase):
+    def write(self, rows):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        path = Path(temporary.name) / "t.jsonl"
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        return path
+
+    def test_origin_is_the_first_entrypoint_and_also_the_other_kind(self):
+        self.assertEqual(channel.history_origin(self.write([{"type": "summary"}, {"entrypoint": "claude-desktop", "type": "user"},
+                                                            {"entrypoint": "claude-desktop", "type": "assistant"}])), ("desktop", ""))
+        self.assertEqual(channel.history_origin(self.write([{"entrypoint": "claude-desktop"}, {"entrypoint": "cli"}])), ("desktop", "cli"))
+        self.assertEqual(channel.history_origin(self.write([{"entrypoint": "cli"}, {"entrypoint": "sdk-ts"}])), ("cli", ""))
+        self.assertEqual(channel.history_origin(self.write([{"type": "user"}])), ("cli", ""))
+        self.assertEqual(channel.history_origin(self.write([{"entrypoint": "local-agent", "isSidechain": True}, {"entrypoint": "cli"}])), ("cli", ""))
+
+
 if __name__ == "__main__":
     unittest.main()

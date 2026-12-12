@@ -2,7 +2,7 @@ import { mobileText } from "./language.mjs";
 import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Info, Monitor, Pencil, Trash2, X } from "lucide-react";
 import { deviceCommand } from "./device-navigation.mjs";
-import { canSwitch, deviceList, interfaceNotice, interfaceReasons, shellCan } from "./device-shell.mjs";
+import { canSwitch, deviceList, interfaceNotice, interfaceReasons, loadShellInfo, shellCan } from "./device-shell.mjs";
 import "./device-switcher.css";
 
 // The phone app keeps every computer it has paired with. The heading of the
@@ -80,10 +80,8 @@ function DeviceDialog({ devices, shell, onClose }) {
 export function InterfaceNotice() {
   const [reason, setReason] = useState("");
   useEffect(() => {
-    if (!window.__cageShell) return;
     let live = true;
-    fetch("/link-shell.json", { credentials: "same-origin" }).then(r => r.ok ? r.json() : null)
-      .then(info => { if (live) setReason(interfaceNotice(info)); }).catch(() => {});
+    void loadShellInfo().then(info => { if (live) setReason(interfaceNotice(info)); });
     return () => { live = false; };
   }, []);
   if (!reason) return null;

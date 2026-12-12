@@ -49,6 +49,8 @@ async function requestAPI(path, { body, signal, keepalive } = {}) {
 }
 
 export const request = (path, options) => requestAPI("/api/mobile/cli" + path, options);
+// Every agent's conversations and what plugins add to the phone.
+export const mobileRequest = (path, options) => requestAPI("/api/mobile" + path, options);
 export const browserRequest = (path, options) => requestAPI("/api/mobile/browser" + path, options);
 
 export const desktopRequest = (path, options) => requestAPI("/api/mobile/desktop" + path, options);

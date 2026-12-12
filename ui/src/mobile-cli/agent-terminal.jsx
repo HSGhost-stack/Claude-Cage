@@ -7,6 +7,7 @@ import "@xterm/xterm/css/xterm.css";
 import { accessDenied, request } from "./transport.mjs";
 import { agentGroups, decodeOutput, hasAgents, inputPieces, nextPosition, retryDelay, terminalAccount, terminalKeys, terminalPath } from "./agent-terminal.mjs";
 import "./agent-terminal.css";
+import { ConversationRows } from "./agent-conversation.jsx";
 
 // The terminals of the agents besides Claude, on the phone. Claude's
 // conversations reach the phone as structured records; another agent has
@@ -18,12 +19,14 @@ import "./agent-terminal.css";
 // name as Claude's conversations are under Claude's: the agent's open
 // terminals (the computer's included), a row that starts a new one and,
 // for an agent that can, a row that continues its last conversation.
-export function AgentTerminalRows({ catalog, project, current, disabled, starting, onOpen, onNew }) {
+export function AgentTerminalRows({ catalog, project, current, disabled, starting, onOpen, onNew, conversation, onConversation, formatTime }) {
   const groups = agentGroups(catalog, project);
   if (!groups.length) return null;
   const blocked = disabled || !catalog.ready || starting;
   return <>{groups.map(group => <React.Fragment key={"agent:" + group.id}>
     <li className="agent-group-title"><span role="heading" aria-level="3">{group.title}</span></li>
+    {group.reader && <ConversationRows agent={group.reader} conversations={group.conversations} current={conversation} formatTime={formatTime} onOpen={onConversation} />}
+    {group.reader?.problem && <li className="tree-empty agent-group-note">{mobileBackendText(group.reader.problem)}</li>}
     {group.terminals.map(terminal => {
       const account = terminalAccount(group.agent, terminal);
       return <li key={terminal.id}>
@@ -39,12 +42,12 @@ export function AgentTerminalRows({ catalog, project, current, disabled, startin
         <Plus size={15} /><span className="row-detail">{mobileText("新建 {0} 对话", group.title)}</span>
       </button>
     </li>}
-    {group.agent?.resume && <li>
+    {group.agent?.resume && !group.reader && <li>
       <button type="button" className="session-select agent-terminal-new" disabled={blocked} onClick={() => onNew(project, group.agent, true)}>
         <RotateCcw size={15} /><span className="row-detail">{mobileText("继续上次的 {0} 对话", group.title)}</span>
       </button>
     </li>}
-    {!group.agent && !group.terminals.length && <li className="tree-empty agent-group-note">{mobileBackendText(group.reason) || mobileText("这个 Agent 没有终端程序，目前只能在电脑上使用。")}</li>}
+    {!group.agent && !group.terminals.length && !group.reader && <li className="tree-empty agent-group-note">{mobileBackendText(group.reason) || mobileText("这个 Agent 没有终端程序，目前只能在电脑上使用。")}</li>}
   </React.Fragment>)}</>;
 }
 

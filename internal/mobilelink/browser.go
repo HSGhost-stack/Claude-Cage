@@ -38,6 +38,10 @@ type Browser struct {
 	// interface or the app's own, and why the app's (UISource*, UIReason*).
 	uiSource string
 	uiReason string
+	// client fetches plugin pages' files from the computer, and viewKey is
+	// the secret part of their address (see servePluginView).
+	client  OperationClient
+	viewKey string
 }
 
 // SetInterface records which interface this browser serves, for the page
@@ -76,13 +80,18 @@ func NewBrowser(origin, directory string, client OperationClient) (browser *Brow
 		return nil, "", errors.New("build directory must contain mobile.html")
 	}
 	token := randomToken()
-	b := &Browser{origin: u, root: root, api: operations(client.Do, false), launch: sha256.Sum256([]byte(token)), launchTTL: time.Now().Add(2 * time.Minute), cookie: randomToken()}
+	b := &Browser{origin: u, root: root, api: operations(client.Do, false), launch: sha256.Sum256([]byte(token)), launchTTL: time.Now().Add(2 * time.Minute), cookie: randomToken(),
+		client: client, viewKey: randomToken()}
 	return b, origin + "/link-bootstrap#" + token, nil
 }
 
 func (b *Browser) Close() error { return b.root.Close() }
 
 func (b *Browser) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, pluginViewPrefix) {
+		b.servePluginView(w, r)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -149,7 +158,7 @@ func (b *Browser) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			source = UISourceBundled
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"ui": source, "reason": reason})
+		_ = json.NewEncoder(w).Encode(map[string]string{"ui": source, "reason": reason, "views": pluginViewPrefix + b.viewKey + "/"})
 		return
 	}
 	if r.Method != http.MethodGet {

@@ -5,6 +5,8 @@ import { InlineSelect } from "./inline-select";
 import { SessionRow, sortSessions } from "./session-row";
 import { AgentTerminalRows, ClaudeGroupTitle, agentTreeTitle } from "./agent-terminal.jsx";
 import { DeviceHeading, InterfaceNotice } from "./device-switcher.jsx";
+import { PluginPageTools } from "./plugin-views.jsx";
+import { ClaudeSessionRows } from "./agent-conversation.jsx";
 
 export const workspaceTools = [
   {id:"browser", name:mobileText("浏览器"), icon:Globe2},
@@ -57,8 +59,10 @@ export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, 
           </div>
           {open && <ul className="tree-sessions" aria-label={mobileText("{0}的会话", name)}>
             {terminals && <ClaudeGroupTitle catalog={catalog} />}
-            {sessions.length ? sessions.map(s => <SessionRow key={s.id} session={s} current={s.id === sessionID} disabled={creating} detail={s.paused && formatTime(s.updated_at)}
-              onSelect={() => onSession(s.workspace, s.id)} onAction={onAction}/>) : <li className="tree-empty">{mobileText("暂无会话")}</li>}
+            {sessions.length ? <ClaudeSessionRows sessions={sessions} renderRow={s => <SessionRow key={s.id} session={s} current={s.id === sessionID} disabled={creating}
+              detail={[s.paused && formatTime(s.updated_at), s.claude_desktop && mobileText("桌面版运行中"),
+                s.also && mobileText("也在{0}中用过", s.also === "desktop" ? mobileText("桌面版") : "CLI")].filter(Boolean).join(" · ")}
+              onSelect={() => onSession(s.workspace, s.id)} onAction={onAction}/>} /> : <li className="tree-empty">{mobileText("暂无会话")}</li>}
             {terminals && <AgentTerminalRows catalog={catalog} project={project} disabled={creating} {...terminals} />}
           </ul>}
         </div>;
@@ -66,7 +70,7 @@ export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, 
   </section>;
 }
 
-function WorkspaceSidebarBody({active, name, onTool, onExit, onSettings, nativePhone, children}) {
+function WorkspaceSidebarBody({active, name, onTool, onExit, onSettings, nativePhone, pluginPages = [], onPluginPage, children}) {
   return <>
     <DeviceHeading name={name} />
     <InterfaceNotice />
@@ -74,7 +78,8 @@ function WorkspaceSidebarBody({active, name, onTool, onExit, onSettings, nativeP
       <nav className="workspace-tools" aria-label={mobileText("远程工具")}>{workspaceTools.map(({id, name:toolName, icon:Icon}) =>
         <button key={id} type="button" className="tool-link" aria-current={id === active ? "page" : undefined} onClick={() => onTool(id)}>
           <Icon size={19} /><span>{toolName}</span>
-        </button>)}</nav>
+        </button>)}
+        <PluginPageTools pages={pluginPages} active={active} onOpen={onPluginPage} /></nav>
       {children}
     </div>
     <footer className="drawer-footer"><button className="drawer-exit" type="button" onClick={onSettings}><Settings size={18}/>{mobileText("设置")}</button>

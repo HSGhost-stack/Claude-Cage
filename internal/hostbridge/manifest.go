@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
 )
 
 // Engines is the application version a plugin needs.
@@ -35,6 +34,10 @@ type Contributes struct {
 	// Clients declare assistant applications to give the computer server
 	// to. See ClientDeclaration.
 	Clients []ClientDeclaration `json:"clients,omitempty"`
+	// Conversations and MobileViews are what the plugin adds to the phone.
+	// See mobile_manifest.go.
+	Conversations []ConversationsApp `json:"conversations,omitempty"`
+	MobileViews   []MobileView       `json:"mobileViews,omitempty"`
 }
 
 // Setting is a value the user enters for the plugin, such as an address or
@@ -269,9 +272,9 @@ func (m *Manifest) check() error {
 		switch {
 		case !slices.Contains(KnownRoles, role) || slices.Contains(m.Roles[:i], role):
 			return fmt.Errorf("unknown or repeated role %q", role)
-		case role == accounts.Role && m.Kind != KindGuest:
+		case guestRole(role) && m.Kind != KindGuest:
 			return fmt.Errorf("role %q is for plugins that run in the environment", role)
-		case role != accounts.Role && m.Kind == KindGuest:
+		case !guestRole(role) && m.Kind == KindGuest:
 			return fmt.Errorf("role %q is for plugins that run on this computer", role)
 		}
 	}
@@ -402,6 +405,9 @@ func (m *Manifest) check() error {
 	if err := m.checkClients(); err != nil {
 		return err
 	}
+	if err := m.checkMobile(); err != nil {
+		return err
+	}
 	if len(m.Contributes.Settings) > 0 {
 		if floor, ok := engineFloor(m.Engines.Cage); !ok || slices.Compare(floor[:], settingsSince[:]) < 0 {
 			return fmt.Errorf("settings need engines.cage of at least %d.%d.%d", settingsSince[0], settingsSince[1], settingsSince[2])
@@ -484,6 +490,9 @@ func (m Manifest) requiredEngineFloor() [3]int {
 	}
 	if len(m.Roles) > 0 {
 		bump(rolesSince)
+	}
+	if m.usesMobile() {
+		bump(mobileSince)
 	}
 	return need
 }

@@ -229,7 +229,7 @@ COMMAND_RECORD_TAGS = (
     "local-command-stderr",
     "local-command-caveat",
 )
-SUMMARY_CACHE_VERSION = 2
+SUMMARY_CACHE_VERSION = 3
 
 
 def is_command_record(text):
@@ -532,6 +532,45 @@ def history_summary(path):
     return workspace, title
 
 
+DESKTOP_ENTRYPOINTS = ("claude-desktop", "claude-desktop-3p", "local-agent", "local_agent", "remote_desktop")
+
+
+def entry_kind(entrypoint):
+    return "desktop" if entrypoint in DESKTOP_ENTRYPOINTS else "cli"
+
+
+def history_origin(path):
+    # Where a conversation began (its first entrypoint) and, from a bounded
+    # tail, whether it went on in the other kind: the phone lists Claude's
+    # conversations by where they began and marks those used in both.
+    origin, later = "", set()
+    with path.open(encoding="utf-8") as stream:
+        for _ in range(64):
+            line = stream.readline(4 << 20)
+            if not line:
+                break
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and not row.get("isSidechain") and row.get("entrypoint"):
+                origin = entry_kind(row["entrypoint"])
+                break
+    with path.open("rb") as stream:
+        stream.seek(max(0, path.stat().st_size - (64 << 10)))
+        lines = stream.read().splitlines()
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if isinstance(row, dict) and not row.get("isSidechain") and row.get("entrypoint"):
+            later.add(entry_kind(row["entrypoint"]))
+    origin = origin or "cli"
+    also = next((kind for kind in sorted(later) if kind != origin), "")
+    return origin, also
+
+
 def cache_path(kind, config):
     return ROOT.parent / "cli-channel-cache" / (kind + "-" + hashlib.sha256(str(config).encode()).hexdigest()[:24] + ".json")
 
@@ -615,11 +654,12 @@ def discover(request):
             key, sig = str(path), stamp(info)
             current.add(key)
             entry = summaries.get(key)
-            if isinstance(entry, list) and len(entry) == 4 and entry[0] == sig and entry[3] == SUMMARY_CACHE_VERSION:
-                workspace, title = entry[1], entry[2]
+            if isinstance(entry, list) and len(entry) == 6 and entry[0] == sig and entry[3] == SUMMARY_CACHE_VERSION:
+                workspace, title, origin, also = entry[1], entry[2], entry[4], entry[5]
             else:
                 workspace, title = history_summary(source)
-                summaries[key] = [sig, workspace, title, SUMMARY_CACHE_VERSION]
+                origin, also = history_origin(source)
+                summaries[key] = [sig, workspace, title, SUMMARY_CACHE_VERSION, origin, also]
                 changed = True
             if not any(workspace_within(workspace, root) for root in allowed):
                 continue
@@ -630,6 +670,7 @@ def discover(request):
             sessions.append({"cli_id": session_id, "config": config_name, "connection": "" if external else connection, "external_running": external,
                              "workspace": workspace, "title": title or "Claude Code", "updated_at": info.st_mtime,
                              "running": process["running"] or status != "exited", "paused": status == "paused" or (external and process["paused"]), "claude_desktop": process["claude_desktop"],
+                             "source": origin, "also": also,
                              "active": bool(status == "running" and (state.get("busy") or state.get("approvals")))})
             found.add(session_id)
         stale = set(summaries) - current

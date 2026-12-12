@@ -1,0 +1,73 @@
+// Pure helpers of every agent's conversations on the phone, kept apart so
+// they can be tested without a browser.
+
+const plain = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+
+// conversationPath is a conversation's address under /api/mobile.
+export function conversationPath(target) {
+  return "/conversations/" + [target.agent, target.account, target.id].map(encodeURIComponent).join("/");
+}
+
+// validTarget says whether a remembered route still names a conversation.
+export function validTarget(value) {
+  return Boolean(value && typeof value === "object" && [value.agent, value.account, value.id].every(part => typeof part === "string" && plain.test(part)));
+}
+
+export const conversationKey = c => c.agent + "/" + c.account + "/" + c.id;
+
+// sourceGroups arranges one agent's conversations by where they come from,
+// in the order the agent declares its sources. Groups with nothing are
+// left out; with a single group left, the list needs no headings.
+export function sourceGroups(agent, conversations) {
+  const sources = agent?.sources?.length ? agent.sources : [{ id: "", title: "" }];
+  const groups = sources.map(source => ({ source, items: (conversations || []).filter(c => c.agent === agent.id && (c.source === source.id || !source.id)) }));
+  const known = new Set(sources.map(source => source.id));
+  const other = (conversations || []).filter(c => c.agent === agent.id && !known.has(c.source) && sources[0].id);
+  if (other.length) groups[0].items = [...groups[0].items, ...other];
+  const filled = groups.filter(group => group.items.length);
+  return { groups: filled, headings: filled.length > 1 };
+}
+
+// sourceTitle names a source for a heading or a mark.
+export function sourceTitle(agent, id) {
+  return agent?.sources?.find(source => source.id === id)?.title || id;
+}
+
+// projectConversations are the conversations listed for a project.
+export function projectConversations(map, project) {
+  return (map && project && map[project.path]) || [];
+}
+
+// continueOptions are the ways a conversation's page offers to continue it:
+// send in place (the conversation then says when it can take a message), a
+// terminal, or the desktop window.
+export function continueOptions(agent, conversation) {
+  const source = agent?.sources?.find(entry => entry.id === conversation?.source) || null;
+  return {
+    send: Boolean(source?.send),
+    terminal: Boolean(source?.terminal),
+    desktop: Boolean(source?.desktop),
+  };
+}
+
+// mergeTranscript keeps the last transcript when the computer answers that
+// nothing changed (no body).
+export function mergeTranscript(previous, next) {
+  return next || previous;
+}
+
+// desktopOrigin says whether a Claude conversation began in Claude Desktop
+// and has not gone on in a terminal: opening it then offers a choice
+// instead of moving it to a terminal.
+export function desktopOrigin(session) {
+  return session?.source === "desktop" && session.also !== "cli";
+}
+
+// claudeGroups arranges a project's Claude conversations by where they
+// began: the terminal's, then Claude Desktop's. Headings only with both.
+export function claudeGroups(sessions) {
+  const cli = (sessions || []).filter(session => session.source !== "desktop");
+  const desktop = (sessions || []).filter(session => session.source === "desktop");
+  const groups = [{ id: "cli", items: cli }, { id: "desktop", items: desktop }].filter(group => group.items.length);
+  return { groups, headings: groups.length > 1 };
+}

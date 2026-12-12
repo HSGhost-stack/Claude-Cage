@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
+	"github.com/Lee-xeo/Claude-Cage/internal/conversations"
 	"github.com/Lee-xeo/Claude-Cage/internal/search"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -68,15 +69,16 @@ type Manifest struct {
 }
 
 // KnownRoles are the roles a plugin may declare.
-var KnownRoles = []string{search.Role, accounts.Role}
+var KnownRoles = []string{search.Role, accounts.Role, conversations.Role}
 
 // HasRole reports whether the plugin declares role.
 func (m Manifest) HasRole(role string) bool { return slices.Contains(m.Roles, role) }
 
 // roleTools are the tools a role reserves for Cage.
 var roleTools = map[string][]string{
-	search.Role:   {search.ProviderToolContent, search.ProviderToolFind},
-	accounts.Role: accounts.RoleTools,
+	search.Role:        {search.ProviderToolContent, search.ProviderToolFind},
+	accounts.Role:      accounts.RoleTools,
+	conversations.Role: conversations.RoleTools,
 }
 
 // forRole reports whether a tool is reserved for one of the plugin's

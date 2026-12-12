@@ -47,13 +47,23 @@ export function agentGroups(catalog, project) {
     if (!entry?.id || groups.some((group) => group.id === entry.id)) continue;
     groups.push({ id: entry.id, title: entry.title || entry.id, agent: null, terminals: [], reason: entry.reason || "" });
   }
+  // Agents whose conversations a plugin reads have them listed too.
+  const listed = catalog?.conversations?.[project?.path] || [];
+  for (const reader of catalog?.conversationAgents || []) {
+    if (reader.builtin) continue;
+    let group = groups.find((entry) => entry.id === reader.id);
+    if (!group) groups.push(group = { id: reader.id, title: reader.title || reader.id, agent: null, terminals: [] });
+    group.reader = reader;
+    group.conversations = listed.filter((item) => item.agent === reader.id);
+  }
   return groups;
 }
 
 // hasAgents says whether the catalog names any agent besides Claude, which
 // is when the lists say whose conversations each part holds.
 export function hasAgents(catalog) {
-  return Boolean(catalog?.agents?.length || catalog?.terminals?.length || catalog?.unavailable_agents?.length);
+  return Boolean(catalog?.agents?.length || catalog?.terminals?.length || catalog?.unavailable_agents?.length ||
+    catalog?.conversationAgents?.some((agent) => !agent.builtin));
 }
 
 // terminalAccount is the name of the account a terminal runs as, to tell

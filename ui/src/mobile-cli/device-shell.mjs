@@ -38,3 +38,22 @@ export function interfaceNotice(info) {
   if (info?.ui !== "bundled" || !interfaceReasons[info.reason]) return "";
   return info.reason;
 }
+
+// loadShellInfo reads, once, what the phone app says about this page: which
+// interface it is and where plugin pages' files are served. Only the phone
+// app serves /link-shell.json; elsewhere the answer is null.
+let shellInfo = null;
+export function loadShellInfo() {
+  if (!shellInfo) {
+    shellInfo = typeof window !== "undefined" && window.__cageShell && typeof fetch === "function"
+      ? fetch("/link-shell.json", { credentials: "same-origin" }).then(r => r.ok ? r.json() : null).catch(() => null)
+      : Promise.resolve(null);
+  }
+  return shellInfo;
+}
+
+// pluginViewsBase is where the app serves plugin pages, or "" when it does
+// not.
+export function pluginViewsBase(info) {
+  return typeof info?.views === "string" && /^\/plugin-views\/[A-Za-z0-9_-]+\/$/.test(info.views) ? info.views : "";
+}

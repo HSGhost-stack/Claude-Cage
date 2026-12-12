@@ -132,7 +132,7 @@ function Reference({ token }) {
         )}
       </a>
     );
-  if (projectMediaKind(href))
+  if (sessionID && projectMediaKind(href))
     return (
       <ProjectMedia
         key={href}
@@ -147,6 +147,7 @@ function Reference({ token }) {
 function CodeSpan({ token }) {
   const { sessionID } = useContext(TranscriptContext);
   if (
+    sessionID &&
     projectMediaKind(token.text) &&
     (/^(?:[./]|[A-Za-z]:[\\/])/.test(token.text) || !/\s/.test(token.text))
   )

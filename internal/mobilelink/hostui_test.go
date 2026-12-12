@@ -175,7 +175,39 @@ func TestPhoneAllowedPassesPlainMobileRoutes(t *testing.T) {
 	// The host keeps its exact list.
 	if !allowed("GET", &url.URL{Path: "/api/mobile/ui/manifest"}) || !allowed("GET", &url.URL{Path: "/api/mobile/ui/files/assets/app.js"}) ||
 		allowed("POST", &url.URL{Path: "/api/mobile/ui/manifest"}) || allowed("GET", &url.URL{Path: "/api/mobile/ui/files/other.html"}) ||
-		allowed("GET", &url.URL{Path: "/api/mobile/agents"}) {
+		allowed("GET", &url.URL{Path: "/api/mobile/not-a-route"}) {
 		t.Fatal("host list of interface routes")
+	}
+}
+
+func TestHostAllowsForkRoutesExactly(t *testing.T) {
+	for _, tc := range []struct {
+		method, path, query string
+		want                bool
+	}{
+		{"GET", "/api/mobile/agents", "", true},
+		{"GET", "/api/mobile/agents", "x=1", false},
+		{"GET", "/api/mobile/conversations", "workspace=E%3A%2FProject%2Fx", true},
+		{"GET", "/api/mobile/conversations", "", false},
+		{"GET", "/api/mobile/conversations", "workspace=a&other=b", false},
+		{"GET", "/api/mobile/conversations/codex/default/019a-b2c3", "", true},
+		{"GET", "/api/mobile/conversations/codex/default/019a-b2c3", "known=abc.1", true},
+		{"GET", "/api/mobile/conversations/codex/default/019a-b2c3", "after=1", false},
+		{"POST", "/api/mobile/conversations/codex/acc1/new/send", "", true},
+		{"POST", "/api/mobile/conversations/codex/acc1/x/delete", "", false},
+		{"POST", "/api/mobile/conversations/codex/default/x/terminal", "", true},
+		{"GET", "/api/mobile/conversations/codex/acc1/x/send", "", false},
+		{"GET", "/api/mobile/views", "", true},
+		{"GET", "/api/mobile/views/icon/system-status/cpu", "", true},
+		{"GET", "/api/mobile/views/files/system-status/cpu/index.html", "", true},
+		{"GET", "/api/mobile/views/files/system-status/cpu/assets/app.js", "", true},
+		{"GET", "/api/mobile/views/files/system-status/cpu/../secret", "", false},
+		{"POST", "/api/mobile/views/call", "", true},
+		{"POST", "/api/mobile/views/action", "", true},
+		{"GET", "/api/mobile/views/call", "", false},
+	} {
+		if got := allowed(tc.method, &url.URL{Path: tc.path, RawQuery: tc.query}); got != tc.want {
+			t.Errorf("%s %s?%s = %v", tc.method, tc.path, tc.query, got)
+		}
 	}
 }

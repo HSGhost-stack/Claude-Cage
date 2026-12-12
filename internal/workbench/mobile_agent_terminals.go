@@ -36,6 +36,8 @@ var mobileTerminalID = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 func (s *Server) mobileAgentRoutes(mux routeRegistrar) {
 	s.mobileUIRoutes(mux)
+	s.mobileConversationRoutes(mux)
+	s.mobileViewRoutes(mux)
 	mux.HandleFunc("GET /api/mobile/cli/terminals", s.mobileAgentTerminals)
 	mux.HandleFunc("POST /api/mobile/cli/terminals", s.mobileNewAgentTerminal)
 	mux.HandleFunc("GET /api/mobile/cli/terminals/{id}", s.mobileAgentTerminalOutput)

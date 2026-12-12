@@ -43,6 +43,11 @@ type mobileSummary struct {
 	Deleting      bool      `json:"deleting,omitempty"`
 	Revision      uint64    `json:"revision"`
 	UpdatedAt     time.Time `json:"updated_at"`
+
+	// Source is where the conversation began, "cli" or "desktop" (Claude
+	// Desktop's Code tab); Also the other kind when it went on there too.
+	Source string `json:"source,omitempty"`
+	Also   string `json:"also,omitempty"`
 }
 type mobileTurn struct {
 	Tools       []cliconversation.ToolActivity `json:"tools,omitempty"`

@@ -165,6 +165,11 @@ type terminalConversation struct {
 	// request that already held the view for that token.
 	Token     string `json:"token"`
 	Unchanged bool   `json:"unchanged"`
+
+	// Source is where the conversation began, "cli" or "desktop"; Also the
+	// other kind when it went on there too.
+	Source string `json:"source"`
+	Also   string `json:"also"`
 }
 
 // conversationView is the last full view read for a record. Terminal monitors
@@ -420,6 +425,9 @@ func (s *Server) discoverConversations(ctx context.Context, paths []string, reus
 		}
 		next.Active = item.Active
 		next.Title, next.GuestConfig, next.Connection = item.Title, item.Config, item.Connection
+		if item.Source != "" {
+			next.Source, next.Also = item.Source, item.Also
+		}
 		next.GuestWorkspace = item.Workspace
 		var terminal *terminalSession
 		if item.ExternalRunning {
