@@ -24,6 +24,8 @@ var reviewedDesktopApps = map[string]desktopAppReview{
 		digests: []string{
 			"47d6c55653f1108aebe49ee675e18ee5f41256dada662323395664cf3ef932b9", // 0.1.0
 			"3904bea2b5496794389fc337290997f17b49e48a8dc56eb8dda6421a760e7f32", // 0.1.1
+			"cf53b3a812672555ecbd30c3a12aae69a4205ae71f6d7c02527e37bba17c8d69", // 0.2.0
+			"a7b8700cdb8786aef91ba4228f8a6c4d51ee8ae03333931cf04a7db239faf7cd", // 0.2.1
 		},
 		httpsHosts: []string{"persistent.oaistatic.com"},
 	},

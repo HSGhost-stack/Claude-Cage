@@ -64,3 +64,20 @@ func TestMobileManifestRefusesBadDeclarations(t *testing.T) {
 		t.Error("conversations role accepted on a host plugin")
 	}
 }
+
+func TestDesktopCLIPathRequiresConversationPlugin(t *testing.T) {
+	data := string(mobileManifest(`"conversations":[{"app":"demo","sources":[{"id":"desktop","kind":"desktop","continue":{"send":true}}]}],
+		"desktopApps":[{"id":"demo","title":"Demo","command":["demo"],"cliPathEnv":"DEMO_CLI_PATH",
+		"source":{"type":"archive","resolve":["resolve.py"],"hosts":["example.org"]}}]`, `"roles":["conversations"],`))
+	current := strings.Replace(data, "0.2.13", "0.2.14", 1)
+	if _, err := parseManifest([]byte(current)); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{data, strings.Replace(current, "DEMO_CLI_PATH", "PATH", 1),
+		strings.Replace(current, "DEMO_CLI_PATH", "../DEMO_CLI_PATH", 1),
+		strings.Replace(current, `"roles":["conversations"],`, "", 1)} {
+		if _, err := parseManifest([]byte(invalid)); err == nil {
+			t.Fatal("invalid desktop CLI entry accepted")
+		}
+	}
+}

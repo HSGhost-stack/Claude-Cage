@@ -645,14 +645,19 @@ func (s *Server) runDesktopApp(ctx context.Context, t desktopAppTarget, action s
 	defer cancel()
 	command := fmt.Sprintf("exec %s/bin/bash -c %s -- %s %s", s.appAccountNetworkEnv(t, action), shellescape.Quote(linuxAppDesktop), t.id, action)
 	extraArgs := s.effectiveDesktopAppArgs(t)
+	spec := map[string]any{"args": extraArgs}
+	if t.app.CLIPathEnv != "" {
+		spec["cliEnv"], spec["cliFolder"] = t.app.CLIPathEnv, guestPluginFolder(t.plugin)
+	}
 	if t.account != nil {
-		launch, err := json.Marshal(map[string]any{"args": extraArgs, "env": t.account.env})
+		spec["env"] = t.account.env
+		launch, err := json.Marshal(spec)
 		if err != nil {
 			return err
 		}
 		command += " " + t.account.record + " " + shellescape.Quote(t.account.home) + " " + base64.StdEncoding.EncodeToString(launch)
-	} else if len(extraArgs) > 0 {
-		launch, err := json.Marshal(map[string]any{"args": extraArgs})
+	} else if len(extraArgs) > 0 || t.app.CLIPathEnv != "" {
+		launch, err := json.Marshal(spec)
 		if err != nil {
 			return err
 		}

@@ -90,7 +90,7 @@ type conversationAccount struct {
 // conversationAccounts are the homes of an application: the real home, and
 // the enabled accounts an accounts plugin keeps for it.
 func (s *Server) conversationAccounts(app string) []conversationAccount {
-	homes := []conversationAccount{{ID: appDefaultID}}
+	homes := []conversationAccount{{ID: appDefaultID, Title: "默认账号"}}
 	p, ok := s.agentApp(app)
 	if !ok || p.accountless {
 		return homes
@@ -172,6 +172,7 @@ type adapterSummary struct {
 }
 
 type adapterTurn struct {
+	Progress  string                         `json:"progress"`
 	ID        string                         `json:"id"`
 	Prompt    string                         `json:"prompt"`
 	Text      string                         `json:"text"`
@@ -183,6 +184,8 @@ type adapterTurn struct {
 }
 
 type adapterTranscript struct {
+	Notice  string `json:"notice"`
+	CanStop *bool  `json:"can_stop"`
 	// ID is the conversation's; a send that started one names it here.
 	ID        string        `json:"id"`
 	Unchanged bool          `json:"unchanged"`
@@ -484,6 +487,8 @@ func (s *Server) conversationTarget(w http.ResponseWriter, r *http.Request) (con
 // mobileTranscript is a conversation as the phone's chat page reads it:
 // the fields of a Claude session it uses.
 type mobileTranscript struct {
+	Notice           string       `json:"notice,omitempty"`
+	CanStop          *bool        `json:"can_stop,omitempty"`
 	Agent            string       `json:"agent"`
 	Account          string       `json:"account"`
 	ID               string       `json:"id"`
@@ -505,7 +510,8 @@ var turnStatuses = []string{"completed", "running", "queued", "stopped", "failed
 // transcriptView checks an adapter's transcript and bounds it as Claude's
 // are bounded.
 func transcriptView(c conversationApp, account, id string, t adapterTranscript) mobileTranscript {
-	view := mobileTranscript{Agent: c.app.App, Account: account, ID: id, Source: t.Source, Title: mobileTrim(strings.TrimSpace(t.Title), 200),
+	view := mobileTranscript{Notice: mobileTrim(t.Notice, 500), CanStop: t.CanStop,
+		Agent: c.app.App, Account: account, ID: id, Source: t.Source, Title: mobileTrim(strings.TrimSpace(t.Title), 200),
 		Workspace: t.Workspace, UpdatedAt: t.UpdatedAt, Running: t.Running, Token: mobileTrim(t.Token, 200), HistoryTruncated: t.Truncated, Turns: []mobileTurn{}}
 	source, ok := sourceOf(c, t.Source)
 	if !ok && len(c.app.Sources) > 0 {
@@ -517,8 +523,9 @@ func transcriptView(c conversationApp, account, id string, t adapterTranscript) 
 		if !slices.Contains(turnStatuses, status) {
 			status = "completed"
 		}
-		next := mobileTurn{ID: mobileTrim(turn.ID, 128), Prompt: mobileTrim(turn.Prompt, mobilePromptLimit), Text: mobileTrim(turn.Text, mobileReplyLimit),
-			Status: status, Error: mobileTrim(turn.Error, 2000), Truncated: turn.Truncated || len(turn.Text) > mobileReplyLimit}
+		next := mobileTurn{Progress: mobileTrim(turn.Progress, mobilePromptLimit),
+			ID: mobileTrim(turn.ID, 128), Prompt: mobileTrim(turn.Prompt, mobilePromptLimit), Text: mobileTrim(turn.Text, mobileReplyLimit),
+			Status: status, Error: mobileTrim(turn.Error, 2000), Truncated: turn.Truncated || len(turn.Progress) > mobilePromptLimit || len(turn.Text) > mobileReplyLimit}
 		if next.ID == "" {
 			next.ID = "turn-" + strconv.Itoa(i)
 		}
@@ -547,7 +554,7 @@ func transcriptView(c conversationApp, account, id string, t adapterTranscript) 
 		last := view.Turns[n-1].Status
 		view.Active = last == "running" || last == "queued"
 	}
-	view.CanSend = source.Continue != nil && source.Continue.Send && !view.Running
+	view.CanSend = source.Continue != nil && source.Continue.Send && !view.Running && view.Notice == ""
 	return view
 }
 
@@ -612,6 +619,11 @@ func (s *Server) mobileConversationAction(w http.ResponseWriter, r *http.Request
 		}
 		extra["text"] = input.Text
 		if id == "new" {
+			source, ok := sourceOf(c, input.Source)
+			if !ok || source.Continue == nil || !source.Continue.Send {
+				http.Error(w, "请选择可新建对话的来源", http.StatusBadRequest)
+				return
+			}
 			folders, ok := s.conversationFolders(input.Workspace)
 			if !ok {
 				http.Error(w, "项目未授权或已不可用", http.StatusForbidden)

@@ -236,6 +236,11 @@ my-plugin/
 | `command` | 是 | 启动应用的程序和参数。`apt`、`deb` 来源写软件包安装的绝对路径（位于 `/usr` 或 `/opt` 下）；`archive` 来源写压缩包内的相对路径 |
 | `schemes` | 否 | 厂商登录完成后返回应用使用的链接协议，最多 4 个。Cage 浏览器遇到这些链接时交给正在运行的应用。不能使用 `http`、`https`、`claude` 等保留协议，也不能与其他插件重复 |
 | `packages` | 否 | 应用另外需要的 Debian 软件包，最多 40 个 |
+| `cliPathEnv` | 否 | 从 0.2.14 起，带有 `conversations` 角色的插件可填写厂商支持的 `*_CLI_PATH` 变量名。启动普通用户的桌面窗口时，Cage 将其指向插件根目录下可执行的 `desktop-cli.py`。文件不可用时保留原启动方式。 |
+
+手机会话由 `contributes.conversations[].sources` 按来源声明。开启 `continue.send` 后，手机能按项目、来源和已启用账号新建或续聊。配置 `continue.desktop` 可同时保留远程窗口入口。会话适配器可返回 `turns[].progress`（单轮最多 32 KiB）和 `turns[].text`（回答）。返回非空 `notice` 表示暂时只读，`can_stop: false` 隐藏停止按钮。适配器仍须自行校验操作。
+
+Codex 插件 0.2.1 的桌面窗口与手机通过同一账号下的 Unix 套接字连接同一个 app-server。手机断线只关闭自己的连接。老窗口可以查看历史，桌面应用安装或更新依赖 `python3-websockets` 后须重新打开窗口。插件只在服务报告会话已加载时订阅，发送前再次检查运行状态。终端继续使用独立的 stdio 服务。
 
 `source` 的三种写法：
 

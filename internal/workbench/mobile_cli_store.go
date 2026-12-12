@@ -50,6 +50,7 @@ type mobileSummary struct {
 	Also   string `json:"also,omitempty"`
 }
 type mobileTurn struct {
+	Progress    string                         `json:"progress,omitempty"`
 	Tools       []cliconversation.ToolActivity `json:"tools,omitempty"`
 	ID          string                         `json:"id"`
 	Prompt      string                         `json:"prompt"`

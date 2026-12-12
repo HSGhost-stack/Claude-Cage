@@ -1,3 +1,16 @@
+.agent-progress {
+  margin-bottom: 0.7em;
+  padding-inline-start: 0.85em;
+  border-inline-start: 2px solid var(--line);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.agent-progress summary {
+  cursor: pointer;
+  padding-block: 0.5em;
+  font-size: 0.9em;
+  font-weight: 600;
+}
 .message-body.markdown {
   white-space: normal;
   min-width: 0;

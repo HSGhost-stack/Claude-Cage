@@ -22,6 +22,9 @@ type DesktopApp struct {
 	// an absolute path the package installs; for an archive it is a path
 	// inside the unpacked release.
 	Command []string `json:"command"`
+	// CLIPathEnv selects the conversation plugin's desktop-cli.py as the
+	// vendor CLI entry point, only for the unprivileged desktop process.
+	CLIPathEnv string `json:"cliPathEnv,omitempty"`
 	// Schemes are the link schemes the vendor's sign-in returns to. Links of
 	// these schemes opened in the browser are handed to the application.
 	Schemes []string `json:"schemes,omitempty"`
@@ -68,8 +71,10 @@ type AppSource struct {
 // desktopAppsSince is the first application version that runs desktop
 // applications. Older versions reject the field as unknown.
 var desktopAppsSince = [3]int{0, 2, 1}
+var desktopCLISince = [3]int{0, 2, 14}
 
 var (
+	cliPathEnv    = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,53}_CLI_PATH$`)
 	debianPackage = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]{1,62}$`)
 	aptWord       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,62}$`)
 	keyPrint      = regexp.MustCompile(`^[0-9A-F]{40}$`)
@@ -209,6 +214,13 @@ func (m *Manifest) checkDesktopApps(schemes []string) error {
 	for _, app := range apps {
 		if slices.Contains(ids, app.ID) {
 			return fmt.Errorf("desktopApps: id %q is repeated", app.ID)
+		}
+		if app.CLIPathEnv != "" {
+			floor, _ := engineFloor(m.Engines.Cage)
+			if !cliPathEnv.MatchString(app.CLIPathEnv) || !m.HasRole("conversations") ||
+				slices.Compare(floor[:], desktopCLISince[:]) < 0 {
+				return fmt.Errorf("desktopApps %s: cliPathEnv needs a *_CLI_PATH name, conversations role and engines.cage >=0.2.14", app.ID)
+			}
 		}
 		if err := app.check(taken); err != nil {
 			return err

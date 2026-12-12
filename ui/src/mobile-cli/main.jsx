@@ -323,7 +323,7 @@ function App() {
   };
   const pickNew = (target, choice) => {
     if (choice.kind === "terminal") void startTerminal(target, choice.agent);
-    else if (choice.kind === "conversation") openConversation({ agent: choice.agent.id, account: "default", id: "new", source: choice.source.id, workspace: target.path });
+    else if (choice.kind === "conversation") openConversation({ agent: choice.agent.id, account: choice.account, id: "new", source: choice.source.id, workspace: target.path });
     else void start(target);
   };
   // Another agent's conversation opens as a chat of its own.
@@ -488,7 +488,7 @@ function App() {
                 : <Empty icon={Terminal} title={mobileText("这个插件页面已不可用")}>{mobileText("插件可能已停用或卸载。")}</Empty>;
             })()}</section>
           : current.tool === "code" && current.conversation
-            ? <AgentConversation key={conversationKey(current.conversation)} target={current.conversation} ready={catalog.ready} visible={visible}
+            ? <AgentConversation key={conversationKey(current.conversation) + "/" + (current.conversation.source || "") + "/" + current.project} target={current.conversation} ready={catalog.ready} visible={visible}
               workspace={project?.path || ""} onCreated={created => { openConversation({ ...created, workspace: project?.path }, false); refreshAll(); }}
               agent={catalog.conversationAgents?.find(agent => agent.id === current.conversation.agent)} headerSlot={phoneWorkspace ? headerSlot : null}
               onDenied={restricted} onMissing={leaveConversation} onOpenWeb={url => selectTool("browser", true, url)}

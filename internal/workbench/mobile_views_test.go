@@ -91,3 +91,21 @@ func TestTranscriptViewBoundsAdapterAnswers(t *testing.T) {
 		t.Fatalf("history %d turns, truncated %v", len(bounded.Turns), bounded.HistoryTruncated)
 	}
 }
+
+func TestMobileProgressAndDisconnectedDesktop(t *testing.T) {
+	c := conversationApp{app: hostbridge.ConversationsApp{App: "demo", Sources: []hostbridge.ConversationSource{
+		{ID: "desktop", Kind: "desktop", Continue: &hostbridge.ConversationContinue{Send: true, Desktop: true}},
+	}}}
+	stop := false
+	answer := adapterTranscript{Source: "desktop", CanStop: &stop, Notice: "offline",
+		Turns: []adapterTurn{{Progress: strings.Repeat("p", mobilePromptLimit+1), Text: "answer"}}}
+	view := transcriptView(c, "work", "id", answer)
+	if view.Notice != "offline" || view.CanSend || view.CanStop == nil || *view.CanStop ||
+		!view.Turns[0].Truncated || len(view.Turns[0].Progress) != mobilePromptLimit || view.Turns[0].Text != "answer" {
+		t.Fatal("offline desktop did not preserve bounded progress and answer")
+	}
+	answer.Notice = ""
+	if !transcriptView(c, "work", "id", answer).CanSend {
+		t.Fatal("reconnected desktop cannot send")
+	}
+}

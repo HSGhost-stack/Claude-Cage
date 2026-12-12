@@ -13,7 +13,7 @@
 .phone-toast.error { background: #b3261e; color: #fff; }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .agent-source-title { padding: 6px 12px 2px 34px; font-size: 12px; opacity: .7; }
-.agent-conversation-agent { font-size: 12px; opacity: .7; white-space: nowrap; }
+.agent-conversation-agent { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; font-size: 12px; opacity: .7; white-space: nowrap; }
 .agent-continue { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px calc(env(safe-area-inset-bottom, 0px) + 8px); border-top: 1px solid var(--line); }
 .plugin-tool-icon { width: 19px; height: 19px; object-fit: contain; flex: none; }
 .source-settings { display: grid; gap: 8px; margin-top: 20px; }

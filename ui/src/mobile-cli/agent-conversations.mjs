@@ -83,8 +83,12 @@ export function newChoices(catalog) {
     if (agent.builtin || agent.problem) continue;
     const sendable = (agent.sources || []).filter(source => source.send && !isHidden(hidden, agent.id, source.id));
     for (const source of sendable) {
-      choices.push({ kind: "conversation", key: "chat:" + agent.id + ":" + source.id, agent, source,
-        title: sendable.length > 1 ? (agent.title || agent.id) + " · " + source.title : agent.title || agent.id });
+      const accounts = agent.accounts?.length ? agent.accounts : [{ id: "default" }];
+      const title = [agent.title || agent.id, sendable.length > 1 && (source.title || source.id)].filter(Boolean).join(" · ");
+      for (const account of accounts) {
+        choices.push({ kind: "conversation", key: ["chat", agent.id, source.id, account.id].join(":"),
+          agent, source, account: account.id, title: accounts.length > 1 ? title + " · " + (account.title || account.id) : title });
+      }
     }
   }
   for (const agent of catalog?.agents || []) {

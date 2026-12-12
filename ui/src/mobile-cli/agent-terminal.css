@@ -18,6 +18,6 @@
 .agent-group-title:first-child { margin-top: 2px; }
 .agent-group-note { font-size: 13px; line-height: 1.5; white-space: normal; }
 .agent-terminal-row small { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-choice-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.agent-choice-list { max-height: 55dvh; overflow-y: auto; grid-template-columns: minmax(0, 1fr); display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
 .session-dialog .agent-choice-list button { display: flex; width: 100%; align-items: center; gap: 10px; min-height: 48px; padding: 10px 14px; font-size: 15px; text-align: left; color: var(--ink); }
 .agent-choice-list button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

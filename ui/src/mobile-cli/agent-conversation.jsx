@@ -48,6 +48,15 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const token = useRef("");
+  const fast = useRef(false);
+  const retry = useRef(null);
+  const [actionError, setActionError] = useState("");
+  const update = next => {
+    if (!next) return;
+    fast.current = next.running && !next.notice && !next.turns?.at(-1)?.approval;
+    token.current = next.token || "";
+    setView(next);
+  };
   const box = useRef(null);
   const follow = useRef(true);
   const path = conversationPath(target);
@@ -59,7 +68,7 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
     setView(fresh ? { source: target.source, can_send: true, turns: [], title: mobileText("新对话") } : null); setError("");
   }, [path, fresh, target.source]);
   useEffect(() => {
-    if (!visible || fresh) return undefined;
+    if (!visible || fresh || busy || !ready) return undefined;
     const controller = new AbortController();
     let timer;
     const read = async () => {
@@ -67,55 +76,62 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
         const known = token.current ? "?known=" + encodeURIComponent(token.current) : "";
         const next = await mobileRequest(path + known, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        if (next) { token.current = next.token || ""; setView(next); }
+        update(next);
         setError("");
       } catch (failure) {
         if (controller.signal.aborted) return;
         if (accessDenied(failure)) { handlers.current.onDenied(failure); return; }
         if (failure.status === 404) { handlers.current.onMissing(); return; }
+        fast.current = false;
         setError(failure.message);
       }
-      timer = setTimeout(read, 3000);
+      timer = setTimeout(read, fast.current ? 650 : 3000);
     };
     void read();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [path, visible, reload, fresh]);
+  }, [path, visible, reload, fresh, busy, ready]);
   useEffect(() => {
     if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [view]);
 
   const options = continueOptions(agent, view);
   const last = view?.turns?.at(-1);
-  const running = last && (last.status === "running" || last.status === "queued");
+  const running = view?.running || last && (last.status === "running" || last.status === "queued");
   const act = async (action, body) => {
-    setBusy(true); setError("");
+    setBusy(true); setActionError(""); setError("");
     try {
       const next = await mobileRequest(path + "/" + action, { body: fresh ? { ...body, workspace, source: target.source } : body });
       if (next && fresh && next.id) { onCreated?.({ agent: target.agent, account: target.account, id: next.id }); return true; }
-      if (next) { token.current = next.token || ""; setView(next); }
+      update(next);
       return true;
     } catch (failure) {
-      if (accessDenied(failure)) onDenied(failure); else setError(failure.message);
+      if (accessDenied(failure)) onDenied(failure); else setActionError(failure.message);
       return false;
     } finally { setBusy(false); }
   };
   const send = async event => {
     event?.preventDefault();
     const text = draft.trim();
-    if (!text || busy) return;
-    if (await act("send", { request_id: crypto.randomUUID(), text })) setDraft("");
+    if (!text || busy || !ready || !view?.can_send) return;
+    // Reuse the id after a lost response so retrying cannot start a second turn.
+    if (retry.current?.text !== text) retry.current = { request_id: crypto.randomUUID(), text };
+    if (await act("send", retry.current)) { retry.current = null; setDraft(""); }
   };
   const context = useMemo(() => ({ sessionID: "", openWeb: onOpenWeb }), [onOpenWeb]);
+  const account = agent?.accounts?.find(a => a.id === target.account);
+  const subtitle = [agent?.title, sourceTitle(agent, view?.source || target.source),
+    agent?.accounts?.length > 1 && (account?.title || target.account)].filter(Boolean).join(" · ");
   const title = view?.title || mobileText("对话");
   const header = <div className="chat-header chat-header--inline">
     <h1 title={title}>{title}</h1>
-    {agent && <span className="agent-conversation-agent">{agent.title}</span>}
+    {agent && <span className="agent-conversation-agent">{subtitle}</span>}
     {actions}
   </div>;
   return <>
     {headerSlot ? createPortal(header, headerSlot) : <section className="chat-header chat-header--bar">{header}</section>}
     {error && <div className="notice" role="alert">{mobileBackendText(error)}
       <button type="button" className="action secondary" onClick={() => setReload(n => n + 1)}><RefreshCw size={15} />{mobileText("重新读取")}</button></div>}
+    {view?.notice && <div className="notice" role="status">{mobileBackendText(view.notice)}</div>}
     {view?.history_truncated && <p className="note">{mobileText("手机显示的历史已截断，完整内容保存在电脑上。")}</p>}
     <section className="transcript" ref={box} aria-label={mobileText("会话消息")} onScroll={event => {
       const node = event.currentTarget; follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 64;
@@ -126,12 +142,17 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
       <TranscriptContext.Provider value={context}>{view?.turns?.map(turn => <React.Fragment key={turn.id}>
         {turn.prompt && <article className="message user" aria-label={mobileText("你的消息")}><MessageBody text={turn.prompt} /></article>}
         <article className="message" aria-label={mobileText("回复")}>
+          {turn.progress && <details className="agent-progress" open={turn.status === "running" && !turn.text}>
+            <summary>{mobileText("处理进度")}</summary>
+            <MessageBody text={turn.progress} />
+          </details>}
           <ToolActivity tools={turn.tools} />
           {turn.text && <MessageBody text={turn.text} />}
           {turn.truncated && <p className="note">{mobileText("本轮输出超过记录上限，仅显示已保存的部分。")}</p>}
-          {!turn.text && (turn.status === "running" || turn.status === "queued") && !turn.approval && <p className="note">{mobileText("等待输出…")}</p>}
+          {!turn.text && !turn.progress && (turn.status === "running" || turn.status === "queued") && !turn.approval && <p className="note">{mobileText("等待输出…")}</p>}
           {turn.approval?.id && turn === last && <section className="approval" aria-label={mobileText("工具审批")}>
             <h2>{mobileText("允许使用 {0}？", turn.approval.tool)}</h2>
+            {turn.approval.preview && <p className="note">{mobileText("这里只显示部分内容，请在电脑上核对完整操作。")}</p>}
             <pre tabIndex={0}>{JSON.stringify(turn.approval.input ?? {}, null, 2)}</pre>
             <div className="approval-actions">
               <button type="button" className="action secondary" disabled={busy} onClick={() => act("respond", { approval_id: turn.approval.id, allow: false })}>{mobileText("拒绝")}</button>
@@ -147,12 +168,13 @@ export function AgentConversation({ target, agent, ready, visible, headerSlot, o
       {options.desktop && onDesktop && <button type="button" className="action secondary" disabled={!ready} onClick={() => onDesktop(view)}><Monitor size={16} />{mobileText("在桌面版里继续")}</button>}
       {options.terminal && onTerminal && !view?.running && <button type="button" className="action secondary" disabled={!ready} onClick={() => onTerminal(view)}><SquareTerminal size={16} />{mobileText("在终端里接着聊")}</button>}
     </div>}
-    {options.send && <form className="compose" onSubmit={send}>
+    {actionError && <div role="alert" className="notice">{mobileBackendText(actionError)}</div>}
+    {options.send && !view?.notice && <form className="compose" onSubmit={send}>
       <div className="composer-field">
         <textarea aria-label={mobileText("消息")} rows="1" value={draft} disabled={!ready || busy}
           placeholder={mobileText("给 {0} 发消息", agent?.title || "Agent")} onChange={event => setDraft(event.target.value)}
           onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void send(); } }} />
-        {running && <button type="button" className="composer-action secondary" aria-label={mobileText("停止运行")} disabled={busy} onClick={() => act("stop", { request_id: crypto.randomUUID() })}><Square size={17} /></button>}
+        {running && view?.can_stop !== false && <button type="button" className="composer-action secondary" aria-label={mobileText("停止运行")} disabled={busy} onClick={() => act("stop", { request_id: crypto.randomUUID() })}><Square size={17} /></button>}
         <button type="submit" className="composer-action" aria-label={mobileText("发送")} disabled={!ready || busy || !draft.trim() || !view?.can_send}><ArrowUp size={21} /></button>
       </div>
     </form>}

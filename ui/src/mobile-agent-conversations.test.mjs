@@ -85,3 +85,17 @@ test("sources kept out of the list leave the list and the new choices", async ()
   const groups = agentGroups({ conversationAgents: [codex], hiddenSources: ["codex:cli", "codex:desktop"], conversations: {} }, { path: "/p" });
   assert.equal(groups.length, 0);
 });
+
+test("new chat keeps the chosen account and source, including when sources are hidden", async () => {
+  const { newChoices } = await import("./mobile-cli/agent-conversations.mjs");
+  const agent = { ...codex, accounts: [{ id: "default" }, { id: "work", title: "工作" }],
+    sources: codex.sources.map(s => ({ ...s, send: true })) };
+  const catalog = { conversationAgents: [agent], hiddenSources: ["claude:cli"] };
+  const choices = newChoices(catalog);
+  assert.equal(new Set(choices.map(c => c.key)).size, 4);
+  assert.equal(choices.at(-1).title, "Codex · 桌面版 · 工作");
+  assert.deepEqual(choices.map(c => [c.source.id, c.account]),
+    [["cli", "default"], ["cli", "work"], ["desktop", "default"], ["desktop", "work"]]);
+  catalog.hiddenSources.push("codex:cli");
+  assert.deepEqual(newChoices(catalog).map(c => c.source.id), ["desktop", "desktop"]);
+});

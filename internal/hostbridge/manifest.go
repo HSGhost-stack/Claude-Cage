@@ -456,6 +456,11 @@ func (m Manifest) requiredEngineFloor() [3]int {
 		}
 		if len(m.Contributes.DesktopApps) > 0 {
 			bump(desktopAppsSince)
+			for _, app := range m.Contributes.DesktopApps {
+				if app.CLIPathEnv != "" {
+					bump(desktopCLISince)
+				}
+			}
 		}
 		for _, server := range m.Contributes.MCPServers {
 			if server.Tools != nil {

@@ -334,6 +334,17 @@ for name, value in sorted((spec.get("env") or {}).items()):
     input_session[${#input_session[@]}-1]="HOME=$app_home"
   fi
 fi
+# Only a conversation adapter may supply its own CLI entry point.
+# Keep the vendor executable and its normal behavior when unavailable.
+if [[ -n $launch ]]; then
+  read -r cli_env cli_folder < <(python3 -I -c 'import base64,json,sys
+spec = json.loads(base64.b64decode(sys.argv[1]))
+print(spec.get("cliEnv", ""), spec.get("cliFolder", ""))' "$launch")
+  if [[ $cli_env =~ ^[A-Z][A-Z0-9_]{0,53}_CLI_PATH$ && $cli_folder =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+    cli="$HOME/.local/share/plugins/$cli_folder/desktop-cli.py"
+    if [[ -f $cli && ! -L $cli && -x $cli ]]; then export "$cli_env=$cli"; fi
+  fi
+fi
 # The neutral launcher keeps the application's own state out of the
 # environment it passes on and renames the audio and input socket paths.
 client_runtime=()
