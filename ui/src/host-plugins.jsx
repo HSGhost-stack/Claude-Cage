@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, Blocks, Check, ChevronDown, ChevronRight, CircleAlert, Clock, Copy, Download, FileCode2, Folder, FolderOpen, Globe2,
-  Keyboard, LoaderCircle, Monitor, PanelLeft, Plug, Power, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, SquareTerminal, Store, Trash2, TriangleAlert, Wrench,
+  Keyboard, LoaderCircle, Monitor, PanelLeft, Plug, Power, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, Smartphone, SquareTerminal, Store, Trash2, TriangleAlert, Wrench,
 } from "lucide-react";
 import { api, writeClipboard } from "./api";
 import { getClientContext, isRemoteClient, runtimeURL } from "./client-context.mjs";
@@ -41,7 +41,7 @@ const toolNotes = {
 // Built-in plugins' own tools; a third-party plugin's tool of the same name
 // is described by the plugin.
 const builtInTools = { commands: ["run_command", "command_job"], search: ["search_files", "find_files", "search_excludes"] };
-const knownIcons = { commands: SquareTerminal, search: Search, clock: Clock };
+const knownIcons = { commands: SquareTerminal, search: Search, clock: Clock, "desktop-ui": Monitor, "mobile-ui": Smartphone };
 const sources = { builtin: "内置", default: "默认预装", local: "手动安装", catalog: "随应用附带", market: "插件市场" };
 const runtimeNames = { uv: "uv", uvx: "uv", npx: "Node.js (npx)", node: "Node.js", python3: "Python 3", python: "Python", powershell: "PowerShell" };
 const platformNames = { darwin: "macOS", windows: "Windows", linux: "Linux" };
@@ -481,12 +481,14 @@ export function PluginPagesNav({ pages, selected, floatingOpen = [], desktopRunn
           <button
             className="sidebar-link"
             aria-current={isSelected ? "page" : undefined}
-            disabled={!access.view}
+            disabled={page.unsupported || !access.view || page.accountsPending}
             onClick={() => onOpen(page)}
-            aria-label={tr("打开 {0}", (page.title))}
+            title={page.unsupported ? tr("此环境不支持") : page.accountsPending ? tr("正在读取账号…") : undefined}
+            aria-label={page.unsupported ? undefined : tr("打开 {0}", page.title)}
           >
             <PluginPageIcon key={page.icon} src={page.icon} />
             {page.title}
+            {page.unsupported && <small>{tr("此环境不支持")}</small>}
             {isRunning ? <span className="account-desktop-status" aria-hidden="true">●</span> : null}
           </button>
           <DisplaySizeWarning keys={[desktopAppPath(page.plugin, page.app.id)]} label={page.title} />
@@ -497,7 +499,7 @@ export function PluginPagesNav({ pages, selected, floatingOpen = [], desktopRunn
                 className="icon-button"
                 aria-label={tr("关闭应用")}
                 title={tr("关闭应用")}
-                disabled={!access.stop}
+                disabled={page.unsupported || !access.stop}
                 onClick={(event) => onDesktopStop(page, event.currentTarget)}
               >
                 <Power size={14} />
@@ -710,6 +712,11 @@ function MarketCard({ entry, view, busy, onOpen, onInstall }) {
   );
 }
 
+const builtInWorkbenches = [
+  { id: "desktop-ui", title: "PC 工作台", description: "打开 PC 工作台时自动检查界面更新。" },
+  { id: "mobile-ui", title: "安卓工作台", description: "安卓设备连接电脑时自动检查界面更新。" },
+];
+
 function Market({ model, onConfirm, onPage }) {
   const tr = useTranslation();
   const { view, busy, market } = model;
@@ -722,6 +729,9 @@ function Market({ model, onConfirm, onPage }) {
     && listed.some(entry => categoriesOf(entry.offer || entry.listing).includes(name)));
   const chosen = sections.includes(category) ? category : "";
   const shown = entry => matches(entry, query) && (!chosen || categoriesOf(entry.offer || entry.listing).includes(chosen));
+  const keyword = query.trim().toLowerCase();
+  const workbenches = chosen ? [] : builtInWorkbenches.filter(({ id, title, description }) =>
+    `${id} ${tr(title)} ${tr(description)} ${tr("内置工作台")}`.toLowerCase().includes(keyword));
   const updates = installed.filter(entry => entry.offer && shown(entry));
   const offers = available.filter(shown);
   // Installed plugins stay in the market, marked as such, as in VS Code.
@@ -753,17 +763,32 @@ function Market({ model, onConfirm, onPage }) {
       </div>}
       {market.error && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div><strong>{tr("暂时无法读取社区插件")}</strong><p>{localizeBackendMessage(market.error, tr)}</p></div>
         <button type="button" onClick={() => model.loadMarket(true)}>{tr("重试")}</button></div>}
+      {workbenches.length > 0 && <section className="plugin-market-section">
+        <h3>{tr("内置工作台")}</h3>
+        <div className="plugin-card-grid">
+          {workbenches.map(({ id, title, description }) => (
+            <article className="plugin-card plugin-workbench-card" key={id}>
+              <PluginIcon name={id} builtIn size={44} />
+              <div className="plugin-card-text">
+                <span className="plugin-row-title"><strong>{tr(title)}</strong></span>
+                <p className="plugin-workbench-description">{tr(description)}</p>
+                <span className="plugin-state">{tr("内置")} · {tr("不可卸载")}</span>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>}
       {updates.length > 0 && <section className="plugin-market-section">
         <h3>{tr("可更新")}<em>{updates.length}</em></h3>
         <div className="plugin-card-grid">{updates.map(card)}</div>
       </section>}
-      <section className="plugin-market-section">
+      {(!keyword || !workbenches.length || offers.length > 0) && <section className="plugin-market-section">
         <h3>{tr("可安装")}<em>{offers.length}</em></h3>
         {offers.length ? <div className="plugin-card-grid">{offers.map(card)}</div>
           : market.loading ? <p className="plugin-loading" role="status"><LoaderCircle size={16} className="spin" />{tr("正在读取插件市场…")}</p>
           : market.error && !query ? null
           : <div className="plugin-empty compact"><Store size={22} /><p>{query ? tr("没有匹配的插件。") : chosen ? tr("这个分类下没有可安装的新插件。") : current.length ? tr("市场里的插件都已安装。") : tr("没有可安装的新插件。")}</p></div>}
-      </section>
+      </section>}
       {current.length > 0 && <section className="plugin-market-section">
         <h3>{tr("已安装")}<em>{current.length}</em></h3>
         <div className="plugin-card-grid">{current.map(card)}</div>
@@ -968,7 +993,7 @@ function DevMode({ model, plugin }) {
   );
 }
 
-function Detail({ model, name, onConfirm, onPage }) {
+function Detail({ model, name, status, onConfirm, onPage }) {
   const tr = useTranslation();
   const { view, busy, change } = model;
   const [tab, setTab] = useState(() => view?.plugins?.find(item => item.name === name)?.needs_settings ? "settings" : "tools");
@@ -985,6 +1010,8 @@ function Detail({ model, name, onConfirm, onPage }) {
   if (entry.component) return <ClaudeComponentPage entry={entry} model={model} onConfirm={onConfirm} />;
   const info = entryInfo(entry, view);
   const plugin = entry.plugin, offer = entry.offer;
+  const desktopSettings = status?.account_desktops_supported === false ? 0 : plugin?.contributes?.desktop_apps?.length || 0;
+  const settingsCount = (plugin?.settings?.length || 0) + desktopSettings;
   const tools = plugin?.tools || [];
   const declared = (plugin || offer).permissions || [];
   const added = contributions(plugin || offer);
@@ -1082,9 +1109,9 @@ function Detail({ model, name, onConfirm, onPage }) {
       <nav className="plugin-tabs" role="tablist" aria-label={tr("{0} 的内容", (info.title))}>
         <button type="button" role="tab" aria-selected={tab === "tools"} onClick={() => setTab("tools")}>{tr("工具")}<em>{tools.length}</em></button>
         <button type="button" role="tab" aria-selected={tab === "permissions"} onClick={() => setTab("permissions")}>{plugin ? tr("授权与权限") : tr("权限")}<em>{declared.length}</em></button>
-        {((plugin?.settings?.length || 0) > 0 || (plugin?.contributes?.desktop_apps?.length || 0) > 0) && (
+        {settingsCount > 0 && (
           <button type="button" role="tab" aria-selected={tab === "settings"} onClick={() => setTab("settings")}>
-            {tr("设置")}<em>{(plugin?.settings?.length || 0) + (plugin?.contributes?.desktop_apps?.length || 0)}</em>
+            {tr("设置")}<em>{settingsCount}</em>
           </button>
         )}
         {added.length > 0 && <button type="button" role="tab" aria-selected={tab === "contributions"} onClick={() => setTab("contributions")}>{tr("功能")}<em>{added.length}</em></button>}
@@ -1094,10 +1121,10 @@ function Detail({ model, name, onConfirm, onPage }) {
           {plugin?.settings?.length > 0 && (
             <PluginSettings key={plugin.name} model={model} plugin={plugin} onConfirm={onConfirm} hidden={tab !== "settings"} />
           )}
-          {plugin?.contributes?.desktop_apps?.length > 0 && (
+          {desktopSettings > 0 && (
             <PluginDesktopAppLaunchSettings key={`launch:${plugin.name}`} plugin={plugin} hidden={tab !== "settings"} />
           )}
-          {tab === "settings" && ((plugin?.settings?.length || 0) > 0 || (plugin?.contributes?.desktop_apps?.length || 0) > 0) ? null
+          {tab === "settings" && settingsCount > 0 ? null
           : tab === "contributions" && added.length ? <>
             <p className="plugin-page-lead">{tr("除了提供给 Agent 的工具，插件还会在应用中添加这些内容。")}</p>
             <ul className="plugin-permission-list">
@@ -1606,7 +1633,7 @@ export function HostPluginsPanel({ model, page, status, onConfirm, onPage }) {
   return (
     <div className="plugin-panel">
       {error && <p role="alert" className="plugin-banner problem"><TriangleAlert size={17} /><span>{localizeBackendMessage(error, tr)}</span></p>}
-      {page.kind === "plugin" ? <Detail key={page.name} model={model} name={page.name} onConfirm={onConfirm} onPage={onPage} />
+      {page.kind === "plugin" ? <Detail key={page.name} model={model} name={page.name} status={status} onConfirm={onConfirm} onPage={onPage} />
         : page.kind === "market" ? <Market model={model} onConfirm={onConfirm} onPage={onPage} />
         : page.kind === "drafts" ? <DraftsPage model={model} status={status} onConfirm={onConfirm} onPage={onPage} />
         : <SettingsPage model={model} status={status} onConfirm={onConfirm} />}

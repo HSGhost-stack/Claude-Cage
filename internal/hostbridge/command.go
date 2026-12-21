@@ -105,6 +105,7 @@ type commandOutput struct {
 	// Message what the caller should do meanwhile.
 	AwaitingApproval bool   `json:"awaiting_approval,omitempty"`
 	Message          string `json:"message,omitempty"`
+	Warning          string `json:"warning,omitempty"`
 }
 
 func (c Command) tool() *mcp.Tool {
@@ -253,6 +254,7 @@ func execute(ctx context.Context, spec runSpec, output commandOutputSink) (comma
 	if err := cmd.Start(); err != nil {
 		return commandOutput{}, err
 	}
+	checkGroup := observeCommandGroup(cmd.Process)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	var waitErr error
@@ -286,8 +288,12 @@ func execute(ctx context.Context, spec runSpec, output commandOutputSink) (comma
 	if marked {
 		result.Message = blockedNotice(result.Output)
 	}
-	if ctx.Err() != nil {
-		result.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
+	// Freeze the command outcome before checking for surviving processes.
+	// Checking also releases the Windows accounting handle, even on timeout.
+	ctxErr := ctx.Err()
+	remaining := checkGroup != nil && checkGroup()
+	if ctxErr != nil {
+		result.TimedOut = errors.Is(ctxErr, context.DeadlineExceeded)
 		result.ExitCode = -1
 		return result, nil
 	}
@@ -298,6 +304,11 @@ func execute(ctx context.Context, spec runSpec, output commandOutputSink) (comma
 		result.ExitCode = exit.ExitCode()
 	default:
 		return result, waitErr
+	}
+	// The shell has exited. Any surviving group members are outside the
+	// completed command's control, including when polled via command_job.
+	if remaining {
+		result.Warning = "The command exited, but processes it started were still running on this computer. They are not managed by command_job."
 	}
 	return result, nil
 }

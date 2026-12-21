@@ -313,9 +313,21 @@ internal sealed class MainWindow : Form
         catch (InvalidOperationException) { }
         catch (System.Runtime.InteropServices.COMException) { }
     }
+
+    // One reply path for the success post and the catch. WebMessageReply drops
+    // the message unless !IsDisposed, !web.IsDisposed, and CoreWebView2 != null:
+    // a reload leaves the replacement control undisposed with a null core.
+    private void PostWebMessage(object payload) =>
+        WebMessageReply.Post(web, IsDisposed, JsonSerializer.Serialize(payload));
+
     private void Error(string text)
     {
         _ = Backend.Report(text);
+        DisplayError(text);
+    }
+
+    private void DisplayError(string text)
+    {
         message.Text = text; status.Show(); status.BringToFront(); retry.Show(); web.Hide();
     }
 
@@ -518,7 +530,11 @@ internal sealed class MainWindow : Form
             TimeSpan? deadline = options.Contains("--complete-update") ? Backend.UpdateStopDeadline : null;
             var (exit, data) = await Backend.Json(["desktop", "--json", ..options], lifetime.Token, deadline);
             smokePhase = "backend_returned";
-            if (exit != 0) throw new IOException(data.Text("message") is { Length: > 0 } detail ? detail : InterfaceLanguage.Text("工作台未能启动"));
+            if (exit != 0 || data.Text("status") == "error")
+            {
+                DisplayError(data.Text("message"));
+                return;
+            }
             controllerNeedsUpdate = data.Text("status") != "ready";
             if (data.Text("status") == "upgrade_pending")
             {
@@ -531,8 +547,8 @@ internal sealed class MainWindow : Form
         }
         catch (OperationCanceledException) { if (!lifetime.IsCancellationRequested) Error(InterfaceLanguage.Text("启动工作台失败：等待本机后台响应超时。请点击“重试连接”；仍失败时请保留此提示并反馈给维护者。")); }
         catch (Exception error) {
-            _ = Backend.Report("Workbench startup failed: " + error);
-            Error(error.Message.Any(c => c is >= '\u4E00' and <= '\u9FFF') ? error.Message : InterfaceLanguage.Format("启动工作台失败：本机后台未返回可识别的原因（错误代码 {0}）。请点击“重试连接”；仍失败时请保留此提示并反馈给维护者。", error.GetType().Name));
+            var code = error is Backend.DesktopFailure ? error.Message : error.GetType().Name;
+            Error(InterfaceLanguage.Format("启动工作台失败：本机后台未返回可识别的原因（错误代码 {0}）。请点击“重试连接”；仍失败时请保留此提示并反馈给维护者。", code));
         }
         finally { bootstrapping = false; }
     }
@@ -593,7 +609,7 @@ internal sealed class MainWindow : Form
             if (!Guid.TryParse(id, out _)) return;
             if (completingSmoke)
             {
-                if (!web.IsDisposed) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, error = "自检正在结束，未执行新的原生操作" }));
+                PostWebMessage(new { id, error = "自检正在结束，未执行新的原生操作" });
                 return;
             }
             nativeRequests++; counted = true;
@@ -677,7 +693,7 @@ internal sealed class MainWindow : Form
                     using (var picker = new FolderBrowserDialog { Description = InterfaceLanguage.Text(request.Text("purpose") == "environmentStorage" ? "请选择用于保存镜像和虚拟磁盘的空文件夹。" : "仅此文件夹会与 Cage 共享。请选择具体项目。"), UseDescriptionForTitle = true, ShowNewFolderButton = true })
                         result = ShowPickerDialog(picker) == DialogResult.OK ? picker.SelectedPath : "";
                     break;
-                case "clipboardRead": result = SharedClipboard.WithRetry(() => Clipboard.ContainsText() ? Clipboard.GetText() : ""); break;
+                case "clipboardRead": result = await SharedClipboard.ReadOnSta(Clipboard.GetText, lifetime.Token); break;
                 case "clipboardRevision": result = SharedClipboard.Revision; break;
                 case "clipboardSyncCancel": SharedClipboard.Cancel(); result = true; break;
                 case "clipboardSyncRead": result = await SharedClipboard.Read(request, lifetime.Token); break;
@@ -718,17 +734,11 @@ internal sealed class MainWindow : Form
                     result = response.Data; break;
                 }
                 case "clipboardReadContent":
-                    if (SharedClipboard.WithRetry(Clipboard.ContainsFileDropList)) result = RememberFiles(SharedClipboard.WithRetry(() => Clipboard.GetFileDropList().Cast<string>().ToArray()));
-                    else if (SharedClipboard.RichText(SharedClipboard.WithRetry(Clipboard.GetDataObject)) is { } copiedText) result = new { text = copiedText };
-                    else if (SharedClipboard.ReadPngBytes() is { } pngBytes)
-                    {
-                        if (pngBytes.Length > 20 * 1024 * 1024) throw new InvalidDataException("图片不能超过 20 MB");
-                        using var pngStream = new MemoryStream(pngBytes);
-                        using var clipboardImage = Image.FromStream(pngStream);
-                        if ((long)clipboardImage.Width * clipboardImage.Height > 40_000_000) throw new InvalidDataException("图片不能超过 4000 万像素");
-                        result = new { png = Convert.ToBase64String(pngBytes) };
-                    }
-                    else result = new { text = SharedClipboard.WithRetry(() => Clipboard.ContainsText() ? Clipboard.GetText() : "") };
+                    var selection = await SharedClipboard.ReadContent(Clipboard.GetDataObject, lifetime.Token)
+                        ?? throw new IOException("剪贴板尚未同步，请重新复制后重试");
+                    if (selection.Files is { } selectedFiles) result = RememberFiles(selectedFiles);
+                    else if (selection.Png is { } png) result = new { png };
+                    else result = new { text = selection.Text };
                     break;
                 case "appReference":
                     var appReference = request.Text("kind") switch {
@@ -844,12 +854,17 @@ internal sealed class MainWindow : Form
                 case "quitNow": result = true; allowQuit = true; BeginInvoke(Close); break;
                 default: throw new InvalidDataException("未知原生操作");
             }
-            if (!web.IsDisposed) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, result }));
+            PostWebMessage(new { id, result });
         }
         catch (Exception error)
         {
             _ = Backend.Report(error.ToString());
-            if (id.Length != 0 && !IsDisposed && !web.IsDisposed) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, error = error.Message }));
+            if (id.Length == 0) return;
+            // Do not touch CoreWebView2 here. A throw from this catch leaves
+            // async void and exits the process; PostWebMessage drops the reply
+            // when the reloaded control has no core, and still must not rethrow.
+            try { PostWebMessage(new { id, error = error.Message }); }
+            catch (Exception nested) { _ = Backend.Report(nested.ToString()); }
         }
         finally { if (counted) nativeRequests--; }
     }

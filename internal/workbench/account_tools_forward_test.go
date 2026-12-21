@@ -18,7 +18,7 @@ import (
 // on the tools' port inside the namespace.
 func TestAccountNetworkCommandForwardsTheTools(t *testing.T) {
 	id := strings.Repeat("a", 24)
-	line := accountNetworkCommand(id, "net-"+id, "/tmp/socket-x", " --stdin-auth")
+	line := accountNetworkCommand(id, "net-"+id, "/tmp/socket-x", " --stdin-auth", id)
 	port := strconv.Itoa(hostToolsPort)
 	for _, want := range []string{
 		"/run/account-routes/" + id + "/tools.sock " + port + " & forward=$!",

@@ -65,6 +65,12 @@ func (s *Server) mutateAppAccounts(w http.ResponseWriter, r *http.Request) {
 	switch input.Action {
 	case "add":
 		reply, err = s.addAppAccount(r.Context(), p, input.Workspace)
+	case "prefer_desktop", "default_launch_args":
+		if p.desktop == nil {
+			err = errors.New(p.app.Title + " 没有桌面应用")
+			break
+		}
+		err = s.changeAppAccounts(p.app.App, input.apply)
 	case "update", "scheduling":
 		if input.Action == "update" && input.ProxyNodeID != nil {
 			err = s.setAppAccountNode(r.Context(), p, input.ID, *input.ProxyNodeID)
@@ -130,6 +136,29 @@ func (s *Server) changeAppAccounts(app string, change func(*appAccountList) erro
 }
 
 func (in appAccountInput) apply(list *appAccountList) error {
+	if in.Action == "prefer_desktop" {
+		if in.ID == "" || in.ID == appDefaultID {
+			list.PreferredDesktop = ""
+			return nil
+		}
+		a := list.find(in.ID)
+		if a == nil || !a.Enabled {
+			return errors.New("账号不存在或已停用，请刷新后重试")
+		}
+		list.PreferredDesktop = a.ID
+		list.checkPreferredDesktop()
+		return nil
+	}
+	if in.Action == "default_launch_args" {
+		if in.LaunchArgs == nil {
+			return errors.New("缺少启动参数")
+		}
+		args, err := validateDesktopLaunchArgs(*in.LaunchArgs)
+		if err == nil {
+			list.DefaultLaunchArgs = args
+		}
+		return err
+	}
 	if in.Action == "scheduling" {
 		sch := in.Scheduling
 		if sch == nil || sch.Mode != accounts.ModeBalanced && sch.Mode != accounts.ModeSequential || !slices.Contains([]string{"ask", "allow", "wait"}, sch.SwitchPolicy) {
@@ -189,14 +218,15 @@ func (in appAccountInput) apply(list *appAccountList) error {
 		a.HandoffGroup = group
 	}
 	if in.LaunchArgs != nil {
-		if a.isDefault() {
-			return errors.New("默认窗口的启动参数请在应用设置中修改")
-		}
 		cleaned, err := validateDesktopLaunchArgs(*in.LaunchArgs)
 		if err != nil {
 			return err
 		}
-		a.LaunchArgs = cleaned
+		if a.isDefault() {
+			list.DefaultLaunchArgs = cleaned
+		} else {
+			a.LaunchArgs = cleaned
+		}
 	}
 	return nil
 }
@@ -243,6 +273,10 @@ func (s *Server) addAppAccount(ctx context.Context, p pluginApp, workspace strin
 // the environment and forgets it. The default window's sign-in only leaves
 // the list: its window, home and sign-in stay as they are.
 func (s *Server) deleteAppAccount(ctx context.Context, p pluginApp, id string) error {
+	if !s.op.TryLock() {
+		return errBrowserBusy
+	}
+	defer s.op.Unlock()
 	s.appAccounts.mu.Lock()
 	list, err := s.loadAppAccounts(p.app.App)
 	s.appAccounts.mu.Unlock()
@@ -252,6 +286,15 @@ func (s *Server) deleteAppAccount(ctx context.Context, p pluginApp, id string) e
 	a := list.find(id)
 	if a == nil {
 		return errors.New("账号不存在，请刷新后重试")
+	}
+	if s.accountDesktopsSupported() && s.vmRunning() {
+		units, err := s.busyDesktopUnits(ctx)
+		if err != nil {
+			return errors.New("无法确认账号浏览器状态，暂未删除账号")
+		}
+		if units["desktop-"+agentBrowserInstance(p.plugin, p.app.App, id)+".service"] {
+			return errors.New("请先关闭该账号的浏览器，再删除账号")
+		}
 	}
 	if a.isDefault() {
 		return s.forgetAppAccount(p, id)
@@ -268,6 +311,11 @@ func (s *Server) deleteAppAccount(ctx context.Context, p pluginApp, id string) e
 			}
 		}
 	}
+	if a.ProxyNodeID != "" && s.vmRunning() {
+		if err := s.checkAccountNetworkIdle(ctx, id, "无法确认账号进程状态，暂未删除账号", "该账号仍有后台进程，请结束后再删除账号"); err != nil {
+			return err
+		}
+	}
 	if s.vmRunning() {
 		if _, err := s.runAppAccountHelper(ctx, "remove", map[string]any{"app": p.app.App, "id": id}); err != nil {
 			return err
@@ -277,14 +325,21 @@ func (s *Server) deleteAppAccount(ctx context.Context, p pluginApp, id string) e
 }
 
 func (s *Server) forgetAppAccount(p pluginApp, id string) error {
-	s.stopAccountNetworkLink(id)
-	return s.changeAppAccounts(p.app.App, func(list *appAccountList) error {
+	routed := false
+	err := s.changeAppAccounts(p.app.App, func(list *appAccountList) error {
+		if old := list.find(id); old != nil {
+			routed = old.ProxyNodeID != ""
+		}
 		list.Accounts = slices.DeleteFunc(list.Accounts, func(a appAccountRecord) bool { return a.ID == id })
 		if list.LastPick == id {
 			list.LastPick = ""
 		}
 		return nil
 	})
+	if err == nil && routed {
+		s.stopAccountNetworkLink(id)
+	}
+	return err
 }
 
 // appAccountDesktopTarget is an account's own instance of the app's

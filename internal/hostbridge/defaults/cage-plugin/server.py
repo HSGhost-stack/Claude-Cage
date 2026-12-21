@@ -251,6 +251,7 @@ Without it the draft is refused: every assistant app must use the project search
 - `mcpConfig`: the app's MCP server file. JSON: `"key"` is the path to the servers object (`["mcpServers"]`); TOML: `"table"` is the servers table (`"mcp_servers"`). The `computer` server is added there.
 - Apps that need no accounts: any plugin may declare the same `mcpConfig` and `route` as `contributes.clients` (workbench 0.2.9 and later), `[{"app": "<id>", "desktopApp": "<plugin>/<id>", "mcpConfig": {...}, "route": {...}}]`, at most 4. The workbench writes them once that desktop app is installed, or in a home that already has the app's configuration folder. The workbench already knows Codex and Antigravity; a plugin declaration of the same app replaces its own.
 - An agent without accounts (workbench 0.2.12 and later): a `contributes.clients` entry may also give `"title"` (the app's name), `"cli": {"command": [...], "resume": [...]}` (its terminal program) and `"command"` (the word that starts it from the terminal; `app` when omitted). The app is then offered where the user opens a new terminal and answers that command, with the sign-in of the real home, and needs no adapter. An accounts adapter for the same app replaces the entry and adds the accounts.
+- `mcpConfig.proxyScope` (optional, workbench 0.2.16 and later): "global" registers each forwarded server as <plugin>-<project key>, "project" uses projects[folder] and the declared JSON key, "off" disables forwarding. Without this field, the client gets global entries.
 - `mcpConfig.fallbackFiles` (optional, workbench 0.2.9 and later): where older or newer versions of the app keep the same file, when the app has moved it, newest first after `file`. In each home the workbench writes the first of `file` and these whose folder exists, and `file` when none does. Antigravity, for example, moved `~/.gemini/antigravity/mcp_config.json` to `~/.gemini/config/mcp_config.json`.
 - `route.instructions`: the app's global instructions file. A managed block there tells the app to use `search_files`, `find_files` and `search_excludes` for shared projects, and when it may fall back to its own tools.
 - `route.disableTools` (optional): one setting that turns the app's own search tool off, as `{"format": "json"|"toml", "file": "~/...", "key": [...], "value": false}` (for TOML, the table then the key). Only apps whose configuration has such a setting.
@@ -1342,9 +1343,12 @@ def validate_search_client(client: Any, where: str) -> list[str]:
     if not isinstance(config, dict):
         errors.append(f"{where}.mcpConfig is required: the file where the app keeps its MCP servers")
     else:
-        unknown = sorted(set(config.keys()) - {"format", "file", "fallbackFiles", "key", "table"})
+        unknown = sorted(set(config.keys()) - {"format", "file", "fallbackFiles", "key", "table", "proxyScope"})
         if unknown:
             errors.append(f"{where}.mcpConfig has unknown fields: {', '.join(unknown)}")
+        if "proxyScope" in config and (config["proxyScope"] not in ("global", "project", "off")
+                                       or config["proxyScope"] == "project" and config.get("format") != "json"):
+            errors.append(f"{where}.mcpConfig.proxyScope must be global, project (JSON only) or off")
         if not valid_home_path(config.get("file")):
             errors.append(f"{where}.mcpConfig.file must be a path in the home folder, written ~/...")
         fallbacks = config.get("fallbackFiles", [])

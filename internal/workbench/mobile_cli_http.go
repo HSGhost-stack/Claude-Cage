@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"errors"
+	"github.com/Lee-xeo/Claude-Cage/internal/mobilelink"
 	"net/http"
 	"os"
 	"strconv"
@@ -22,6 +23,7 @@ func (s *Server) mobileCLIRoutes(mux routeRegistrar) {
 	mux.HandleFunc("POST /api/cli/sessions/{id}/restore", s.mobileRestoreSession)
 	mux.HandleFunc("POST /api/cli/sessions/{id}/purge", s.mobilePurgeSession)
 	mux.HandleFunc("GET /api/mobile/cli/projects", s.mobileProjects)
+	mux.HandleFunc("GET "+mobilelink.NotificationPath, s.mobileNotificationPoll)
 	mux.HandleFunc("GET /api/mobile/cli/sessions", s.mobileSessions)
 	mux.HandleFunc("POST /api/mobile/cli/sessions", s.mobileNewSession)
 	mux.HandleFunc("GET /api/mobile/cli/sessions/{id}", s.mobileSessionView)
@@ -118,6 +120,9 @@ func (s *Server) connectTerminal(w http.ResponseWriter, r *http.Request, automat
 			mode = "handoff"
 		}
 		query := map[string]any{"cli_id": record.CLIID, "config": record.GuestConfig, "workspace": record.GuestWorkspace}
+		if automatic {
+			record.bindTerminalWorktree(query)
+		}
 		if err := s.runCLIChannel(r.Context(), mode, query, &state); err != nil {
 			http.Error(w, err.Error(), 503)
 			return
@@ -264,8 +269,7 @@ func (s *Server) mobileApprovalResponse(w http.ResponseWriter, r *http.Request) 
 		turn := &run.record.Turns[len(run.record.Turns)-1]
 		if turn.ID == input.TurnID && turn.Status == "running" && turn.Approval != nil && turn.Approval.ID == input.ApprovalID {
 			run.pending.reply <- *input.Allow
-			run.pending = nil
-			turn.Approval = nil
+			s.clearMobileApproval(run, turn)
 			run.record.changed()
 			view = run.record.snapshot()
 			m.mu.Unlock()

@@ -171,3 +171,40 @@ test("a newer browser viewer restores a hide that is already running", async () 
   await Promise.all([hidden, activated, shown]);
   assert.equal(state, "fullscreen");
 });
+
+test("a burst shares a refresh without folding in a later activation", async () => {
+  const { visibility, calls } = fixture();
+  const queued = Array.from({ length: 30 }, () => visibility.sync());
+  await Promise.all([...queued, visibility.activate("two"), visibility.sync()]);
+  assert.deepEqual(calls.map(call => call.targetId), ["one", "two", "two", "two", "one", "two"]);
+  assert.equal(calls[2].method, "Target.activateTarget");
+});
+
+test("many tabs share bounded concurrent lookups and tolerate a tab closing mid-scan", async () => {
+  const targets = Array.from({ length: 25 }, (_, i) => String(i));
+  let pending = 0, peak = 0, scanned = 0;
+  const visibility = new BrowserVisibility(async (method, { targetId }) => {
+    assert.equal(method, "Browser.getWindowForTarget");
+    peak = Math.max(peak, ++pending);
+    await new Promise(resolve => setImmediate(resolve));
+    pending--;
+    scanned++;
+    if (targetId === "4") {
+      targets.splice(targets.indexOf(targetId), 1);
+      throw new Error("closed tab");
+    }
+    return { windowId: 1, bounds: { windowState: "fullscreen" } };
+  }, () => targets.slice());
+  await visibility.sync();
+  assert.equal(scanned, 25);
+  assert.equal(peak, 4);
+});
+
+test("a failed lookup for a live tab does not poison the next refresh", async () => {
+  const { visibility } = fixture();
+  const cdp = visibility.cdp;
+  visibility.cdp = async () => { throw new Error("timeout"); };
+  await assert.rejects(visibility.sync(), /timeout/);
+  visibility.cdp = cdp;
+  await visibility.sync();
+});

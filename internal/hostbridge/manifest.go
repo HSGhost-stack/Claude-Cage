@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
 )
 
 // Engines is the application version a plugin needs.
@@ -411,6 +410,11 @@ func (m *Manifest) check() error {
 	if err := m.checkCLIApps(); err != nil {
 		return err
 	}
+	if m.declaresProxyScope() {
+		if floor, ok := engineFloor(m.Engines.Cage); !ok || slices.Compare(floor[:], proxyScopeSince[:]) < 0 {
+			return fmt.Errorf("mcpConfig.proxyScope needs engines.cage of at least 0.2.16")
+		}
+	}
 	if err := m.checkMobile(); err != nil {
 		return err
 	}
@@ -439,6 +443,30 @@ func (m *Manifest) check() error {
 		}
 	}
 	return nil
+}
+
+var proxyScopeSince = [3]int{0, 2, 16}
+
+func (m Manifest) declaresProxyScope() bool {
+	if m.Contributes == nil {
+		return false
+	}
+	for _, c := range m.Contributes.Clients {
+		if c.MCPConfig.ProxyScope != "" {
+			return true
+		}
+	}
+	for _, app := range m.Contributes.Accounts {
+		if app.SearchClient != nil && app.SearchClient.MCPConfig.ProxyScope != "" {
+			return true
+		}
+	}
+	for _, app := range m.Contributes.CLIApps {
+		if app.SearchClient != nil && app.SearchClient.MCPConfig.ProxyScope != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // requiredEngineFloor is the lowest application version that supports every
@@ -481,6 +509,9 @@ func (m Manifest) requiredEngineFloor() [3]int {
 		}
 		if m.Contributes.Platform != nil {
 			bump(platformSince)
+		}
+		if m.declaresProxyScope() {
+			bump(proxyScopeSince)
 		}
 		if len(m.Contributes.Clients) > 0 {
 			bump(clientsSince)

@@ -9,6 +9,7 @@ import "net/http"
 // opens each in its remote window (/api/mobile/desktop/open with app).
 
 type mobileApp struct {
+	PreferredDesktop string `json:"preferred_desktop,omitempty"`
 	// ID is the agent. An unnamed manual open uses the built-in desktop.
 	ID      string `json:"id"`
 	Title   string `json:"title"`
@@ -57,11 +58,16 @@ func (s *Server) mobileApps() []mobileApp {
 		}
 		app := mobileApp{ID: p.app.App, Title: p.app.Title}
 		if !p.accountless {
-			for _, account := range s.conversationAccounts(p.app.App) {
-				if account.ID != appDefaultID {
-					app.Accounts = append(app.Accounts, account)
-				}
+			s.appAccounts.mu.Lock()
+			list, err := s.loadAppAccounts(p.app.App)
+			s.appAccounts.mu.Unlock()
+			// An unreadable list cannot tell us which window to offer.
+			// Omit just this app, including for older phone clients.
+			if err != nil {
+				continue
 			}
+			app.PreferredDesktop = list.PreferredDesktop
+			app.Accounts = list.enabledConversationAccounts()
 		}
 		apps = append(apps, app)
 	}

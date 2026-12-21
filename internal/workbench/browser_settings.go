@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,20 +9,42 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+// Never execute a plugin-provided command inside an account profile.
+func (s *Server) chromeAvailable(ctx context.Context) bool {
+	t, ok := s.desktopAppTarget("chrome-app", "chrome")
+	if !ok || !s.accountDesktopsSupported() || !s.localVMStorage() || !s.vmRunning() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err := s.guestQuick(ctx, "test -x /usr/bin/google-chrome-stable && test ! /usr/bin/google-chrome-stable -ef /usr/bin/chromium && test -s /usr/local/lib/desktop-apps/"+t.id+"/app.json")
+	return err == nil
+}
 
 func (s *Server) browserPreferences(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		s.mu.Lock()
 		home := browserHomeURL(s.preferences)
 		s.mu.Unlock()
-		jsonReply(w, map[string]string{"browser_home_url": home})
+		jsonReply(w, map[string]any{"browser_home_url": home, "browser_engine": s.preferredBrowserEngine(), "chrome_available": s.chromeAvailable(r.Context())})
 		return
 	}
 	var input struct {
-		Home string `json:"browser_home_url"`
+		Home   string `json:"browser_home_url"`
+		Engine string `json:"browser_engine"`
 	}
 	if !readJSON(w, r, &input) {
+		return
+	}
+	if input.Engine != "" {
+		if input.Home != "" {
+			requestError(w, errors.New("请分开保存浏览器内核和主页"))
+			return
+		}
+		s.saveBrowserEngine(w, r, input.Engine)
 		return
 	}
 	s.saveBrowserHome(w, r, input.Home)

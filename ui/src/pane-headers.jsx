@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Columns2, Rows2, Archive, ArrowLeft, ArrowRight, ChevronRight, FolderOpen,
   Globe2, Cookie, Settings, Puzzle, ScanEye, Maximize2, MoreHorizontal, PanelLeftOpen, Plus, RefreshCw, X } from "lucide-react";
-import { BrowserVaultBar } from "./password-vault";
+import { BrowserVaultBar, canUseBrowserVault } from "./password-vault";
 import { WorkspaceTabs } from "./workspace-tabs";
 import { BrowserFavorites } from "./browser-favorites";
 import { BrowserDownloads } from "./browser-downloads";
@@ -231,7 +231,7 @@ export function BrowserHeader({ vault, onManageVault, tab, tabs, metadata, ready
           <RefreshCw size={16} className={recoveringEditor ? "spin" : ""} /><span>{tr("恢复编辑器")}</span>
         </button>}
       </div>
-      {vault && !tab.login && !tab.incognito && tab.kind === "web" && <BrowserVaultBar menu tab={tab} vault={vault} ready={ready} onManage={onManageVault} />}
+      {vault && canUseBrowserVault(tab) && <BrowserVaultBar menu tab={tab} vault={vault} ready={ready} onManage={onManageVault} />}
       <div className="browser-settings-menu-row"><button className="browser-menu-item" role="menuitem" disabled={!ready || busy} onClick={() => onSettings('general')}><Settings size={16} />{tr("设置")}</button></div>
     </div>
     </div>

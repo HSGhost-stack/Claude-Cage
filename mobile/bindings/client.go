@@ -43,9 +43,10 @@ func (c *Client) StartUI(directory string) (string, error) { return c.native.Sta
 func (c *Client) StartHostUI(bundled, cache string) (string, error) {
 	return c.native.StartHostUI(bundled, cache)
 }
-func (c *Client) Suspend()                                 { c.native.Suspend() }
-func (c *Client) Resume() bool                             { return c.native.Resume() }
-func (c *Client) Close() error                             { return c.native.Close() }
+func (c *Client) RenewUI() string { return c.native.RenewUI() }
+func (c *Client) Suspend()        { c.native.Suspend() }
+func (c *Client) Resume() bool    { return c.native.Resume() }
+func (c *Client) Close() error    { return c.native.Close() }
 
 // ReportDevice is optional metadata for the desktop pairing card. An older host
 // can refuse the operation without preventing the phone from opening its UI.

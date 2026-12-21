@@ -25,6 +25,13 @@ def inspect(instance, runtime, unit):
     if active:
         result[instance]["browser_only"] = Path("/run", runtime, "browser-only").is_file()
         try:
+            with Path("/run", runtime, "browser-engine").open() as source:
+                engine = source.read(16).strip()
+            if engine in ("chromium", "firefox", "chrome"):
+                result[instance]["browser_engine"] = engine
+        except OSError:
+            pass
+        try:
             with Path("/run", runtime, "account.json").open() as status:
                 observation = json.loads(status.read(4096))
         except (FileNotFoundError, ValueError):

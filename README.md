@@ -72,7 +72,7 @@ Cage 把终端、桌面程序、浏览器和编辑器放在同一个工作台里
 
 ## 仓库与许可
 
-本分支持续选取上游的修复和功能，保留上游 Go 模块路径、目录结构和环境数据布局。同步的提交会记录原始提交号。上游文档中的下载地址和某些界面描述可能与本分支不同。
+本分支持续选取上游的修复和功能，保留上游 Go 模块路径、目录结构和环境数据布局。同步的提交会记录原始提交号，参见[2026-12-21 同步记录](docs/upstream-sync-2026-12-21.md)和[2026-12-20 同步记录](docs/upstream-sync-2026-12-20.md)。上游文档中的下载地址和某些界面描述可能与本分支不同。
 
 感谢 [Lee-xeo/Claude-Cage](https://github.com/Lee-xeo/Claude-Cage) 和 [agent-vm](https://github.com/sylvinus/agent-vm) 的维护者。Cage 是独立社区项目。主项目使用 [MIT 许可](LICENSE)，随附组件保留各自许可。Mihomo 作为独立程序按 GPL-3.0 分发。详情见 [NOTICE](NOTICE)、[第三方许可](THIRD_PARTY_LICENSES) 和 [noVNC 许可](ui/vendor/novnc/LICENSE.txt)。
 

@@ -67,8 +67,13 @@ func (s *Server) conversationAccounts(app string) []conversationAccount {
 	if err != nil {
 		return homes
 	}
+	return append(homes, list.enabledConversationAccounts()...)
+}
+
+func (list appAccountList) enabledConversationAccounts() []conversationAccount {
+	var homes []conversationAccount
 	for _, a := range list.Accounts {
-		if !a.Enabled || a.Source == appDefaultID {
+		if !a.Enabled || a.isDefault() || a.ID == appDefaultID || a.ID == "" {
 			continue
 		}
 		title := a.Label

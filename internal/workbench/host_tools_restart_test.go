@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/version"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -19,6 +21,9 @@ import (
 // serves one MCP tool reporting its arguments and process, after an
 // optional start-up delay.
 func TestMain(m *testing.M) {
+	if calls := os.Getenv("CAGE_TEST_STOP_CALLS"); calls != "" && len(os.Args) > 1 && os.Args[1] == "stop" {
+		os.Exit(simulateInstanceStop(calls, os.Args[1:]))
+	}
 	if out := os.Getenv("TEST_CODEX_ENV_OUT"); out != "" {
 		runTestCodexEnvHelper(out)
 		return
@@ -211,4 +216,98 @@ func TestProjectSwitchRestartsOnlyProjectPluginsInTheBackground(t *testing.T) {
 	if stale || len(s.hostToolsView().Problems) != 0 {
 		t.Fatal("the problem was not cleared")
 	}
+}
+
+func TestProjectRemovalRestartsGuestProjectPlugins(t *testing.T) {
+	s := testServer(t)
+	first, _ := filepath.EvalSymlinks(t.TempDir())
+	second, _ := filepath.EvalSymlinks(t.TempDir())
+	for _, dir := range []string{first, second} {
+		if err := s.rememberSharedProject(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done1, done2 := make(chan struct{}), make(chan struct{})
+	close(done1)
+	close(done2)
+	s.preferences.Workspace = first
+	s.projectShares = map[string]*projectShare{first: {done: done1}, second: {done: done2}}
+
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "scoped")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest, _ := json.Marshal(hostbridge.Manifest{
+		Name:        "scoped",
+		Version:     "1.0.0",
+		Description: "d",
+		Kind:        hostbridge.KindGuest,
+		Engines:     &hostbridge.Engines{Cage: ">=0.1.0"},
+		Permissions: []string{},
+		Contributes: &hostbridge.Contributes{
+			MCPServers: []hostbridge.MCPServer{{ID: "main", Command: []string{"guest-prog", "--root", "${PROJECT_DIR}"}}},
+		},
+	})
+	if err := os.WriteFile(filepath.Join(pluginDir, hostbridge.ManifestFile), manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	plugins, failures := hostbridge.LoadPlugins(ctx, root, hostbridge.LoadOptions{
+		Version: version.Version,
+		Guest: func(_ context.Context, m hostbridge.Manifest, _ string) (*exec.Cmd, error) {
+			expanded, err := hostbridge.ExpandCommand(m.ServerCommand(), s.guestActiveProjectDir())
+			if err != nil {
+				return nil, err
+			}
+			cmd := exec.Command(os.Args[0], expanded[1:]...)
+			cmd.Env = append(os.Environ(), "TEST_PLUGIN_SERVE=scoped")
+			return cmd, nil
+		},
+	})
+	if len(plugins) != 1 || len(failures) != 0 {
+		t.Fatalf("plugins=%d failures=%v", len(plugins), failures)
+	}
+	scoped := plugins[0]
+	tools := &hostTools{ctx: ctx, cancel: cancel, plugins: plugins, serving: true, pluginProblems: map[string]string{}, pluginFailed: map[string]bool{}}
+	s.hostTools = tools
+	t.Cleanup(func() { scoped.Close() })
+
+	got, err := callWhere(ctx, scoped, false)
+	if err != nil || !strings.HasPrefix(got, "--root "+guestPath(first)+"|") {
+		t.Fatalf("initial guest project = %q, err=%v", got, err)
+	}
+
+	// Removing the active project switches to second and restarts the guest plugin.
+	removeProjectRequest(t, s, first, 200)
+	deadline := time.Now().Add(10 * time.Second)
+	wantPrefix := "--root " + guestPath(second) + "|"
+	for time.Now().Before(deadline) {
+		if text, callErr := callWhere(ctx, scoped, false); callErr == nil && strings.HasPrefix(text, wantPrefix) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if text, callErr := callWhere(ctx, scoped, false); callErr != nil || !strings.HasPrefix(text, wantPrefix) {
+		t.Fatalf("after removing active project: got %q (%v), want prefix %q", text, callErr, wantPrefix)
+	}
+
+	// Removing the last project clears the active workspace and stops the plugin cleanly.
+	removeProjectRequest(t, s, second, 200)
+	deadline = time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		problem := tools.pluginProblems["scoped"]
+		s.mu.Unlock()
+		if !scoped.Running() && problem == hostPluginNeedsProject {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	s.mu.Lock()
+	problem := tools.pluginProblems["scoped"]
+	s.mu.Unlock()
+	t.Fatalf("after removing last project: running=%v problem=%q", scoped.Running(), problem)
 }

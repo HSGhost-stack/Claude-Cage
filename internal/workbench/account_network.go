@@ -240,6 +240,38 @@ func (s *Server) boundGuestAccount(id, subject string) (*claudeAccount, error) {
 	return nil, nil
 }
 
+// The same account ID may occur in two Agent registries. A live namespace
+// may be shared on its original node, never redirected under a running app.
+func reuseAccountNetwork(ctx context.Context, old *accountNetworkLink, node string, idle func(int) error) (bool, error) {
+	if old == nil {
+		return false, nil
+	}
+	select {
+	case <-old.done:
+		return false, nil
+	default:
+	}
+	if old.node == node {
+		return true, nil
+	}
+	if old.pid <= 0 || old.cancel == nil {
+		return false, errors.New("无法确认账号网络占用，已保留原出口")
+	}
+	if err := idle(old.pid); err != nil {
+		return false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	old.cancel()
+	select {
+	case <-old.done:
+		return false, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
 func (s *Server) ensureAccountNetwork(ctx context.Context, id, node string) error {
 	if !validClaudeID(id) || !validClaudeID(node) || !s.accountDesktopsSupported() {
 		return errUnsupportedAccountNetwork
@@ -262,20 +294,15 @@ func (s *Server) ensureAccountNetwork(ctx context.Context, id, node string) erro
 			cause:   err,
 		}
 	}
-	if old := m.links[id]; old != nil {
-		select {
-		case <-old.done:
-		default:
-			if old.node == node {
-				return nil
-			}
-			old.cancel()
-			select {
-			case <-old.done:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
+	reuse, err := reuseAccountNetwork(ctx, m.links[id], node, func(pid int) error {
+		// Keep the link lock across the probe. Re-entering checkAccountNetworkIdle
+		// would deadlock, and dropping it could invalidate the relay PID.
+		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return s.probeAccountNetworkIdle(probe, id, pid, "无法确认账号网络占用，已保留原出口", "此账号网络仍有浏览器、终端或应用在使用，已保留原出口。请先关闭原窗口。")
+	})
+	if err != nil || reuse {
+		return err
 	}
 	ns := "net-" + id
 	remote := "/tmp/socket-" + randomToken()[:24]
@@ -294,7 +321,7 @@ func (s *Server) ensureAccountNetwork(ctx context.Context, id, node string) erro
 		forwardTarget = bridge.addr()
 		relayFlags = " --stdin-auth"
 	}
-	cmdline := accountNetworkCommand(id, ns, remote, relayFlags)
+	cmdline := accountNetworkCommand(id, ns, remote, relayFlags, node)
 	life, cancel := context.WithCancel(s.lifetimeContext())
 	cmd := s.sshCommandWithForwarding(life, "-T", "-o", "ExitOnForwardFailure=yes", "-R", remote+":"+forwardTarget, s.sshTarget(), "--", "/bin/bash -c "+shellescape.Quote(cmdline))
 	stderr := &limitedBuffer{max: 2048}
@@ -438,9 +465,9 @@ func (s *Server) ensureAccountNetwork(ctx context.Context, id, node string) erro
 // namespace reach the tools at 127.0.0.1:hostToolsPort as programs outside
 // it do (the computer tools, search, run_command); it ends with the shell,
 // and the shell with the relay.
-func accountNetworkCommand(id, ns, remote, relayFlags string) string {
+func accountNetworkCommand(id, ns, remote, relayFlags, node string) string {
 	routes := "/run/account-routes/" + id
-	return "set -eu; sudo /bin/bash -c " + shellescape.Quote(setupAccountNetwork) + " -- " + id +
+	return "set -eu; sudo /bin/bash -c " + shellescape.Quote(setupAccountNetwork) + " -- " + id + " " + node +
 		"; python3 -I -c " + shellescape.Quote(accountToolsForward) + " " + routes + "/tools.sock " + strconv.Itoa(hostToolsPort) + " & forward=$!" +
 		"; trap 'kill \"$forward\" 2>/dev/null || :' EXIT" +
 		"; sudo ip netns exec " + ns + " setpriv --reuid=\"$(id -u)\" --regid=\"$(id -g)\" --init-groups python3 -I -c " + shellescape.Quote(accountRelay) + " " + remote + " " + routes + "/browser.sock" + relayFlags +
@@ -676,6 +703,9 @@ func (s *Server) accountDesktopsStopped(ctx context.Context, list *claudeAccount
 	} else if list.RestoredDefault != nil && list.RestoredDefault.AccountID == a.ID {
 		units = append(units, "desktop-session.service")
 	}
+	if a.Source == "default" || a.DesktopInstanceID == "default" {
+		units = append(units, "desktop-"+agentBrowserInstance("", "claude", a.ID)+".service")
+	}
 	for _, unit := range units {
 		state, err := s.guest(ctx, "systemctl show --property=ActiveState --value "+unit)
 		if err != nil {
@@ -702,13 +732,29 @@ func (s *Server) checkAccountNetworkIdle(ctx context.Context, id, probeErrMsg, b
 		}
 	}
 	m.mu.Unlock()
-	ns := "net-" + id
-	pids, err := s.guest(ctx, "if test -e /run/netns/"+ns+"; then sudo ip netns pids "+ns+"; fi")
-	if err != nil {
+	return s.probeAccountNetworkIdle(ctx, id, relayPID, probeErrMsg, busyErrMsg)
+}
+
+func (s *Server) probeAccountNetworkIdle(ctx context.Context, id string, relayPID int, probeErrMsg, busyErrMsg string) error {
+	if !validClaudeID(id) {
 		return errors.New(probeErrMsg)
 	}
-	for _, pid := range strings.Fields(string(pids)) {
-		if pid != strconv.Itoa(relayPID) {
+	ns := "net-" + id
+	command := "if test -e /run/netns/" + ns + "; then sudo ip netns pids " + ns + "; fi"
+	if relayPID > 0 {
+		command = "test -e /run/netns/" + ns + " && sudo ip netns pids " + ns
+	}
+	pids, err := s.guest(ctx, command)
+	return accountNetworkOccupancy(pids, err, relayPID, probeErrMsg, busyErrMsg)
+}
+
+func accountNetworkOccupancy(pids []byte, err error, relayPID int, probeErrMsg, busyErrMsg string) error {
+	users := strings.Fields(string(pids))
+	if err != nil || relayPID > 0 && len(users) == 0 {
+		return errors.New(probeErrMsg)
+	}
+	for _, pid := range users {
+		if relayPID <= 0 || pid != strconv.Itoa(relayPID) {
 			return errors.New(busyErrMsg)
 		}
 	}

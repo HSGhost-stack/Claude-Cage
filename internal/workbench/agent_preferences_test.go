@@ -109,8 +109,9 @@ func TestAgentTerminalLoginLink(t *testing.T) {
 		var in struct {
 			URL     string
 			Private bool
+			Account string
 		}
-		if r.URL.Path != "/login-open" || json.NewDecoder(r.Body).Decode(&in) != nil || in.URL != address || !in.Private {
+		if r.URL.Path != "/login-open" || json.NewDecoder(r.Body).Decode(&in) != nil || in.URL != address || !in.Private || in.Account != agentBrowserInstance("example-accounts", "excli", appDefaultID) {
 			t.Error("wrong login request")
 		}
 		_, _ = w.Write([]byte(`{"id":"tab"}`))

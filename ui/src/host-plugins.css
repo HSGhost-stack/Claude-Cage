@@ -327,6 +327,8 @@
 .plugin-settings { width: 100%; max-width: 760px; margin-inline: auto; padding: 36px 40px 48px; display: flex; flex-direction: column; gap: 20px; }
 .plugin-card { padding: 22px 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); display: flex; flex-direction: column; gap: 12px; }
 .plugin-card h3 { margin: 0; color: var(--strong); font-size: 1.0714rem; font-weight: 600; }
+.plugin-workbench-card { flex-direction: row; align-items: flex-start; gap: 14px; padding: 18px; }
+.plugin-workbench-description { margin: 0; color: var(--muted); font-size: 0.9286rem; line-height: 1.55; }
 .plugin-card-lead { margin: -4px 0 4px; color: var(--muted); font-size: 0.9286rem; line-height: 1.6; }
 .plugin-master { gap: 0; padding: 0; overflow: hidden; }
 .plugin-master-row { display: flex; align-items: center; gap: 18px; padding: 24px; }

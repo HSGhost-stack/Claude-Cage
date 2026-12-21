@@ -34,16 +34,29 @@ export class BrowserVisibility {
   }
 
   sync() {
-    const result = this.queue.catch(() => {}).then(() => this.apply());
+    // Share only a queued refresh. Changes arriving during apply or after
+    // activation need a fresh snapshot, in the original command order.
+    if (this.pendingSync === this.queue) return this.queue;
+    const result = this.queue.catch(() => {}).then(() => {
+      if (this.pendingSync === result) this.pendingSync = null;
+      return this.apply();
+    });
+    this.pendingSync = result;
     this.queue = result;
     return result;
   }
 
+  // Window-manager calls stall on a busy guest. The 4.5s command default turns
+  // that stall into a failed tab open; these calls share the tab-creation budget.
+  window(method, params) {
+    return this.cdp(method, params, undefined, 12000);
+  }
+
   activate(targetId) {
     const result = this.queue.catch(() => {}).then(async () => {
-      await this.cdp("Target.activateTarget", { targetId });
+      await this.window("Target.activateTarget", { targetId });
       if (this.visible || !await this.canHide()) {
-        const { windowId, bounds } = await this.cdp("Browser.getWindowForTarget", { targetId });
+        const { windowId, bounds } = await this.window("Browser.getWindowForTarget", { targetId });
         await this.ensureFullscreen(windowId, bounds);
       } else {
         await this.apply();
@@ -63,7 +76,7 @@ export class BrowserVisibility {
   }
 
   async setBounds(windowId, bounds, { allowMaximized = false } = {}) {
-    await this.cdp("Browser.setWindowBounds", { windowId, bounds });
+    await this.window("Browser.setWindowBounds", { windowId, bounds });
     // The CDP reply can precede the window manager's state transition.
     // Fullscreen/minimized changes must observe the intermediate state, which
     // Openbox may report as maximized instead of normal.
@@ -79,12 +92,20 @@ export class BrowserVisibility {
   async apply() {
     const visible = this.visible || !await this.canHide();
     const windows = new Map();
-    for (const targetId of this.targets()) {
-      try {
-        const window = await this.cdp("Browser.getWindowForTarget", { targetId });
-        windows.set(window.windowId, window.bounds);
-      } catch (error) {
-        if (this.targets().includes(targetId)) throw error;
+    // Resolve tab → window in small batches. Chromium tabs often share a
+    // window, so still apply each window transition exactly once, in order.
+    const targets = this.targets();
+    const batchSize = 4;
+    for (let i = 0; i < targets.length; i += batchSize) {
+      const batch = targets.slice(i, i + batchSize);
+      const results = await Promise.allSettled(batch.map(targetId =>
+        this.cdp("Browser.getWindowForTarget", { targetId })));
+      for (const [index, result] of results.entries()) {
+        if (result.status === "fulfilled") {
+          windows.set(result.value.windowId, result.value.bounds);
+        } else if (this.targets().includes(batch[index])) {
+          throw result.reason;
+        }
       }
     }
     let unminimized = false;

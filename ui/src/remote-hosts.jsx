@@ -17,6 +17,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { api, native, nativeAvailable } from "./api";
+import { isWindowVisible, subscribeWindowVisibility } from "./window-visibility";
 import { setClientContext } from "./client-context.mjs";
 import { Modal } from "./modal";
 import { applyInterfaceLanguage } from "./interface-language.mjs";
@@ -26,11 +27,10 @@ import logo from "./logo.png";
 import "./remote-hosts.css";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { LanguageSettings } from "./language-settings";
+import { createSessionBootstrapper } from "./workbench-dialog-state.mjs";
 
 const Navigation = createContext(null);
 export const useSSHNavigation = () => useContext(Navigation);
-const windowHidden = () =>
-  document.visibilityState === "hidden" || window.cageWindowVisible === false;
 const identity = (context) =>
   `${context.mode}:${context.connection_id || "disconnected"}`;
 const occupied = (status) =>
@@ -69,6 +69,7 @@ export function ClientRoot({ children }) {
   const currentText = useRef("");
   const mounted = useRef(false);
   const serial = useRef(0);
+  const retryRef = useRef(null);
   const refresh = useCallback(async () => {
     const query = ++serial.current;
     const value = await api("/client/context");
@@ -108,43 +109,61 @@ export function ClientRoot({ children }) {
       polling = false;
       // A hidden window only needs to notice a switched connection eventually;
       // returning to the window refreshes at once.
-      if (mounted.current) timer = setTimeout(poll, windowHidden() ? 10000 : 2000);
+      if (mounted.current) timer = setTimeout(poll, isWindowVisible() ? 2000 : 10000);
     }
     const shown = () => {
-      if (started && mounted.current && !windowHidden()) void poll();
+      if (started && mounted.current && isWindowVisible()) void poll();
     };
-    document.addEventListener("visibilitychange", shown);
-    window.addEventListener("cage-window-visibility", shown);
-    (async () => {
-      if (location.hash) {
-        await api("/session", { token: location.hash.slice(1) });
-        history.replaceState(null, "", location.pathname);
-      }
-      try {
-        await applyInterfaceLanguage(await api("/client/language"));
-      } catch {
-        // An older controller or an unavailable catalog uses the base UI.
-      }
-      if (!mounted.current) return;
-      setLanguageReady(true);
-      window.dispatchEvent(new Event("cage-session-ready"));
-      started = true;
-      await poll();
-    })().catch((e) => { setError(e.message); setLanguageReady(true); });
+    const unsubscribe = subscribeWindowVisibility(shown);
+    const bootstrap = createSessionBootstrapper({
+      initialToken: location.hash.slice(1),
+      postSession: (token) => api("/session", { token }),
+      clearHash: () => history.replaceState(null, "", location.pathname),
+      onReady: async () => {
+        try {
+          await applyInterfaceLanguage(await api("/client/language"));
+        } catch {
+          // An older controller or an unavailable catalog uses the base UI.
+        }
+        if (!mounted.current) return;
+        setLanguageReady(true);
+        window.dispatchEvent(new Event("cage-session-ready"));
+      },
+      startPolling: async () => {
+        if (!mounted.current) return;
+        started = true;
+        await poll();
+      },
+      refresh: poll,
+      onError: (message) => {
+        setError(message);
+        setLanguageReady(true);
+      },
+    });
+    retryRef.current = () => bootstrap().catch(() => {});
+    void bootstrap().catch(() => {});
     return () => {
       mounted.current = false;
       clearTimeout(timer);
-      document.removeEventListener("visibilitychange", shown);
-      window.removeEventListener("cage-window-visibility", shown);
+      retryRef.current = null;
+      unsubscribe();
     };
   }, [refresh]);
   if (!languageReady) return null;
+  const reconnect = () => {
+    setError("");
+    if (nativeAvailable()) {
+      void native("reconnect").catch(() => retryRef.current?.());
+      return;
+    }
+    void retryRef.current?.();
+  };
   return (
     <div className="client-shell">
       {error && (
         <div className="client-error error-message" role="alert">
           {tr(error)}
-          <button onClick={() => location.reload()}>{tr("重新连接")}</button>
+          <button onClick={reconnect}>{tr("重新连接")}</button>
         </div>
       )}
       {context ? (
@@ -269,7 +288,7 @@ function Environment({ context, refresh, children }) {
     let live = true,
       timer;
     async function poll() {
-      if (document.visibilityState !== "hidden") await readLocal();
+      if (isWindowVisible()) await readLocal();
       if (live) timer = setTimeout(poll, 4500);
     }
     poll();

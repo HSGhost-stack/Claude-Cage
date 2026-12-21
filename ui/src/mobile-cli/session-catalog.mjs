@@ -44,6 +44,13 @@ export function desktopAppOf(value) {
   return { app: value.app, account, title: typeof value.title === "string" ? value.title.slice(0, 80) : "" };
 }
 
+// Only an absent preference means the original window. A stale preference
+// must not turn into an empty account in /desktop/open.
+export function desktopEntryAccount(app) {
+  if (!app.preferred_desktop) return { id: "" };
+  return app.accounts?.find(a => a.id === app.preferred_desktop && a.enabled !== false && a.source !== "default") ?? null;
+}
+
 export function desktopForConversation(apps, target) {
   if (!target?.agent || !target.account) return null;
   const app = apps?.find(entry => entry.id === target.agent);

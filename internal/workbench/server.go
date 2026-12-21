@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Lee-xeo/Claude-Cage/internal/appupdate"
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/cmdclass"
 	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
@@ -55,6 +56,8 @@ type controlFile struct {
 	Controller ControllerIdentity `json:"controller"`
 }
 type Server struct {
+	aboutChecks                                      appupdate.AboutChecks
+	mobileNotifications                              mobileNotificationHub
 	shellLoginWatch                                  shellLoginWatchState
 	desktopCatalogRevision                           atomic.Uint64
 	desktopLoginWatch                                desktopWatchState
@@ -102,6 +105,10 @@ type Server struct {
 	guestThemeMu                                     sync.Mutex
 	tickets                                          sessionTickets
 	browserControl                                   *browserClient
+	browserTabOpens                                  int
+	browserTabOpenSince                              time.Time
+	browserTabOpenUntil                              time.Time
+	preauth                                          sshPreauthGate
 	controlSession                                   guestSession
 	op                                               sync.RWMutex
 	profile, configPath, exe, origin, token, session string
@@ -116,6 +123,7 @@ type Server struct {
 	desktopOnboardingReleased                        bool
 	ready                                            bool
 	location                                         *Location
+	lastSettingsProbe                                *Location // diagnostics only, never used for policy evaluation
 	exitProbeError                                   string
 	locationError                                    string
 	networkIntentError                               string
@@ -206,6 +214,8 @@ type Server struct {
 	networkPaused           bool
 	proxyNetworkLost        bool
 	proxyNetworkRetry       time.Time
+	proxyRebindFailures     int
+	proxyRebindNIC          string
 	pendingProxyRefresh     *pendingProxyRefresh // Accessed by serialized proxy operations.
 	proxyInterfaceLost      bool
 	proxyInterfaceError     string
@@ -268,7 +278,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		return err
 	}
 	defer lock.Close()
-	if err = lockControllerForStart(lock); err != nil {
+	if err = waitForControllerProbe(func() error { return lockController(lock) }, controllerLockContended); err != nil {
 		if controllerLockContended(err) {
 			return errors.New("此配置已有工作台服务正在运行")
 		}
@@ -281,13 +291,13 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 	// that exited uncleanly. Remove it before listening: a caller that sees
 	// the lock held would otherwise send that controller's token to this
 	// listener and treat the 401 as an unauthenticated live owner.
-	if err := os.Remove(filepath.Join(profile, "control.json")); err != nil && !os.IsNotExist(err) {
+	if err := removeStaleControlRecord(profile); err != nil {
 		return err
 	}
 	if err := store.ImportLegacy(filepath.Dir(configPath)); err != nil {
 		diagnostics.Log("warn", "diagnostics", "legacy log import failed: "+err.Error())
 	}
-	exe, err := os.Executable()
+	exe, err := host.Executable()
 	if err != nil {
 		return err
 	}
@@ -539,6 +549,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/account", s.accountStatus)
 	mux.HandleFunc("POST /api/account/{action}", s.accountAction)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("GET /api/host/interfaces", s.hostInterfaces)
 	mux.HandleFunc("GET /api/host-tools", s.getHostTools)
 	mux.HandleFunc("POST /api/host-tools", s.setHostTools)
 	mux.HandleFunc("POST /api/host-tools/call", s.callHostTool)
@@ -609,6 +620,10 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/browser/tabs", s.agentBrowserGate(s.browser))
 	mux.HandleFunc("GET /api/browser/events", s.agentBrowserGate(s.browserEvents))
 	mux.HandleFunc("POST /api/browser/clipboard", s.agentBrowserGate(s.browserClipboard))
+	mux.HandleFunc("GET /api/browser/engine", s.browserEngine)
+	mux.HandleFunc("POST /api/browser/engine", s.browserEngine)
+	mux.HandleFunc("GET /api/agent-browsers/{app}/{account}/{action}", s.agentBrowser)
+	mux.HandleFunc("POST /api/agent-browsers/{app}/{account}/{action}", s.agentBrowser)
 	mux.HandleFunc("GET /api/browser/preferences", s.browserPreferences)
 	mux.HandleFunc("POST /api/browser/preferences", s.browserPreferences)
 	mux.HandleFunc("POST /api/browser/extensions/upload", s.agentBrowserGate(s.browserExtensionUpload))
@@ -651,6 +666,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/claude-desktop", s.claudeDesktopStatus)
 	mux.HandleFunc("GET /api/claude-desktop/vnc-credentials", s.agentBrowserGate(s.claudeDesktopCredentials))
 	mux.HandleFunc("GET /api/claude-desktop/vnc", s.agentBrowserGate(s.claudeDesktopVNC))
+	mux.HandleFunc("GET /api/claude-desktop/input", s.agentBrowserGate(s.claudeDesktopInput))
 	mux.HandleFunc("POST /api/claude-desktop/resize", s.claudeDesktopResize)
 	mux.HandleFunc("POST /api/claude-desktop/{action}", s.claudeDesktopAction)
 	mux.HandleFunc("GET /api/terminals", s.listTerminals)
@@ -661,6 +677,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/clipboard/files/{id}", s.agentBrowserGate(s.clipboardArchive))
 	mux.HandleFunc("DELETE /api/clipboard/files/{id}", s.clipboardArchive)
 	mux.HandleFunc("POST /api/terminals", s.newTerminal)
+	mux.HandleFunc("POST /api/terminals/dismiss-ended", s.dismissEndedTerminals)
+	mux.HandleFunc("POST /api/terminals/stop-running", s.stopRunningTerminals)
 	mux.HandleFunc("DELETE /api/terminals/{id}", s.closeTerminal)
 	mux.HandleFunc("POST /api/terminals/{id}/login-link", s.terminalLoginLink)
 	mux.HandleFunc("POST /api/terminals/{id}/metadata", s.terminalSessionMetadata)
@@ -922,21 +940,19 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		open := s.networkOpenLocked(time.Now())
 		state := hostCLIStatus{Ready: s.ready, Running: running, NetworkOpen: &open, NetworkPaused: s.networkPaused, Job: s.jobs.snapshot()}
 		s.mu.Unlock()
+		counts := s.terminals.counts()
+		state.Terminals = &counts
 		state.Job.Log = ""
 		jsonReply(w, state)
 		return
 	}
-	projects, err := s.projectPaths()
+	projects, groups, err := s.projectList()
 	if err != nil {
 		requestError(w, errors.New("无法读取项目列表，请检查项目配置"))
 		return
 	}
-	groups, err := s.projectGroups()
-	if err != nil {
-		requestError(w, err)
-		return
-	}
 	running := s.vmRunning()
+	untrackedBuild := untrackedBaseBuild(s.profile)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, e := os.Stat(filepath.Join(s.profile, "previous-profile.json"))
@@ -962,8 +978,16 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"safety": s.safety, "environment_update_required": s.guestUpdateRequired, "environment_update_error": s.guestUpdateError,
 		"abandoned_guests": s.abandonedGuestList(), "abandoned_environment": s.abandonedEnvironmentSystem(),
 	}
+	// environment_directory is the transfer folder used by existing layouts.
+	// The unlocked local agent needs the previous storage path for storage.set.
+	if requestInitiator(r) == jobInitiatorAgent && s.deletedStorageDirectory != "" {
+		view["storage_missing_directory"] = s.deletedStorageDirectory
+	}
 	if outage := s.interruptionStatusLocked(time.Now()); outage != nil {
 		view["network_interruption"] = outage
+	}
+	if untrackedBuild != nil {
+		view["untracked_base_build"] = untrackedBuild
 	}
 	if time.Now().Before(s.hostCLIBrowser.until) {
 		view["host_cli_browser"] = s.hostCLIBrowser
@@ -975,6 +999,16 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonReply(w, view)
 }
+
+func (s *Server) hostInterfaces(w http.ResponseWriter, r *http.Request) {
+	list, err := managedproxy.ListHostNICs(r.Context())
+	if err != nil {
+		requestError(w, err)
+		return
+	}
+	jsonReply(w, map[string]any{"interfaces": list})
+}
+
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	c, err := loadConfig(s.configPath)
 	if err != nil {
@@ -1006,10 +1040,14 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	hostTools, hostPluginsOff := s.preferences.HostTools, s.preferences.HostPluginsOff
 	approvalPreferences := s.preferences
 	input.Clock12Hour = s.preferences.Clock12Hour
+	input.BrowserEngine = s.preferences.BrowserEngine
 	input.BrowserHomeURL = browserHomeURL(s.preferences)
 	input.InstallTLS12Compat = s.preferences.InstallTLS12Compat
 	input.TLSClientHelloSplit = s.preferences.TLSClientHelloSplit
 	input.LocationIPInfoFallback = s.preferences.LocationIPInfoFallback
+	input.LocationIP2LocationFallback = s.preferences.LocationIP2LocationFallback
+	input.AutoDismissHostTerminals = s.preferences.AutoDismissHostTerminals
+	input.EgressInterface = s.preferences.EgressInterface
 	s.mu.Unlock()
 	// Clients predating the DNS options keep the saved ones.
 	if current, err := loadConfig(s.configPath); err == nil {
@@ -1044,9 +1082,19 @@ func (s *Server) checkDNS(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := v.Config.RequireManagedProxy(s.profile); err != nil {
+	p, err := managedproxy.Applied(s.profile, v.Config.ProxyURL, v.Config.ProxyRevision)
+	if err != nil {
 		requestError(w, err)
 		return
+	}
+	if s.egressChanged(v.Preferences) {
+		preflight, err := s.startCandidateProxy(r.Context(), p, v.Config, v.Preferences)
+		if err != nil {
+			requestError(w, err)
+			return
+		}
+		defer preflight.Close()
+		v.Config.ProxyURL = preflight.Endpoint
 	}
 	result, err := checkDNSFunc(r.Context(), v.Config)
 	if err != nil {
@@ -1071,7 +1119,7 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 		requestError(w, err)
 		return
 	}
-	if !needsBootstrapPreflight(old, v.Config, p) {
+	if !s.needsProxyPreflight(old, v.Config, p, v.Preferences) {
 		if !s.vmRunning() {
 			checkCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 			ready := proxyInterfaceCoreRunning(checkCtx, s.profile, p)
@@ -1107,9 +1155,23 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 				err = usererror.New("验证代理出口", reason, transientExitProbeMessage, err)
 			}
 		}
+		// Keep the observed address out of errors, logs and diagnostics. Only
+		// the agent probe receives structured evidence on a failed lookup.
+		var lookup *exitpolicy.LocationLookupError
+		if requestInitiator(r) == jobInitiatorAgent && loc.IP != "" && errors.As(err, &lookup) {
+			w.Header().Set(measuredIPHeader, loc.IP)
+			w.Header().Set(locationErrorHeader, lookup.Code)
+		}
 		requestError(w, err)
 		return
 	}
+	// A preview may use an unsaved interface. Never put it in the live
+	// location cache or let a late reply overwrite a more recent preview.
+	s.mu.Lock()
+	if s.lastSettingsProbe == nil || loc.CheckedAt.After(s.lastSettingsProbe.CheckedAt) {
+		s.lastSettingsProbe = &Location{IP: loc.IP, CountryCode: loc.CountryCode, Source: loc.Source, CheckedAt: loc.CheckedAt}
+	}
+	s.mu.Unlock()
 	loc.IPClassification = exitpolicy.LookupIPClassification(r.Context(), filepath.Join(s.profile, "IP2PROXY.BIN"), loc.IP)
 	jsonReply(w, loc)
 }
@@ -1128,6 +1190,7 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.launchRequest(w, r, kind, func() error {
 		s.mu.Lock()
+		v.Preferences.BrowserEngine = s.preferences.BrowserEngine
 		v.Preferences.BrowserHomeURL = s.preferences.BrowserHomeURL
 		s.mu.Unlock()
 		return s.applyWithOptions(v, true, saveStaticDraft)
@@ -1304,7 +1367,7 @@ func (s *Server) requestStop(w http.ResponseWriter, r *http.Request, logout bool
 		return
 	}
 	initiator := requestInitiator(r)
-	for _, name := range []string{cage.InstanceName(s.profile, s.environmentDir()), "base-building"} {
+	for _, name := range []string{cage.InstanceName(s.profile, s.environmentDir()), vmname.Building} {
 		if owner := cage.InstanceJobID(filepath.Join(s.profile, "state"), name); owner != "" {
 			_ = cage.RequestJobStop(s.profile, owner)
 		}

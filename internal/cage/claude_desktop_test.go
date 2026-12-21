@@ -227,6 +227,13 @@ func TestDesktopAuthBrowserHardeningAndNoIncognito(t *testing.T) {
 	}
 	capture := filepath.Join(dir, "capture.json")
 	fakeChromium := "#!" + py + "\nimport json, os, pathlib, sys\n" +
+		"import http.client, urllib.parse\n" +
+		"url = urllib.parse.urlsplit(sys.argv[-1])\n" +
+		"assert url.hostname == '127.0.0.1' and not url.query\n" +
+		"conn = http.client.HTTPConnection(url.hostname, url.port, timeout=3)\n" +
+		"conn.request('GET', url.path)\n" +
+		"assert conn.getresponse().getheader('Location') == os.environ['TEST_TARGET']\n" +
+		"conn.close()\n" +
 		"profile = ''\n" +
 		"for arg in sys.argv[1:]:\n" +
 		"    if arg.startswith('--user-data-dir='):\n" +
@@ -253,6 +260,7 @@ func TestDesktopAuthBrowserHardeningAndNoIncognito(t *testing.T) {
 			"CAGE_LANGUAGE=en-US",
 			"CAGE_INTERNAL_MARKER=leak",
 			"TEST_CAPTURE=" + capture,
+			"TEST_TARGET=" + targetURL,
 		}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("desktop-auth-browser.py failed: %v\n%s", err, out)
@@ -605,10 +613,12 @@ func TestClaudeDesktopInstallerGuardsRunningAccountDesktop(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		browserOnly bool
+		pluginApp   bool
 		wantBlocked bool
 	}{
-		{"running-account-desktop-blocked", false, true},
-		{"browser-only-account-allowed", true, false},
+		{name: "running-account-desktop-blocked", wantBlocked: true},
+		{name: "browser-only-account-allowed", browserOnly: true},
+		{name: "running-plugin-allowed", pluginApp: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -622,6 +632,15 @@ func TestClaudeDesktopInstallerGuardsRunningAccountDesktop(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			apps := filepath.Join(dir, "apps")
+			if tc.pluginApp {
+				if err := os.MkdirAll(filepath.Join(apps, id), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(apps, id, "app.json"), []byte(`{"command":["/usr/bin/example"]}`), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			commands := map[string]string{
 				"flock":     "#!/bin/sh\nexit 0\n",
 				"systemctl": "#!/bin/sh\nif [ \"$3\" = desktop-" + id + ".service ]; then exit 0; fi\nexit 3\n",
@@ -632,7 +651,7 @@ func TestClaudeDesktopInstallerGuardsRunningAccountDesktop(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			script := strings.ReplaceAll(claudeDesktopInstall, "/run/", runRoot+"/")
+			script := strings.NewReplacer("/run/", runRoot+"/", "/usr/local/lib/desktop-apps/", apps+"/").Replace(ClaudeDesktopInstallScript())
 			cmd := exec.Command("bash", "-s")
 			cmd.Stdin = strings.NewReader(script)
 			cmd.Env = append(os.Environ(), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"))
@@ -643,6 +662,9 @@ func TestClaudeDesktopInstallerGuardsRunningAccountDesktop(t *testing.T) {
 			blocked := strings.Contains(string(out), "请先保存工作并关闭 Claude Desktop")
 			if blocked != tc.wantBlocked {
 				t.Fatalf("blocked=%v, want %v; output: %s", blocked, tc.wantBlocked, out)
+			}
+			if !blocked && !strings.Contains(string(out), "Unsupported desktop architecture") {
+				t.Fatalf("installer did not reach the architecture check: %s", out)
 			}
 		})
 	}

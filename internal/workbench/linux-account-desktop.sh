@@ -7,10 +7,14 @@ code=$2
 scope=$3
 profile=${4:-legacy}
 action=${5:-start}
+engine=${6:-chromium}
+policy=${7:-exact}
+[[ $engine == chromium || $engine == firefox || $engine == chrome || ( $engine == unavailable && $policy == reuse ) ]]
+[[ $policy == exact || ( $policy == reuse && $action == browser && $profile == persistent ) ]]
 if [[ $id == default && $action == restore-default ]]; then
   # Archive only the original Electron profile. Account-specific Desktop
   # homes, Claude Code data and the user's keyrings are separate.
-  if systemctl cat desktop-session.service >/dev/null 2>&1; then sudo systemctl stop desktop-session.service; fi
+  stop_default_desktop
   python3 - <<'PYRESTORE'
 import os
 import tempfile
@@ -93,15 +97,51 @@ if [[ $scope == stop ]]; then
   fi
   exit 0
 fi
-if [[ $action != browser ]]; then
-  test -x /usr/bin/claude-desktop
+if [[ $action == browser ]]; then
+  [[ $profile == persistent || $profile == standalone ]]
+  changed_browser() { echo "浏览器实例已变化"; exit 1; }
+  if systemctl is-active --quiet "$unit.service"; then
+    [[ -S $runtime/account-browser.sock && ! -L $runtime/account-browser.sock ]] || changed_browser
+    if [[ -f $runtime/browser-engine && -f $runtime/browser-scope ]]; then
+      [[ ! -L $runtime/browser-engine && ! -L $runtime/browser-scope ]] || changed_browser
+      live=$(< "$runtime/browser-engine")
+      [[ $live == chromium || $live == firefox || $live == chrome ]] || changed_browser
+      [[ $(< "$runtime/browser-scope") == "$scope" ]] || changed_browser
+    else
+      # Only pre-upgrade managed services lacked both markers.
+      [[ $profile == persistent && -f $runtime/account-browser &&
+         ! -e $runtime/browser-engine && ! -L $runtime/browser-engine &&
+         ! -e $runtime/browser-scope && ! -L $runtime/browser-scope ]] || changed_browser
+      live=chromium
+    fi
+    # The live socket already belongs to this engine. Only a picker
+    # request specifies which engine must be on the other end.
+    [[ $engine != unavailable || $live != chrome ]] || { echo "Google Chrome 未安装"; exit 1; }
+    [[ $policy == reuse || $engine == "$live" ]] || { echo "浏览器内核不一致"; exit 1; }
+    exit 0
+  fi
+  # A failed probe or an in-progress transition is not a cold start.
+  state=$(systemctl show --property=ActiveState --value "$unit.service") || changed_browser
+  [[ $state == inactive || $state == failed ]] || changed_browser
 else
-  [[ $profile == persistent ]]
+  test -x /usr/bin/claude-desktop
 fi
-if systemctl is-active --quiet "$unit.service"; then
-  if [[ $action != start || ! -f "$runtime/browser-only" ]]; then exit 0; fi
+if [[ $engine == unavailable || ( $profile != legacy && $engine == chrome && ! -x /usr/bin/google-chrome-stable ) ]]; then
+  echo "Google Chrome 未安装"; exit 1
+fi
+if [[ $profile != legacy && $engine == firefox && ! -x /usr/bin/firefox-esr ]]; then
+  echo "Firefox ESR 未安装"; exit 1
+fi
+if [[ $action != browser ]] && systemctl is-active --quiet "$unit.service"; then
+  if [[ $action != start ]]; then exit 0; fi
+  if [[ ! -f "$runtime/browser-only" ]]; then
+    if [[ -S "$runtime/account-browser.sock" ]]; then
+      /usr/bin/python3 -I /usr/local/lib/desktop-auth-browser.py --account-id "$id" --show-desktop
+    fi
+    exit 0
+  fi
   # Switch from the standalone browser to Desktop. Both use the existing
-  # Chromium directory and the same network scope.
+  # profile directory and the same network scope.
   sudo systemctl stop "$unit.service"
 fi
 sudo systemctl reset-failed "$unit.service" 2>/dev/null || :
@@ -137,28 +177,37 @@ base=$1
 code=$2
 profile=${3:-legacy}
 action=${4:-start}
-if [[ $code == default ]]; then
-  config="$base/code"
+engine=${5:-chromium}
+scope=${6:-shared}
+if [[ $profile != standalone ]]; then
+  if [[ $code == default ]]; then
+    config="$base/code"
+  else
+    # Components older than the current names keep the data under the former
+    # one until the update moves it.
+    data="$HOME/.local/share/workbench"
+    if [[ ! -e $data && ! -L $data && -d $HOME/.local/share/cage ]]; then data="$HOME/.local/share/cage"; fi
+    config="$data/claude-accounts/$code/config"
+  fi
+  mkdir -p "$config"
+  # Desktop's Code tab starts the CLI without Cage's launch flags. Link the
+  # shared skills and instructions and add shared settings first; a conflict
+  # keeps the original files, is logged by this unit and does not block Desktop.
+  if [[ $code != default ]]; then
+    /usr/local/libexec/claude-account share "$code" >/dev/null || :
+  fi
+  # client_runtime creates temporary compatibility aliases. Resolve the path
+  # inside the service's private /tmp so it also exists for the Code tab.
+  export CLAUDE_CONFIG_DIR
+  CLAUDE_CONFIG_DIR=$(python3 -I -c 'import runpy,sys;print(runpy.run_path("/usr/local/bin/client_runtime.py")["path"](sys.argv[1]))' "$config")
 else
-  # Components older than the current names keep the data under the former
-  # one until the update moves it.
-  data="$HOME/.local/share/workbench"
-  if [[ ! -e $data && ! -L $data && -d $HOME/.local/share/cage ]]; then data="$HOME/.local/share/cage"; fi
-  config="$data/claude-accounts/$code/config"
+  # Shared Firefox and plugin accounts own no Claude configuration.
+  unset CLAUDE_CONFIG_DIR
 fi
-mkdir -p "$config"
-# Desktop's Code tab starts the CLI without Cage's launch flags. Link the
-# shared skills and instructions and add shared settings first; a conflict
-# keeps the original files, is logged by this unit and does not block Desktop.
-if [[ $code != default ]]; then
-  /usr/local/libexec/claude-account share "$code" >/dev/null || :
-fi
-# client_runtime creates temporary compatibility aliases. Resolve the path
-# inside the service's private /tmp so it also exists for the Code tab.
-export CLAUDE_CONFIG_DIR
-CLAUDE_CONFIG_DIR=$(python3 -I -c 'import runpy,sys;print(runpy.run_path("/usr/local/bin/client_runtime.py")["path"](sys.argv[1]))' "$config")
 work_home=$HOME
 export HOME="$base/home" XDG_RUNTIME_DIR="$RUNTIME_DIRECTORY"
+# Inherited XDG overrides must never merge profiles across instances.
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
 unset RUNTIME_DIRECTORY INVOCATION_ID JOURNAL_STREAM SYSTEMD_EXEC_PID
 rm -f "$XDG_RUNTIME_DIR/stopping"
 app=
@@ -179,7 +228,7 @@ export PATH=/usr/bin:/bin XDG_CURRENT_DESKTOP=Openbox
 mkdir -p "$HOME" "$base/data" "$HOME/.local/share/applications" "$HOME/.config"
 # Give the login browser the same profile, network namespace and callback
 # handler as its originating Desktop. gio reads these defaults in this HOME.
-python3 - "$base" <<'PY'
+python3 - "$base" "$profile" <<'PY'
 from pathlib import Path
 import sys
 from configparser import ConfigParser
@@ -204,6 +253,8 @@ if 'MIME Cache' not in cache:
 for name,mimes,line in [
  ('com.anthropic.Claude',['claude'],'/usr/bin/claude-desktop '+arg('--user-data-dir='+str(base/'data'))+' %u'),
  ('web',['http','https'],'/usr/bin/python3 -I /usr/local/lib/desktop-auth-browser.py %u')]:
+    if name == 'com.anthropic.Claude' and sys.argv[2] == 'standalone':
+        line = '/usr/bin/false %u'
     (apps/(name+'.desktop')).write_text('[Desktop Entry]\nType=Application\nName='+name+'\nExec='+line+'\nMimeType='+''.join('x-scheme-handler/'+m+';' for m in mimes)+'\n')
     for mime in mimes:
         cache['MIME Cache']['x-scheme-handler/'+mime]=name+'.desktop;'
@@ -342,13 +393,15 @@ fi
 notify=$NOTIFY_SOCKET
 unset NOTIFY_SOCKET
 cd "$HOME"
-if [[ $profile == persistent ]]; then
+if [[ $profile == persistent || $profile == standalone ]]; then
+  printf '%s\n' "$engine" > "$XDG_RUNTIME_DIR/browser-engine"
+  printf '%s\n' "$scope" > "$XDG_RUNTIME_DIR/browser-scope"
   touch "$XDG_RUNTIME_DIR/account-browser"
   if [[ $action == browser ]]; then touch "$XDG_RUNTIME_DIR/browser-only"; fi
-  /usr/bin/python3 -I /usr/local/lib/desktop-auth-browser.py --serve "$action" &
+  /usr/bin/python3 -I /usr/local/lib/desktop-auth-browser.py --serve "$action" "$engine" &
   browser_pid=$!
   if [[ $action == start ]]; then
-    # Keep this display and its session bus alive until Chromium has flushed
+    # Keep this display and its session bus alive until the browser has flushed
     # the profile, including when the user closes Desktop's own window.
     finish_browser() {
       kill -TERM "$browser_pid" 2>/dev/null || :
@@ -391,10 +444,12 @@ trap 'if [[ -z "$ok" ]]; then sudo systemctl stop "$unit.service" >/dev/null 2>&
 # No limit of its own: waits while the unit starts or runs (see desktop_start
 # in /usr/local/lib/desktop-start.sh).
 . /usr/local/lib/desktop-start.sh
+start_timeout=45
+if [[ $action == start ]]; then start_timeout=@desktop_start_seconds@; fi
 desktop_start "$runtime" "$unit.service" sudo systemd-run --quiet --collect --unit="$unit" --service-type=notify \
   --property="User=$user" --property="RuntimeDirectory=$unit" --property=RuntimeDirectoryMode=0700 \
-  --property=NotifyAccess=all --property=TimeoutStartSec=45 --property=TimeoutStopSec=8 \
+  --property=NotifyAccess=all --property="TimeoutStartSec=$start_timeout" --property=TimeoutStopSec=8 \
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \
   --property=KillMode=control-group --property=PrivateTmp=yes ${props[@]+"${props[@]}"} \
-  /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$code" "$profile" "$action"
+  /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$code" "$profile" "$action" "$engine" "$scope"
 ok=1

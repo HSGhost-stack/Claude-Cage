@@ -47,6 +47,198 @@ class DeclaredClientTests(unittest.TestCase):
     def relay_args(self):
         return config.relay_entry(self.home, "computer")["args"]
 
+    def sync(self, clients, *projects):
+        proxies = [{"name": "unity-mcp", "key": key, "project": "/shared/" + key,
+                    "url": "http://127.0.0.1:18962/proxy/unity-mcp/" + key} for key in projects]
+        config.configure(self.home, "computer", ENTRY, "# relay\n", proxies=proxies, clients=clients)
+
+    def test_builtin_proxies_in_every_home_and_project(self):
+        builtins = json.loads((Path(__file__).with_name("clients") / "builtin.json").read_text())
+        clients = [dict(c, always=True) for c in builtins if c["app"] in ("antigravity", "codex")]
+        self.assertEqual(len(clients), 2)
+        first, second = "a" * 12, "b" * 12
+        one, two = "unity-mcp-" + first, "unity-mcp-" + second
+        antigravity, codex = self.account("antigravity", A), self.account("codex", B)
+        files = [h / ".gemini/config/mcp_config.json" for h in (self.home, antigravity)]
+        files += [h / ".codex/config.toml" for h in (self.home, codex)]
+        def servers(path):
+            text = path.read_text()
+            self.assertNotIn("Bearer", text)
+            return json.loads(text)["mcpServers"] if path.suffix == ".json" else tomllib.loads(text)["mcp_servers"]
+        self.sync(clients, first, second)
+        for path in files:
+            actual = servers(path)
+            self.assertEqual(set(actual), {"computer", one, two})
+            self.assertEqual(actual[one]["args"], config.proxy_entry(self.home, "unity-mcp", first)["args"])
+            self.assertNotEqual(actual[one]["args"], actual[two]["args"])
+        modified = [path.stat().st_mtime_ns for path in files]
+        self.sync(clients, second, first)
+        self.assertEqual([path.stat().st_mtime_ns for path in files], modified)
+        self.sync(clients, second)
+        for path in files:
+            self.assertEqual(set(servers(path)), {"computer", two})
+        self.assertFalse(config.proxy_endpoint(self.home, "unity-mcp", first).exists())
+        self.sync(clients)
+        for path in files:
+            self.assertEqual(set(servers(path)), {"computer"})
+        self.sync(clients, first)
+        self.sync([], first)
+        for path in files:
+            self.assertNotIn(one, path.read_text())
+
+    def test_reformatted_proxy_headers_are_removed_only_for_the_owned_project(self):
+        first, second = "c8d30563c5d8", "b" * 12
+        one, two = "unity-mcp-" + first, "unity-mcp-" + second
+        account = self.account("excli", A)
+        self.sync([TOML_CLIENT], first, second)
+        paths = [home / ".excli/config.toml" for home in (self.home, account)]
+        headers = [f'[mcp_servers."{one}"]', r""" [ 'mcp_servers' . "unity\u002dmcp-c8d30563c5d8" ]"""]
+        for path, header in zip(paths, headers):
+            text = path.read_text().replace(f"[mcp_servers.{one}]", header + " # keep this note")
+            # The same header inside a string must not be mistaken for the relay.
+            text = f'notes = """\n[mcp_servers.{one}]\n"""\n' + text
+            text = text.replace(first + '.json"]', first + '.json"] # inline note')
+            text += '\n# next section\n[other]\nvalue = "a#b"\n'
+            path.write_text(text)
+        self.sync([TOML_CLIENT], second)
+        self.assertFalse(config.proxy_endpoint(self.home, "unity-mcp", first).exists())
+        for path in paths:
+            text = path.read_text()
+            data = tomllib.loads(text)
+            self.assertEqual(set(data["mcp_servers"]), {"computer", two})
+            self.assertEqual(data["notes"], f"[mcp_servers.{one}]\n")
+            self.assertEqual(data["other"], {"value": "a#b"})
+            for note in ["# keep this note", "# inline note", "# next section"]:
+                self.assertIn(note, text)
+        before = [p.read_bytes() for p in paths]
+        self.sync([TOML_CLIENT], second)
+        self.assertEqual([p.read_bytes() for p in paths], before)
+
+    def test_inline_and_dotted_proxies_preserve_manual_settings_and_backups(self):
+        self.home = self.home / "profile#1"
+        self.home.mkdir()
+        account = self.account("excli", A)
+        first, second, other = "c8d30563c5d8", "b" * 12, "c" * 12
+        one, two, manual = ["unity-mcp-" + key for key in (first, second, other)]
+        self.sync([TOML_CLIENT], first, second, other)
+        paths = [home / ".excli/config.toml" for home in (self.home, account)]
+        originals = []
+        for i, path in enumerate(paths):
+            servers = tomllib.loads(path.read_text())["mcp_servers"]
+            def inline(entry):
+                return '{ args = %s, command = %s }' % (json.dumps(entry["args"]), json.dumps(entry["command"]))
+            # An alias points to the exact same command. A customized relay
+            # keeps its generated name but also has a user-supplied field.
+            lines = ['notes = """', '[mcp_servers]', f'{one}.command = "lookalike"', '"""',
+                     "['mcp_servers'] # parent", f'computer = {inline(servers["computer"])}',
+                     f'alias = {inline(servers[one])} # alias', f'{manual}.enabled = false',
+                     f'{manual}.command = "/usr/bin/python3"', f'{manual}.args = {json.dumps(servers[manual]["args"])}']
+            if i:
+                lines += [r'"unity\u002dmcp-c8d30563c5d8".command = "/usr/bin/python3" # command',
+                          f'{two} = {inline(servers[two])}', f"'{one}' . 'args' = [ # args",
+                          '  ' + json.dumps(servers[one]["args"][0]) + ', # inner',
+                          '  ' + json.dumps(servers[one]["args"][1]), '] # end']
+            else:
+                lines += [f'"{one}" = {inline(servers[one])} # inline', f'{two} = {inline(servers[two])}']
+            lines += ['[other]', f'{one}.command = "manual#value"', '# trailing note']
+            originals.append("\n".join(lines) + "\n")
+            path.write_text(originals[-1])
+        self.sync([TOML_CLIENT], second)
+        self.assertFalse(config.proxy_endpoint(self.home, "unity-mcp", first).exists())
+        backups = config.state_dir(self.home) / "client-backups/excli"
+        for i, (path, original) in enumerate(zip(paths, originals)):
+            expected = tomllib.loads(original)
+            del expected["mcp_servers"][one]
+            result = path.read_text()
+            self.assertEqual(tomllib.loads(result), expected)
+            self.assertIn(original, [p.read_text() for p in backups.iterdir()])
+            for note in ["# parent", "# alias", "# trailing note"] + (["# command", "# args", "# inner", "# end"] if i else ["# inline"]):
+                self.assertIn(note, result)
+        before = [p.read_bytes() for p in paths]
+        self.sync([TOML_CLIENT], second)
+        self.assertEqual([p.read_bytes() for p in paths], before)
+
+    def test_dotted_proxy_from_root_leaves_unrelated_tables_untouched(self):
+        key = "c8d30563c5d8"
+        name = "unity-mcp-" + key
+        relay = config.proxy_entry(self.home, "unity-mcp", key)
+        path = self.home / ".excli/config.toml"
+        path.parent.mkdir()
+        original = (f'mcp_servers."{name}".command = "{relay["command"]}"\n'
+                    'model = "kept"\n'
+                    f'mcp_servers.{name}.args = {json.dumps(relay["args"])}\n'
+                    '[[profiles]]\nname = "custom"\n')
+        path.write_text(original)
+        config.DeclaredClient(TOML_CLIENT, self.home).sync_forwarded(self.home, {})
+        self.assertEqual(path.read_text(), 'model = "kept"\n[[profiles]]\nname = "custom"\n')
+
+    def test_quoted_manual_proxy_and_relay_alias_are_not_owned(self):
+        key = "c8d30563c5d8"
+        path = self.home / ".excli/config.toml"
+        path.parent.mkdir()
+        relay = config.proxy_entry(self.home, "unity-mcp", key)
+        manual = (f'[mcp_servers."unity-mcp-{key}"] # manual\ncommand = "my own"\n'
+                  f'[mcp_servers.alias]\ncommand = "{relay["command"]}"\nargs = {json.dumps(relay["args"])}\n')
+        path.write_text(manual)
+        self.sync([TOML_CLIENT], key, "another")
+        self.sync([TOML_CLIENT])
+        self.assertIn(manual, path.read_text())
+
+    def test_comments_survive_quoted_client_and_proxy_removal(self):
+        self.home = self.home / "home#fragment"
+        self.home.mkdir()
+        self.sync([TOML_CLIENT], "test")
+        path = self.home / ".excli/config.toml"
+        text = path.read_text().replace("[mcp_servers.computer]", '[mcp_servers."computer"] # computer')
+        text = text.replace("[mcp_servers.unity-mcp-test]", "[mcp_servers.'unity-mcp-test'] # unity")
+        path.write_text(text + "# end\n")
+        self.sync([])
+        self.assertEqual([line.strip() for line in path.read_text().splitlines() if line.strip()],
+                         ["# computer", "# unity", "# end"])
+
+    def test_proxy_collision_preserves_manual_entries_and_backs_up(self):
+        key = "c" * 12
+        name = "unity-mcp-" + key
+        alias = config.proxy_entry(self.home, "unity-mcp", key)
+        path = self.home / ".example/mcp_config.json"
+        path.parent.mkdir()
+        mine = {name: {"command": "manual"}, "alias": alias, "custom": None}
+        path.write_text(json.dumps({"mcpServers": mine}))
+        other = self.home / ".excli/config.toml"
+        other.parent.mkdir()
+        other.write_text('# user config\n[mcp_servers.%s]\ncommand = "manual"\n' % name)
+        originals = [p.read_text() for p in (path, other)]
+        self.sync([JSON_CLIENT, TOML_CLIENT], key, "d" * 12)
+        for app, original in zip(("example", "excli"), originals):
+            backups = config.state_dir(self.home) / "client-backups" / app
+            self.assertIn(original, [p.read_text() for p in backups.iterdir()])
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(path.read_text())["mcpServers"], mine)
+        self.assertEqual(tomllib.loads(other.read_text())["mcp_servers"], {name: {"command": "manual"}})
+        self.assertIn("# user config", other.read_text())
+
+    def test_declared_nested_project_scope_fallback_and_opt_out(self):
+        spec = dict(JSON_CLIENT, mcpConfig=dict(JSON_CLIENT["mcpConfig"], proxyScope="project",
+                    key=["mcp", "servers"], fallbackFiles=["~/.old/config.json"]))
+        path = self.home / ".example/mcp_config.json"
+        old = self.home / ".old/config.json"
+        old.parent.mkdir()
+        self.sync([spec], "proj1", "proj2")
+        def read(path):
+            return json.loads(path.read_text()).get("projects", {})
+        self.assertEqual(set(read(old)), {"/shared/proj1", "/shared/proj2"})
+        path.parent.mkdir()
+        path.write_text(json.dumps({"projects": {"/shared/proj2": {"theme": "light"}}}))
+        self.sync([spec], "proj2")
+        self.assertEqual(read(old), {})
+        self.assertEqual(set(read(path)["/shared/proj2"]["mcp"]["servers"]), {"unity-mcp"})
+        off = dict(spec, mcpConfig=dict(spec["mcpConfig"], proxyScope="off"))
+        self.sync([off], "proj2")
+        self.assertEqual(read(path), {"/shared/proj2": {"theme": "light"}})
+        self.assertIn("computer", json.loads(path.read_text())["mcp"]["servers"])
+        self.assertFalse(config.valid_client(dict(spec, mcpConfig=dict(spec["mcpConfig"], proxyScope="invalid"))))
+        self.assertFalse(config.valid_client(dict(TOML_CLIENT, mcpConfig=dict(TOML_CLIENT["mcpConfig"], proxyScope="project"))))
+
     def test_json_client_in_every_home(self):
         a, b = self.account("example", A), self.account("example", B)
         (self.home / ".example").mkdir()

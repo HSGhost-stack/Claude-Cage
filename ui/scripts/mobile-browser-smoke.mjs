@@ -36,12 +36,12 @@ try {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
-  const image = await page.evaluate(() => {
+  const [image, landscapeImage] = await page.evaluate(() => [[12,16], [16,12]].map(([width,height]) => {
     const canvas = document.createElement("canvas");
-    canvas.width = 12; canvas.height = 16;
-    const c = canvas.getContext("2d"); c.fillStyle = "#555"; c.fillRect(0,0,12,16);
+    canvas.width = width; canvas.height = height;
+    const c = canvas.getContext("2d"); c.fillStyle = "#555"; c.fillRect(0,0,width,height);
     return canvas.toDataURL("image/jpeg").split(",")[1];
-  });
+  }));
   const homeNotice = "电脑的新标签页无法在手机浏览器打开，请输入其他网址。";
   let enabled = false, frame, opens = 0, closes = 0, reads = 0;
   let dropNextText = false, resizeHold, reloadHold;
@@ -55,7 +55,7 @@ try {
     const hold = new Promise(resolve => {release = resolve;});
     return {entered,release,wait:() => {enter(); return hold;}};
   };
-  let desktopEnabled = false, desktopStartupReads = 0;
+  let desktopEnabled = false, desktopStartupReads = 0, desktopFrameFailure = 0;
   let favoritesAvailable = false, favoritesGate;
   const favoriteWrites = [];
   const favorites = {folders:[{id:"ref",title:"参考资料"}],items:[
@@ -75,6 +75,14 @@ try {
     const req = route.request();
     const path = new URL(req.url()).pathname, body = req.postDataJSON();
     const reply = (value) => route.fulfill({json: value});
+    if (path === "/api/mobile/cli/terminals") return reply({agents:[], terminals:[]});
+    if (path === "/api/mobile/agents") return reply({agents:[
+      {id:"claude",title:"Claude Code",builtin:true,sources:[{id:"cli",kind:"cli",send:true,terminal:true},{id:"desktop",kind:"desktop"}]},
+    ]});
+    if (path === "/api/mobile/views") return reply({views:[]});
+    if (path === "/api/mobile/apps") return reply({apps:[
+      {id:"claude",title:"Claude Desktop",builtin:true},{id:"codex",title:"Codex Desktop"},
+    ]});
     if (path === "/api/mobile/cli/projects") return reply({host:"Cage 工作电脑", ready:true,
       projects:[{path:"/work/cage",name:"Cage"},{path:"/work/web",name:"个人网站"}]});
     if (path === "/api/mobile/cli/sessions" && body) {
@@ -90,6 +98,7 @@ try {
       if (op !== "frame") graphicCalls.push({tool:"desktop",op,body});
       if (op === "open") {frame = {...body, document:"desktop-doc", focus:"", window:"desktop", image}; return reply({id:frame.id});}
       assert.ok(path.includes("/" + frame.id + "/"));
+      if (op === "frame" && desktopFrameFailure) return route.fulfill({status:desktopFrameFailure});
       if (op === "frame" && !desktopStartupReads++) return route.fulfill({status:425});
       if (op === "frame") return reply(frame);
       if (op === "action") {
@@ -153,7 +162,8 @@ try {
       const hold = resizeHold;
       resizeHold = null;
       if (hold) await hold;
-      Object.assign(frame, {width:body.width, height:body.height, document:"viewport-" + actions.length});
+      Object.assign(frame, {width:body.width, height:body.height, document:"viewport-" + actions.length,
+        image:body.width > body.height ? landscapeImage : image});
     }
     if (body.type === "reload" && reloadHold) await reloadHold;
     if (body.type === "navigate") Object.assign(frame, {url:body.url,document:"doc-2"});
@@ -184,9 +194,9 @@ try {
   await page.goto(origin);
   const drawer = page.getByRole("dialog",{name:"工作区侧栏"});
   await drawer.waitFor();
-  for (const name of ["浏览器","Claude.ai","Claude Desktop"]) assert.equal(await drawer.getByRole("button",{name,exact:true}).count(),1);
-  await drawer.getByRole("heading",{name:"Claude Code",exact:true}).waitFor();
-  assert.equal(await drawer.getByRole("button",{name:"Claude Code",exact:true}).count(),0);
+  for (const name of ["浏览器","Codex Desktop","Claude Desktop"]) assert.equal(await drawer.getByRole("button",{name,exact:true}).count(),1);
+  await drawer.getByRole("heading",{name:"Agent 会话",exact:true}).waitFor();
+  assert.equal(await drawer.getByRole("button",{name:"Agent 会话",exact:true}).count(),0);
   assert.equal(await drawer.getByRole("combobox").count(),0);
   const menu = page.getByRole("button",{name:"展开侧栏",exact:true});
   const firstFolder = drawer.getByRole("button",{name:"项目 Cage",exact:true});
@@ -211,7 +221,7 @@ try {
   await drawer.waitFor({state:"hidden"});
   assert.equal(await page.locator(".topbar button").count(),1);
   assert.ok(await menu.getByRole("img",{name:"Cage"}).count());
-  await page.getByRole("img",{name:"Claude Code",exact:true}).waitFor();
+  await page.locator(".topbar").getByText("Agent 会话",{exact:true}).waitFor();
   await menu.click();
   await page.waitForFunction(() => document.querySelector(".workspace-drawer")?.getAnimations().some(animation => animation.transitionProperty === "transform"));
   await page.keyboard.press("Escape");
@@ -219,7 +229,7 @@ try {
   await menu.click();
   await drawer.getByRole("button", {name:"浏览器",exact:true}).click();
   await drawer.waitFor({state:"hidden"});
-  await page.getByRole("img",{name:"浏览器",exact:true}).waitFor();
+  await page.getByRole("region",{name:"远程浏览器",exact:true}).waitFor();
   await page.getByText("请先在电脑上允许远程浏览器。").waitFor();
   enabled = true;
   await page.getByRole("button",{name:"重新打开",exact:true}).click();
@@ -267,11 +277,15 @@ try {
   releaseReload();
   await ready();
   assert.equal(actions.filter(action => action.url === "https://busy.example.org/").length, 0);
-  const matchingFrame = page.waitForResponse(async response => {
+  // Opening or closing either keyboard changes the available height. Let
+  // the host catch up before sending input against the resized surface.
+  const waitForViewport = view => page.waitForResponse(async response => {
     if (!response.url().endsWith("/frame") || !response.ok()) return false;
-    const captured = await response.json(), rect = await imageView.boundingBox();
-    return rect && Math.round(rect.width) === captured.width && Math.round(rect.height) === captured.height;
+    const captured = await response.json(), rect = await view.boundingBox();
+    return rect && captured.id === frame.id &&
+      Math.round(rect.width) === captured.width && Math.round(rect.height) === captured.height;
   });
+  const matchingFrame = waitForViewport(imageView);
   await address.press("Escape");
   await matchingFrame;
   await ready();
@@ -326,6 +340,7 @@ try {
   frame.focus = "password-field";
   frame.password = true;
   await field.waitFor({state:"detached"});
+  await waitForViewport(imageView);
   await keyboard.click();
   assert.equal(await field.getAttribute("type"), "password");
   assert.equal(await field.inputValue(), "");
@@ -340,19 +355,31 @@ try {
   await ready();
   assert.equal(await field.count(), 0);
   assert.equal(actions.filter(a => a.text === "synthetic password").length, 0);
+  // The keyboard test already visited landscape. Wait for this rotation's
+  // decoded image, not the earlier resize or the local change in CSS size.
+  const rotationStart = actions.length;
+  const portraitDocument = frame.document;
   await page.setViewportSize({width:844,height:390});
-  await page.waitForFunction(() => !document.querySelector('button[aria-label="重新加载网页"]').disabled);
-  for (let i=0; i<40 && !actions.some(a => a.type === "resize" && a.width > 600); i++) await page.waitForTimeout(100);
-  assert.ok(actions.some(a => a.type === "resize" && a.width > 600));
+  await page.waitForFunction(() => {
+    const screen = document.querySelector(".remote-screen");
+    return screen?.complete && screen.naturalWidth > screen.naturalHeight;
+  });
   await ready();
   const before = await imageView.boundingBox();
+  const landscapeDocument = frame.document;
+  assert.notEqual(landscapeDocument, portraitDocument);
+  assert.equal(frame.width,844);
+  assert.equal(frame.width,Math.round(before.width));
+  assert.equal(frame.height,Math.round(before.height));
+  assert.ok(actions.slice(rotationStart).some(a => a.type === "resize" && a.width === frame.width && a.height === frame.height));
+  const scrolled = page.waitForResponse(res => res.url().endsWith("/action") && res.request().postDataJSON()?.type === "scroll");
   const xy = {x:before.x+before.width/2, y:before.y+before.height*.7};
   await page.mouse.move(xy.x,xy.y);
   await page.mouse.down();
   await page.mouse.move(xy.x,xy.y-45);
   await page.mouse.up();
-  for (let i=0; i<30 && !actions.some(a => a.type === "scroll"); i++) await page.waitForTimeout(100);
-  assert.ok(actions.some(a => a.type === "scroll" && a.dy > 0));
+  await scrolled;
+  assert.ok(actions.slice(rotationStart).some(a => a.type === "scroll" && a.document === landscapeDocument && a.dy > 0));
   const abandoned = "https://abandoned.example.org/";
   const afterClose = await duringResize(777, abandoned);
   await page.getByRole("button",{name:"关闭远程浏览器",exact:true}).click();
@@ -378,32 +405,26 @@ try {
   const composer = page.getByRole("textbox",{name:"消息"});
   await composer.fill("尚未发送的草稿");
   assert.equal(sessionList.at(-1).workspace,"/work/web");
-  await menu.click(); await drawer.getByRole("button",{name:"Claude.ai",exact:true}).click();
+  await menu.click(); await drawer.getByRole("button",{name:"浏览器",exact:true}).click();
   await ready();
-  await page.getByRole("img",{name:"Claude.ai",exact:true}).waitFor();
-  assert.equal(await address.count(),0);
-  const claudeBox = await imageView.boundingBox();
-  assert.equal(claudeBox.width,390);
-  assert.ok(claudeBox.height > 667);
-  await page.getByRole("button",{name:"网页地址",exact:true}).click();
+  await page.getByRole("region",{name:"远程浏览器",exact:true}).waitFor();
   assert.equal(await address.count(),1);
-  assert.equal((await imageView.boundingBox()).height,claudeBox.height);
-  assert.equal(graphicCalls.filter(call => call.tool === "browser" && call.op === "open").at(-1).body.url, "https://claude.ai/");
+  assert.equal((await imageView.boundingBox()).width,390);
   await menu.click();
   await firstFolder.click();
   assert.equal(await firstFolder.getAttribute("aria-expanded"),"true");
   assert.equal(await secondFolder.getAttribute("aria-expanded"),"true");
-  await page.getByRole("img",{name:"Claude.ai",exact:true}).waitFor();
+  await page.getByRole("region",{name:"远程浏览器",exact:true}).waitFor();
   await drawer.getByRole("button",{name:"测试会话",exact:true}).click();
   await composer.waitFor();
   assert.equal(await composer.inputValue(), "尚未发送的草稿");
   await menu.click(); await drawer.getByRole("button",{name:"Claude Desktop",exact:true}).click();
-  await page.getByRole("img",{name:"Claude Desktop",exact:true}).waitFor();
+  await page.locator(".topbar").getByText("Claude Desktop",{exact:true}).waitFor();
   await page.getByText("请在电脑上允许 Claude Desktop。").waitFor();
   desktopEnabled = true;
   await page.getByRole("button",{name:"重新打开",exact:true}).click();
-  await page.getByText("正在启动远程 Claude Desktop…").waitFor();
-  const desktop = page.getByRole("img",{name:"远程 Desktop 画面"});
+  await page.getByText("正在连接远程Claude Desktop…").waitFor();
+  const desktop = page.getByRole("img",{name:"远程桌面画面"});
   await desktop.waitFor();
   const logicalWidth = frame.width;
   const fit = await desktop.boundingBox();
@@ -421,10 +442,12 @@ try {
   await desktop.tap();
   await page.getByRole("button",{name:"输入文字",exact:true}).click();
   await field.fill("Desktop 中文");
+  await waitForViewport(desktop);
   await page.getByRole("button",{name:"插入文字",exact:true}).click();
+  await page.waitForFunction(() => document.querySelector('.remote-keyboard input')?.value === "");
   await page.getByRole("button",{name:"收起输入框",exact:true}).click();
   await page.getByRole("button",{name:"登录窗口",exact:true}).click();
-  await page.getByRole("button",{name:"返回 Desktop",exact:true}).waitFor();
+  await page.getByRole("button",{name:"返回桌面",exact:true}).waitFor();
   await page.getByRole("button",{name:"输入文字",exact:true}).click();
   const loginField = page.getByLabel("逐键登录输入");
   await loginField.pressSequentially("Ab2");
@@ -434,7 +457,7 @@ try {
   assert.equal(graphicCalls.filter(call => call.body?.type === "text").length,1);
   await page.getByRole("button",{name:"收起输入框",exact:true}).click();
   Object.assign(frame, {shared:true});
-  await page.getByRole("button",{name:"返回 Desktop",exact:true}).waitFor({state:"hidden"});
+  await page.getByRole("button",{name:"返回桌面",exact:true}).waitFor({state:"hidden"});
   assert.equal(await page.getByRole("button",{name:"登录窗口",exact:true}).count(),0);
   await page.getByRole("button",{name:"断开远程桌面",exact:true}).waitFor();
   assert.equal(graphicCalls.filter(call => call.body?.pixel_ratio).length,0);
@@ -445,6 +468,36 @@ try {
     assert.equal(frame.requested_pixel_ratio,ratio);
     assert.equal(graphicCalls.filter(call=>call.body?.pixel_ratio===ratio).length,1);
   }
+  // #1427: the native resume event can precede or follow the page becoming
+  // visible. A paused display may only read its existing session, never replay input.
+  await desktop.waitFor();
+  const writesBeforeResume = graphicCalls.length;
+  const fire = event => page.evaluate(type => window.dispatchEvent(new Event(type)),event);
+  await fire("offline");
+  await desktop.waitFor({state:"detached"});
+  await fire("pagehide");
+  // The previous viewer expired while suspended. Its replacement may
+  // still be starting when the first read reaches the original computer.
+  desktopStartupReads = 0;
+  frame.document = "desktop-reconnected";
+  await fire("online");
+  await fire("pageshow");
+  await desktop.waitFor();
+  assert.ok(desktopStartupReads >= 2, "a pending view must resume through frame reads");
+  desktopFrameFailure = 503;
+  await page.getByRole("button",{name:"重新读取画面",exact:true}).waitFor();
+  desktopFrameFailure = 0;
+  await fire("online");
+  await desktop.waitFor();
+  assert.equal(graphicCalls.length,writesBeforeResume,"resume must not reopen or replay a write");
+  desktopFrameFailure = 410;
+  const reopenDisplay = page.getByRole("button",{name:"重新打开",exact:true});
+  await reopenDisplay.waitFor();
+  desktopFrameFailure = 0;
+  await fire("pagehide"); await fire("pageshow"); await fire("online");
+  await reopenDisplay.waitFor();
+  assert.equal(graphicCalls.length,writesBeforeResume,"an expired display needs a user gesture");
+
   await menu.click(); await exit.click();
   await page.waitForFunction(() => window.deviceCommands.some(m => m.action === "home"));
   await desktop.waitFor({state:"detached"});
@@ -490,6 +543,8 @@ try {
   await page.mouse.move(x,y-56); await page.mouse.move(x,y-84); await page.mouse.up();
   firstWrite.release();
   await page.getByText("输入结果待确认",{exact:false}).waitFor();
+  await fire("pagehide"); await fire("pageshow"); await fire("online");
+  await page.getByText("输入结果待确认",{exact:false}).waitFor();
   assert.deepEqual(actions.slice(startActions).map(a=>a.dy),[24]);
   await page.getByRole("button",{name:"重新读取画面"}).click(); await ready();
   await page.waitForTimeout(330);
@@ -534,7 +589,14 @@ try {
   const saveBookmark = panel.getByRole("button",{name:"保存收藏"});
   const saveTop = (await saveBookmark.boundingBox()).y;
   await destination.focus(); await destination.press("Enter");
-  assert.ok((await saveBookmark.boundingBox()).y >= saveTop + 72);
+  const destinations = page.getByRole("listbox",{name:"保存到选项"});
+  await destinations.getByRole("option",{selected:true}).waitFor();
+  assert.equal((await saveBookmark.boundingBox()).y,saveTop);
+  await destination.press("Escape");
+  await destinations.waitFor({state:"hidden"});
+  assert.equal(await destination.evaluate(el => document.activeElement === el),true);
+  assert.equal((await saveBookmark.boundingBox()).y,saveTop);
+  await destination.press("Enter");
   await destination.press("ArrowDown"); await destination.press("Enter");
   assert.equal(await destination.evaluate(el => document.activeElement === el),true);
   assert.equal((await saveBookmark.boundingBox()).y,saveTop);
@@ -579,14 +641,15 @@ try {
   assert.equal(await legacy.getByRole("dialog").count(),0);
   const headingY = (await newSession.boundingBox()).y;
   await project.focus(); await project.press("Enter");
-  assert.ok((await newSession.boundingBox()).y > headingY + 50);
+  await legacy.getByRole("listbox",{name:"选择项目选项"}).getByRole("option",{selected:true}).waitFor();
+  assert.ok(Math.abs((await newSession.boundingBox()).y - headingY) <= 1);
   await project.press("ArrowDown"); await project.press("Enter");
   assert.equal(await project.getAttribute("aria-expanded"),"false");
   assert.equal(await project.evaluate(el => el === document.activeElement),true);
   assert.ok(Math.abs((await newSession.boundingBox()).y - headingY) <= 1);
   await legacy.getByRole("button",{name:"测试会话",exact:true}).click();
   await legacy.getByRole("textbox",{name:"消息"}).waitFor();
-  console.log(engine + ": logo, project tree, drafts, fixed exit, shared favorites, viewport, Desktop pan and login keyboard passed");
+  console.log(engine + ": logo, project tree, drafts, fixed exit, shared favorites, viewport, Desktop pan, login keyboard, read-only resume, expired session and uncertain input passed");
 } finally {
   await browser?.close();
   await new Promise(resolve => httpd.close(resolve));

@@ -1,4 +1,5 @@
 import { TerminalSplitView } from "./terminal-split-view";
+import { rememberDragRelease, reorderedTap } from "./reordered-tap.mjs";
 import { adjacentTerminal, containsPane, resizeTerminalSplit, splitTerminal } from "./terminal-splits.mjs";
 import { canPlaceTerminalSplit, terminalLayoutScope } from "./workspace-layout-state.mjs";
 import { savedLayoutTab, useWorkspaceLayout } from "./workspace-layout.js";
@@ -27,11 +28,18 @@ import {
   TerminalSquare,
   X,
 } from "lucide-react";
+import { useWorkbenchReady } from "./use-workbench-ready";
+import {
+  resolveDesktopEditTarget,
+  resolveTextTransferTarget,
+  supersedeDialog,
+} from "./workbench-dialog-state.mjs";
 import { api, normalizeURL, native, nativeAvailable } from "./api";
+import { scheduleStartupHome } from "./browser-startup.mjs";
 import { clientKeyboard, clientStorageKey, getClientContext, isRemoteClient, runtimeURL, runtimeSocketURL } from "./client-context.mjs";
 import { shareClipboard } from "./shared-clipboard.mjs";
 import { RemoteView, TerminalView, Modal } from "./views";
-import { usePasswordVault } from "./password-vault";
+import { canUseBrowserVault, usePasswordVault } from "./password-vault";
 import { PluginRequestWindow } from "./plugin-secrets";
 import { SettingsPanel } from "./settings";
 import { SetupProgress } from "./setup-progress";
@@ -41,12 +49,15 @@ import { EnvironmentShield } from "./environment-shield";
 import { TailscalePanel } from "./tailscale";
 import { HostPluginsPanel, pluginPages, pluginPageTitle, useHostPlugins } from "./host-plugins";
 import { PluginView, FloatingPluginView } from "./plugin-view";
+import { desktopAvailability, pluginNavigation } from "./plugin-desktop-app-state.mjs";
 import { PluginDesktopApp, desktopAppPath } from "./plugin-desktop-app";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { AppAccountsPanel, AppAccountWindow, useAppAccounts, waitAppAccountDesktop } from "./app-accounts";
-import { accountTitle, appAccountDesktopPath, appDesktopGroups } from "./app-accounts-state.mjs";
+import { accountTitle, appAccountDesktopPath, appDesktopGroups, appEntryTarget } from "./app-accounts-state.mjs";
 import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-sessions";
 import { SessionAccount } from "./session-account";
+import { accountCaption } from "./account-privacy";
+import { accountRedactor, anonymousDesktop, dialogTitle, renameAfterPrivacyChange, sessionAccountLabels } from "./account-privacy-state.mjs";
 import { TerminalMenu } from "./terminal-menu";
 import { useSessionVisibility } from "./session-visibility.jsx";
 import { useProjectAgents } from "./project-agents.jsx";
@@ -57,13 +68,15 @@ import { AgentHandoff, useAgents } from "./agents.jsx";
 import { usesDefaultAgentCommand } from "./agent-preferences.mjs";
 import { loginTerminal, nativeChat, nativeProvider, nativeTerminalRequest, terminalIdentity } from "./native-session-adapter.mjs";
 import { agentTerminalRequest, terminalPresentation, isAgentTab, withAgentLabels } from "./agents.mjs";
-import { TERMINAL_LIMIT, liveTerminalCount } from "./session-order.mjs";
+import { TERMINAL_LIMIT, endedTerminalTargets, liveTerminalCount, runningTerminalTargets, terminalCounts, terminalResultMatches } from "./session-order.mjs";
 import { InitializationGate } from "./initialization";
 import { EnvironmentStorage } from "./environment-storage";
 import { ProjectRecovery } from "./project-recovery";
+import { AgentBrowserWindow, useAgentBrowsers } from "./agent-browsers";
 import { DesktopPanes, useAccountDesktops } from "./account-desktops";
 import { desktopUpdatePrompt, nativeDesktopPath } from "./environment-desktops.mjs";
 import {
+  activeDesktopPaneID,
   claudeDesktopUpdateEventAction,
   desktopTitle,
   fallbackDesktopInstance,
@@ -94,12 +107,13 @@ import {
   tabName,
   sameState,
   mergeTabs,
+  liveBrowserSnapshot,
   mergeBrowserTabs,
   shouldShowBrowserError,
 } from "./workspace-state.mjs";
 import { SafetyPanel, interruptionReason } from "./safety";
 import { SafetyChecklistContext, SafetyMessage } from "./safety-message";
-import { networkState, isGuestLocalURL } from "./safety-state.mjs";
+import { networkState, isGuestLocalURL, exitStatusLabel } from "./safety-state.mjs";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { NetworkLatency } from "./network-latency";
 import { NetworkSpeed } from "./network-speed";
@@ -156,7 +170,7 @@ function App() {
   // floatingPluginViews holds open floating plugin view keys in z-order (last is topmost).
   const [floatingPluginViews, setFloatingPluginViews] = useState([]);
   const [tailnetLogin, setTailnetLogin] = useState(null);
-  const [desktopOpen, setDesktopOpen] = useState(false);
+  const [desktopView, setDesktopOpen] = useState(false);
   const [defaultDesktopRunning, setDefaultDesktopRunning] = useState(false);
   const [defaultDesktopStopped, setDefaultDesktopStopped] = useState(false);
   const [defaultDesktopSignal, setDefaultDesktopSignal] = useState(0);
@@ -225,17 +239,20 @@ function App() {
     [privateTabMetadata, setPrivateTabMetadata] = useState({}),
     [projectDialog, setProjectDialog] = useState(null),
     [rename, setRename] = useState(null),
-    [toast, setToast] = useState(""),
+    [notice, setToast] = useState(""),
     [toastTone, setToastTone] = useState(""),
     [projectRefreshing, setProjectRefreshing] = useState(false),
     [fatal, setFatal] = useState(""),
     [connectionError, setConnectionError] = useState(""),
     [browserError, setBrowserError] = useState(""),
     [dialog, setDialog] = useState(null),
-    [transfer, setTransfer] = useState(null),
+    [transferRequest, setTransfer] = useState(null),
     [details, setDetails] = useState(false),
     [safetyOpen, setSafetyOpen] = useState(false),
     [quitting, setQuitting] = useState(null);
+  useEffect(() => {
+    setRename((current) => renameAfterPrivacyChange(current, claudeProfiles.hideNames));
+  }, [claudeProfiles.hideNames]);
   // The state keeps the width the user chose. A narrow window only limits
   // what is shown, so the choice comes back when the window grows again.
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
@@ -259,9 +276,24 @@ function App() {
   const status = clientStatus && startRequest
     ? { ...clientStatus, job: { running: true, kind: "start", message: "正在启动 Cage 环境…" } }
     : clientStatus;
-  const appAccounts = useAppAccounts(Boolean(status?.vm_running));
   const agents = useAgents(Boolean(status?.vm_running));
   const layoutScope = terminalLayoutScope(status, clientStorageKey("cage-terminal-splits"));
+  const currentClient = getClientContext();
+  const clientConnectionId = currentClient.connection_id || "local";
+  const accountScope = JSON.stringify([clientConnectionId, layoutScope]);
+  const running = Boolean(status?.vm_running);
+  const ready = Boolean(status?.ready);
+  const disconnected = Boolean(connectionError);
+  // Polls can return a new status object without changing the session.
+  const accountVisit = React.useMemo(() => ({ scope: accountScope, running, ready, disconnected }),
+    [accountScope, running, ready, disconnected]);
+  // A managed browser shares a Desktop pane. Retire that selection just
+  // like a standalone browser, without changing ordinary Desktop navigation.
+  const desktopOpen = desktopView === true || desktopView === accountVisit;
+  const transfer = transferRequest?.visit && transferRequest.visit !== accountVisit ? null : transferRequest;
+  const appAccounts = useAppAccounts(running, accountVisit);
+  const toast = typeof notice === "string" ? notice
+    : notice?.visit === accountVisit ? appAccounts.redact(notice.message) : "";
   const layoutScopeRef = useRef(layoutScope);
   layoutScopeRef.current = layoutScope;
   const terminalTabsScopeRef = useRef(terminalTabsScope);
@@ -270,7 +302,7 @@ function App() {
   const layoutTabsRef = useRef(tabs);
   layoutTabsRef.current = tabs;
   const { layout, active, setLayout, setActive, layoutRef, activeRef, terminalGroups, setTerminalGroups,
-    terminalGroupsRef, rememberActive, canEditTerminalLayout, layoutStorageError } = useWorkspaceLayout({
+    terminalGroupsRef, rememberActive, verifyMissingPanes, canEditTerminalLayout, layoutStorageError } = useWorkspaceLayout({
     tabs, scope: layoutScope, tabsScope: terminalTabsScope, ready: status?.ready,
   });
   useEffect(() => {
@@ -283,6 +315,11 @@ function App() {
   const workspaceBox = useRef(null);
   const [dropTarget, setDropTarget] = useState(null);
   const terminalControls = useRef(new Map());
+  const pluginDesktopControl = useRef(null);
+  const handlePluginDesktopControl = useCallback((control) => {
+    pluginDesktopControl.current = control;
+  }, []);
+  const dialogRef = useRef(null);
   const remote = useRef(),
     lastBrowserTab = useRef(""),
     readyRef = useRef(false),
@@ -291,7 +328,6 @@ function App() {
     browserStreamReady = useRef(false),
     browserSnapshot = useRef({ tabs: [] }),
     refreshStatus = useRef(null),
-    launchAcknowledged = useRef(false),
     lastJob = useRef(""),
     quitAfterStop = useRef(null);
   readyRef.current = Boolean(status?.ready);
@@ -316,7 +352,9 @@ function App() {
   const visibleTerminalTree = !split && terminal && !showHome
     ? terminalGroups.find(tree => containsPane(tree, active)) : null;
   const webPanes = panes.filter(tab => tab.kind !== "terminal");
-  const passwordVault = usePasswordVault(Boolean(status?.ready), browser.active);
+  // Older controllers can still expose web tabs. Keep their shared lease
+  // while any eligible tab exists, even when another tab is in front.
+  const passwordVault = usePasswordVault(Boolean(status?.ready && browser.tabs.some(canUseBrowserVault)), browser.active);
   const dualBrowser = split && webPanes.length === 2;
   const leftId = dualBrowser ? panes[0].id : "";
   const rightId = dualBrowser ? panes[1].id : "";
@@ -354,6 +392,28 @@ function App() {
     setDesktopOpen(Boolean(previous?.desktopOpen));
     if (previous?.selectedProject) setSelectedProject(previous.selectedProject);
   };
+  // A command can complete before its event (or while the stream is
+  // reconnecting). Terminal polls reuse this snapshot, so advance it at
+  // the same time as the visible tabs. Never let a stale GET undo a click.
+  const confirmBrowserChange = patch => {
+    const next = { ...browserSnapshot.current, ...patch };
+    browserSnapshot.current = next;
+    setBrowser(previous => ({ ...previous, ...patch }));
+    if (patch.tabs) {
+      browserIds.current = new Set(next.tabs.map(tab => tab.id));
+      setTabs(previous => mergeBrowserTabs(previous, next.tabs));
+    }
+  };
+  const confirmBrowserTab = (tab, update = false) => {
+    const known = browserSnapshot.current.tabs;
+    const existing = known.find(item => item.id === tab.id);
+    // A full event may already have supplied a real title and URL before
+    // the creation response. Keep them instead of using placeholders.
+    const tabs = existing
+      ? update ? known.map(item => item === existing ? { ...item, ...tab } : item) : known
+      : [...known, tab];
+    confirmBrowserChange({ active: tab.id, tabs });
+  };
   const splitQueue = useRef(Promise.resolve());
   const requestedSplit = useRef(false);
   const nativeSplitRef = useRef(null);
@@ -369,7 +429,7 @@ function App() {
       try {
         const result = await api("/browser/split", { left: leftId, right: rightId,
           id: leftId ? (id === rightId ? rightId : leftId) : id });
-        if (!cancelled) setBrowser(previous => ({ ...previous, split: result.split }));
+        if (!cancelled) confirmBrowserChange({ split: result.split });
       } catch {
         if (!cancelled) {
           setToast(tabs.some(tab => [leftId, rightId].includes(tab.id) && tab.incognito)
@@ -394,31 +454,38 @@ function App() {
   }, [layout, other, current, status?.vm_running, status?.ready]);
   const paneSide = id => !split ? "" : id === active ? layout.side :
     layout.side === "left" ? "right" : "left";
-  const running = Boolean(status?.vm_running);
-  const currentClient = getClientContext();
+  const measureNetwork = running && !busy && !connectionError && windowVisible;
   const remotePluginsSupported = isRemoteClient() && Boolean(currentClient.connection?.manifest?.capabilities?.remote_plugins);
   const pluginsAvailable = Boolean(status?.local_vm_storage) || remotePluginsSupported;
   // The plugin list stays current, slowly, so plugin pages can sit in the main sidebar.
   const claudeComponents = useClaudeComponents(`${Boolean(status)}:${Boolean(status?.vm_running)}:${pluginSidebar}`, () => { void claudeProfiles.load(); });
   const hostPlugins = withClaudeComponents(useHostPlugins(pluginsAvailable && (pluginSidebar || managementPage === "plugins" ? true : "light")), claudeComponents);
-  const pages = pluginPages(hostPlugins);
-  const openPage = pages.find(page => page.key === pluginView);
+  const { pages, openPage, desktopAppPages } = pluginNavigation(pluginPages(hostPlugins), pluginView, status);
+  const desktopGroups = appDesktopGroups(appAccounts.plugins, desktopAppPages);
+  const entryPages = appAccounts.apps || appAccounts.error ? pages : pages.map(page =>
+    page.kind === "desktop-app" && !appEntryTarget(page, appAccounts, agents.agents)
+      ? { ...page, accountsPending: true } : page);
+  const desktopContext = useRef(null);
+  desktopContext.current = { status, desktopGroups };
   const pluginDesktopOpen = managementPage === "plugin-view" && openPage?.kind === "desktop-app";
   const floatingPages = floatingPluginViews
     .map(key => pages.find(page => page.key === key && page.floating))
     .filter(Boolean);
-  const clientConnectionId = currentClient.connection_id || "local";
-  const projectAgents = useProjectAgents(JSON.stringify([clientConnectionId, layoutScope]),
+  const projectState = useProjectAgents(accountScope,
     running && windowVisible && !storageRecovery, agents);
   const builtinAgent = agents.agents?.find(item => item.builtin);
-  const provider = nativeProvider(agents.agents, projectAgents.readers);
+  const provider = nativeProvider(agents.agents, projectState.readers);
   const builtinDesktop = claudeComponentShown(claudeComponents, "claude-desktop") &&
     (!agents.agents || builtinAgent?.capabilities?.includes("desktop"));
   const builtinAccounts = claudeComponentShown(claudeComponents, "claude-accounts") &&
     (!agents.agents || builtinAgent?.accounts || builtinAgent?.capabilities?.includes("accounts"));
   const desktopLabel = provider.desktop_title || provider.title + " Desktop";
-  const sessionApps = [...(appAccounts.plugins || []), ...(builtinAgent && claudeProfiles.accounts ? [
-    { app: builtinAgent.id, title: builtinAgent.title, accounts: claudeProfiles.accounts }] : [])];
+  const sessionApps = [...appAccounts.plugins, ...(claudeProfiles.accounts ? [
+    { app: provider.id, title: provider.title, accounts: claudeProfiles.hideNames
+      ? claudeProfiles.accounts.map(a => ({ id: a.id, number: a.number, label: accountCaption(a, true, tr) }))
+      : claudeProfiles.accounts }] : [])];
+  const accountLabel = sessionAccountLabels(sessionApps, claudeProfiles.hideNames, tr);
+  const projectAgents = { ...projectState, accountLabel };
   const removedDesktop = !claudeComponents.components ? undefined : !builtinDesktop && builtinAgent ? builtinAgent.id : null;
   const sessionVisibility = useSessionVisibility(status, agents, removedDesktop, sessionApps);
   const projectChat = managementPage === "project-chat" ? projectAgents.target : null;
@@ -429,7 +496,20 @@ function App() {
   useEffect(() => {
     setFloatingPluginViews([]);
   }, [clientConnectionId]);
+  const openAppEntry = (page, start = false) => {
+    if (page.unsupported || page.accountsPending) return;
+    const target = appEntryTarget(page, appAccounts, agents.agents);
+    if (!target) {
+      notify(appAccounts.redact(appAccounts.error) || localizeBackendMessage("账号不存在，请刷新后重试", tr));
+      void appAccounts.load();
+      return;
+    }
+    if (!target.page) return openAppDesktop(target.app, target.id);
+    if (start) setPluginDesktopStopped(previous => ({ ...previous, [page.key]: false }));
+    openPluginView(target.page);
+  };
   const openPluginView = (page) => {
+    if (page.unsupported || (page.kind === "desktop-app" && !desktopAvailability(status, page.plugin, page.app.id).view)) return;
     if (page.floating) {
       setFloatingPluginViews(current =>
         current.includes(page.key)
@@ -485,10 +565,16 @@ function App() {
       void claudeProfiles.load();
     }
   }, [terminalAccounts, claudeProfiles.load]);
-  const finishedLogins = tabs.filter((tab) => loginTerminal(tab) && tab.closed).map((tab) => tab.id).sort().join(",");
+  const finishedLogins = useRef(new Set());
   useEffect(() => {
-    if (finishedLogins) claudeProfiles.load();
-  }, [finishedLogins, claudeProfiles.load]);
+    // Removing an ended login must not refresh accounts for another login
+    // that was already closed. A replacement can reuse the same tab ID.
+    const closed = tabs.filter(tab => loginTerminal(tab) && tab.closed)
+      .map(tab => `${tab.id}:${tab.generation ?? 0}`);
+    const newlyClosed = closed.some(id => !finishedLogins.current.has(id));
+    finishedLogins.current = new Set(closed);
+    if (newlyClosed) void claudeProfiles.load();
+  }, [tabs, claudeProfiles.load]);
   // A plugin page may mark its notice as an error, shown in the error color.
   const notify = (text, tone) => { setToast(text); setToastTone(tone === "error" ? "error" : ""); };
   const handleDefaultDesktopRemoved = useCallback(() => {
@@ -497,7 +583,7 @@ function App() {
     setDefaultDesktopSignal((n) => n + 1);
   }, []);
   const accountDesktops = useAccountDesktops(
-    () => {setManagementPage(""); setHome(false); setDesktopOpen(true);},
+    (browser = false) => {setManagementPage(""); setHome(false); setDesktopOpen(browser ? accountVisit : true);},
     () => {setDesktopOpen(false); setHome(true);},
     notify,
     (...args) => confirm(...args),
@@ -505,6 +591,7 @@ function App() {
     status?.desktop_catalog_revision,
     handleDefaultDesktopRemoved,
     Boolean(status?.account_desktops_supported && (!running || status?.ready)),
+    accountVisit,
   );
   useEffect(() => {
     if (!running) {
@@ -525,8 +612,8 @@ function App() {
       setPluginDesktopStopped((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
     }
   }, []);
-  const desktopAppPages = pages.filter((page) => page.kind === "desktop-app");
-  const desktopAppKeys = desktopAppPages.map((page) => page.key).join("\n");
+  const desktopAccess = desktopAvailability(status);
+  const desktopAppKeys = desktopAccess.view ? desktopAppPages.map((page) => page.key).join("\n") : "";
   useEffect(() => {
     if (!running || !status?.ready || !desktopAppKeys) return;
     let cancelled = false;
@@ -546,6 +633,7 @@ function App() {
       confirm: tr("关闭应用"),
       anchor,
     }))) return;
+    if (page.unsupported || !desktopAvailability(desktopContext.current.status, page.plugin, page.app.id).stop) return;
     try {
       const path = desktopAppPath(page.plugin, page.app.id);
       await api(`${path}/stop`, {});
@@ -560,6 +648,12 @@ function App() {
   // An account's own window opens in the workspace, as the app's default
   // window does; asking again for one already shown opens it if closed.
   const openAppDesktop = (app, id) => {
+    const context = desktopContext.current;
+    const group = context.desktopGroups.find(entry => entry.app.app === app);
+    if (!group || group.app.problem || layoutScopeRef.current !== layoutScope) return;
+    const access = desktopAvailability(context.status, group.page.plugin, group.page.app.id);
+    const account = group.app.accounts?.find(entry => entry.id === id);
+    if (!(account?.desktop_running ? access.view : access.start)) return;
     setAppDesktop({ app, id });
     setManagementPage("app-desktop");
     setAppDesktopStart((n) => n + 1);
@@ -568,7 +662,7 @@ function App() {
   // "+" adds an account and opens its own window to sign in, as the
   // account page's "添加账号" does.
   const addAppDesktop = async (app) => {
-    if (appDesktopPending) return;
+    if (appDesktopPending || !desktopAvailability(status, app.desktop_plugin, app.desktop_app_id).start) return;
     setAppDesktopPending(app.app + "/+");
     try {
       const reply = await appAccounts.change({ app: app.app, action: "add" });
@@ -587,6 +681,7 @@ function App() {
       confirm: tr("关闭应用"),
       anchor,
     }))) return;
+    if (!desktopAvailability(desktopContext.current.status, app.desktop_plugin, app.desktop_app_id).stop) return;
     setAppDesktopPending(`${app.app}/${account.id}`);
     try {
       await api(`${appAccountDesktopPath(app.app, account.id)}/stop`, {});
@@ -599,11 +694,12 @@ function App() {
       void appAccounts.load();
     }
   };
-  const shownAppDesktopApp = appAccounts.plugins.find((app) => app.app === appDesktop?.app);
+  const shownAppDesktopApp = desktopGroups.find(group => group.app.app === appDesktop?.app)?.app;
   const shownAppDesktop = shownAppDesktopApp?.accounts?.find((account) => account.id === appDesktop?.id);
   const stopDefaultDesktop = async (entry, anchor = null) => {
     if (!(await confirm({
-      title: tr("关闭 {0}？", entry?.label ? desktopTitle(entry) : desktopLabel),
+      title: entry?.label ? tr("关闭 {0}？", desktopTitle(entry)) : "关闭 Claude Desktop？",
+      privateTitle: entry?.label ? tr("关闭 {0}？", desktopTitle(anonymousDesktop(entry, tr))) : undefined,
       body: "请先保存应用内的工作。浏览器和 Cage 终端会继续运行。",
       confirm: "关闭应用",
       anchor,
@@ -624,7 +720,9 @@ function App() {
       notify(e.message);
     }
   };
-  const viewingAccountDesktop = desktopOpen && accountDesktops.panes.length > 0;
+  const [activeDesktopPane, setActiveDesktopPane] = useState("");
+  const activeDesktopID = activeDesktopPaneID(accountDesktops.panes, activeDesktopPane);
+  const viewingAccountDesktop = desktopOpen && activeDesktopID !== "default";
   const audioEnabled = workbenchAudioEnabled({
     running,
     storageRecovery,
@@ -636,8 +734,8 @@ function App() {
   useEffect(() => {
     if (audio.error) setToast(audio.error);
   }, [audio.error]);
-  const groups = projectGroups(status);
-  const projects = groups.map(group => group.workspace);
+  const groups = React.useMemo(() => projectGroups(status), [status?.project_groups, status?.projects]);
+  const projects = React.useMemo(() => groups.map(group => group.workspace), [groups]);
   const selectedWorkspace = selectedProject || status?.workspace;
   const workspace = groups.find(group => group.folders.includes(selectedWorkspace))?.workspace || selectedWorkspace;
   const contentWorkspace =
@@ -646,6 +744,15 @@ function App() {
   const network = connectionError
     ? { mode: "unknown", label: "外网状态待确认" }
     : networkState(status);
+  const networkWait = exitStatusLabel(status);
+  const startupHome = browser.tabs.find(tab => tab.startupHome && tab.id === browser.active &&
+    !tab.login && !tab.plugin && !tab.incognito && !tab.routeScoped && !tab.openerId)?.id;
+  useEffect(() => {
+    if (!running || network.mode !== "open" || !startupHome) return;
+    return scheduleStartupHome(startupHome,
+      (id, signal) => api("/browser/reload", { id, mode: "startup" }, undefined, {}, { signal }),
+      error => setToast(error.message));
+  }, [clientConnectionId, layoutScope, running, network.mode, startupHome]);
   const runtimeLabel = tr(connectionError
     ? "连接中断"
     : busy
@@ -676,8 +783,22 @@ function App() {
       setProjectRefreshing(false);
     }
   };
+  const agentBrowsers = useAgentBrowsers({
+    visit: accountVisit, settings, setSettings, accounts: appAccounts, desktops: accountDesktops, status,
+    notify: (message, tone) => notify({ visit: accountVisit, message }, tone),
+    confirm: (options, signal) => confirm(options, signal),
+    onShow: () => { setManagementPage("agent-browser"); setDesktopOpen(false); setHome(false); },
+    onHide: () => { setManagementPage(""); setHome(true); },
+  });
+  const showingAgentBrowser = managementPage === "agent-browser";
+  React.useLayoutEffect(() => {
+    if (showingAgentBrowser && !agentBrowsers.active) {
+      setManagementPage("");
+      setHome(true);
+    }
+  }, [showingAgentBrowser, agentBrowsers.active]);
   const clipboardConnection = getClientContext().connection_id;
-  const clipboardYielded = workbenchYieldsClipboard({ accountDesktopShown: viewingAccountDesktop, managementPage, page: openPage, pluginDesktopRunning });
+  const clipboardYielded = showingAgentBrowser || workbenchYieldsClipboard({ accountDesktopShown: viewingAccountDesktop, managementPage, page: openPage, pluginDesktopRunning });
   const clipboardRef = useRef(null);
   const accountDesktopControl = useRef(null);
   useEffect(() => {
@@ -697,6 +818,7 @@ function App() {
   }, [windowVisible]);
   const nativeDesktops = nativeChooserDesktops({
     settingsOpen, storageRecovery, windowVisible, managementPage, desktopOpen,
+    agentBrowserID: showingAgentBrowser ? agentBrowsers.active?.id : "",
     accountPaneIDs: accountDesktops.panes.map((pane) => pane.id),
     pluginDesktopOpen, pluginKey: pluginDesktopOpen ? openPage.key : "", pluginInstance: pluginDesktopInstance,
   });
@@ -710,14 +832,29 @@ function App() {
     if (results[1].status === "fulfilled") setProxy(results[1].value);
     else setProxy(null);
   };
-  const confirm = (options) =>
-    new Promise((resolve) => setDialog({ ...options, resolve }));
+  const displayDialog = (next) => {
+    dialogRef.current = next;
+    setDialog(next);
+  };
+  const openDialog = (next) => displayDialog(supersedeDialog(dialogRef.current, next));
+  const confirm = (options, signal) => new Promise(resolve => {
+    if (signal?.aborted) return resolve(false);
+    const cancel = () => {
+      if (dialogRef.current === next) openDialog(null);
+    };
+    const next = { ...options, resolve: value => {
+      signal?.removeEventListener("abort", cancel);
+      resolve(value);
+    } };
+    signal?.addEventListener("abort", cancel);
+    openDialog(next);
+  });
   const openSettings = (section = "keyboard") => {
     setSafetyOpen(false);
     setSettingsSection(section);
     setSettingsOpen(true);
   };
-  const select = async (id, focusContent = true) => {
+  const select = async (id, focusContent = true, signal) => {
     setTailnetLogin(null);
     setManagementPage("");
     const tab = tabs.find((t) => t.id === id);
@@ -729,16 +866,25 @@ function App() {
     setHome(false);
     if (tab?.kind === "browser-settings") setLayout({ active: id });
     else setActive(id);
-    if (tab?.kind === "terminal") setSelectedProject(tab.workspace);
+    if (tab?.kind === "terminal") {
+      setSelectedProject(tab.workspace);
+      if (focusContent) {
+        // Release the tab on activation. Arrow navigation keeps its focus for F2.
+        if (document.activeElement?.matches('[role="tab"]')) document.activeElement.blur();
+        terminalControls.current.get(id)?.focus();
+      }
+    }
     if (tab && tab.kind !== "terminal") {
       try {
-        await api("/browser/activate", { id });
+        await api("/browser/activate", { id }, undefined, {}, { signal });
+        if (signal?.aborted) return;
         setBrowserError("");
         if (activeRef.current === id) {
-          setBrowser(previous => ({ ...previous, active: id }));
+          confirmBrowserChange({ active: id });
           if (focusContent) remote.current?.focus();
         }
       } catch (e) {
+        if (signal) throw e;
         setBrowserError(e.message);
         notify(e.message);
       }
@@ -831,28 +977,19 @@ function App() {
   const openBrowserPage = async (
     url = settings?.browser_home_url || "https://www.bing.com/",
     incognito = Boolean(current?.incognito),
+    signal,
   ) => {
     setTailnetLogin(null);
     browserDismissed.current = false;
-    const result = await action("/browser/new", { url, incognito });
+    const result = signal
+      ? await api("/browser/new", { url, incognito }, undefined, {}, { signal })
+      : await action("/browser/new", { url, incognito });
+    if (signal?.aborted) return;
     if (result) {
       setManagementPage("");
       setDesktopOpen(false);
       setHome(false);
-      setTabs((list) =>
-        list.some((t) => t.id === result.id)
-          ? list
-          : [
-              ...list,
-              {
-                id: result.id,
-                incognito,
-                kind: "web",
-                url,
-                title: "新标签页",
-              },
-            ],
-      );
+      confirmBrowserTab({ id: result.id, incognito, kind: "web", url, title: "新标签页" });
       setActive(result.id);
     }
     return result;
@@ -863,9 +1000,7 @@ function App() {
     browserDismissed.current = false;
     setTailnetLogin(null);
     setManagementPage(""); setDesktopOpen(false); setHome(false);
-    setTabs(previous => previous.some(tab => tab.id === result.id)
-      ? previous.map(tab => tab.id === result.id ? { ...tab, ...result } : tab)
-      : [...previous, result]);
+    confirmBrowserTab(result, true);
     setLayout({ active: result.id });
   };
   const openBrowserSettings = async (section = "general") => {
@@ -878,9 +1013,8 @@ function App() {
   };
   const showLoginTab = async (result) => {
     if (result.desktop_instance_id) {
-      const catalog = await accountDesktops.refresh(true);
-      const entry = catalog?.instances?.find(item => item.id === result.desktop_instance_id);
-      if (entry) await accountDesktops.act(entry, "focus");
+      // Match the owner and abort the catalog read on an environment switch.
+      await agentBrowsers.focusLogin(result);
       return;
     }
     showBrowserResult({
@@ -888,14 +1022,14 @@ function App() {
     });
   };
   const openSettingsPageResult = result => result.id ? showBrowserResult(result) : openBrowserPage(result.url, false);
-  const openBrowser = () => {
+  const openBrowser = signal => {
     const tab =
       tabs.find(
         (t) => t.id === lastBrowserTab.current && t.kind !== "terminal",
       ) ||
       tabs.find((t) => t.id === browser.active && t.kind !== "terminal") ||
       tabs.find((t) => t.kind !== "terminal");
-    return tab ? select(tab.id) : newPage();
+    return tab ? select(tab.id, true, signal) : openBrowserPage(undefined, undefined, signal);
   };
   const newTerminal = (path = workspace, anchor = terminalTrigger.current) => {
     if (!path) { setProjectDialog({}); return; }
@@ -931,15 +1065,17 @@ function App() {
     setHome(false);
     setDesktopOpen(true);
   };
-  const desktopOptions = desktopChoices(agents.agents, desktopAppPages, appAccounts.apps, builtinDesktop);
+  const desktopOptions = desktopAccess.view ? desktopChoices(agents.agents, entryPages, appAccounts.apps, builtinDesktop) : [];
   const openChatWindow = target => {
+    if (!desktopAccess.view) return;
     setTerminalChoice(null);
     if (target.builtin) return openClaudeWindow(target.account);
-    if (target.account !== "default") return openAppDesktop(target.agent, target.account);
+    if (target.account && target.account !== "default") return openAppDesktop(target.agent, target.account);
     const agent = agents.agents?.find(item => item.id === target.agent);
-    const page = pages.find(item => item.kind === "desktop-app" && item.plugin === agent?.desktop_plugin &&
+    const page = desktopAppPages.find(item => item.plugin === agent?.desktop_plugin &&
       item.app.id === agent.desktop_app_id);
     if (page) {
+      if (!target.account) return openAppEntry(page, true);
       setPluginDesktopStopped(previous => ({ ...previous, [page.key]: false }));
       openPluginView(page);
     } else notify(tr("未找到对应的桌面程序，请检查插件是否已启用。"));
@@ -964,10 +1100,10 @@ function App() {
       else notify(error.message);
     } finally { setLaunchingDefault(false); }
   };
-  const createTerminal = async (path, kind, accountId, autoHandoff, split, agentOptions) => {
+  const createTerminal = async (path, kind, accountId, autoHandoff, split, agentOptions, worktree) => {
     setTerminalChoice(null);
     const result = await api("/terminals", agentOptions ? agentTerminalRequest(path, agentOptions)
-      : nativeTerminalRequest(path, kind, accountId, autoHandoff));
+      : { ...nativeTerminalRequest(path, kind, accountId, autoHandoff), worktree });
     showTerminal(result, split);
     sessionsChanged();
     const identity = terminalIdentity(result, provider);
@@ -1089,12 +1225,12 @@ function App() {
   const terminalMenuAt = (location) => terminalChoice?.anchor?.dataset.terminalLocation === location && (
     <TerminalMenu choice={terminalChoice} busy={busy} profiles={claudeProfiles}
       atLimit={atTerminalLimit} usesOfficialCLI={usesOfficialCLI} builtinEnabled={builtinEnabled}
-      chats={projectAgents.choices} onChat={openProjectChat}
+      chats={projectAgents.choices} accountLabel={accountLabel} onChat={openProjectChat}
       fallback={terminalChoice.fallback || (!terminalChoice.split && projectAgents.error)}
       builtinAgent={builtinAgent} desktops={desktopOptions} onDesktop={openChatWindow}
       agents={agents.terminal} appAccounts={appAccounts.apps}
       onClose={() => setTerminalChoice(null)}
-      onSelect={(kind, accountId, autoHandoff, agentOptions) => createTerminal(terminalChoice.path, kind, accountId, autoHandoff, terminalChoice.split, agentOptions).catch((e) => notify(e.message))} />
+      onSelect={(kind, accountId, autoHandoff, agentOptions, worktree) => createTerminal(terminalChoice.path, kind, accountId, autoHandoff, terminalChoice.split, agentOptions, worktree).catch((e) => notify(e.message))} />
   );
   const openEditor = async (path = workspace) => {
     if (!path) { setProjectDialog({}); return; }
@@ -1105,20 +1241,10 @@ function App() {
       setManagementPage("");
       setDesktopOpen(false);
       setHome(false);
-      setTabs((list) =>
-        list.some((t) => t.id === result.id)
-          ? list
-          : [
-              ...list,
-              {
-                id: result.id,
-                kind: "editor",
-                workspace: path,
-                url: `http://127.0.0.1:18080/?folder=${encodeURIComponent(path)}`,
-                title: "文件编辑器",
-              },
-            ],
-      );
+      confirmBrowserTab({
+        id: result.id, kind: "editor", workspace: path,
+        url: `http://127.0.0.1:18080/?folder=${encodeURIComponent(path)}`, title: "文件编辑器",
+      });
       setActive(result.id);
     }
   };
@@ -1153,9 +1279,13 @@ function App() {
       )
         return;
       if (!(await action("/browser/close", { id: tab.id }))) return;
+      const snapshot = browserSnapshot.current;
+      const remaining = snapshot.tabs.filter(item => item.id !== tab.id);
+      confirmBrowserChange({ tabs: remaining,
+        active: snapshot.active === tab.id ? remaining[0]?.id || "" : snapshot.active });
       if (tab.id === tailnetLogin?.tabId) setTailnetLogin(null);
     }
-    setTabs((list) => list.filter((t) => t.id !== tab.id));
+    if (tab.kind === "terminal") setTabs((list) => list.filter((t) => t.id !== tab.id));
     if (tab.incognito) setPrivateTabMetadata(previous => Object.fromEntries(Object.entries(previous).map(([key, value]) => [key,
       Object.fromEntries(Object.entries(value).filter(([id]) => id !== tab.id).map(([id, item]) =>
         [id, id === "order" ? item.filter(id => id !== tab.id) : item])),
@@ -1178,6 +1308,51 @@ function App() {
       if (next) await select(next.id);
       else setActive("");
     }
+  };
+  // Closes only tabs whose process has ended. The host re-checks each one and
+  // keeps any terminal that is running or replaced under the same ID.
+  const dismissEndedTerminals = async () => {
+    const terminals = endedTerminalTargets(tabs);
+    if (!terminals.length) return;
+    try {
+      const result = await api("/terminals/dismiss-ended", { terminals });
+      terminalListRevision.current++;
+      const wasDismissed = terminalResultMatches(terminals, result.dismissed || []);
+      setTabs(list => list.filter(tab => !(tab.closed && wasDismissed(tab))));
+      if (result.kept?.length) notify(tr("{0} 个终端状态已变化，未处理。", result.kept.length));
+    } catch (error) {
+      notify(error.message);
+    }
+    refreshStatus.current?.();
+  };
+  // Ends the running terminals listed now, after an explicit confirmation.
+  // Tabs, output, conversation history and archives remain.
+  const stopRunningTerminals = async anchor => {
+    const terminals = runningTerminalTargets(tabs);
+    if (!terminals.length) return;
+    const { hostControlled } = terminalCounts(tabs);
+    let result = null;
+    const confirmed = await confirm({
+      title: tr("停止全部 {0} 个运行中的终端？", terminals.length),
+      body: hostControlled
+        ? tr("运行中的命令和 Claude 会被中断，其中 {0} 个由本机终端控制。终端标签、输出和会话历史会保留，归档不变。", hostControlled)
+        : tr("运行中的命令和 Claude 会被中断。终端标签、输出和会话历史会保留，归档不变。"),
+      confirm: "停止全部终端", pendingLabel: "正在停止…", danger: true, anchor,
+      submit: async () => { result = await api("/terminals/stop-running", { terminals }); },
+    });
+    if (!confirmed || !result) return;
+    terminalListRevision.current++;
+    const stopped = result.stopped || [];
+    const wasStopped = terminalResultMatches(terminals, stopped);
+    setTabs(list => list.map(tab => wasStopped(tab) ? { ...tab, closed: true, host_input: false, login_pending: false, claude_running: false } : tab));
+    const failed = result.failed?.length || 0, skipped = result.skipped?.length || 0;
+    const report = [
+      failed && tr("已停止 {0} 个终端，{1} 个未能在时限内停止。", stopped.length, failed),
+      skipped && tr("{0} 个终端状态已变化，未处理。", skipped),
+    ].filter(Boolean).join(" ");
+    if (report) notify(report, failed ? "error" : undefined);
+    sessionsChanged();
+    refreshStatus.current?.();
   };
   const navigate = async (id, address) => {
     try {
@@ -1214,7 +1389,7 @@ function App() {
     try {
       await native("quitNow");
     } catch (error) {
-      setQuitting({ error: error.message });
+      setQuitting({ error: error.message, desktopOnly: true });
     }
   };
   const stopAndQuit = async () => {
@@ -1264,7 +1439,9 @@ function App() {
         }
         if (next.ready) {
           const receivedScope = terminalLayoutScope(next, clientStorageKey("cage-terminal-splits"));
+          const verifyPanes = verifyMissingPanes.current;
           const listRevision = terminalListRevision.current;
+          const snapshotAtRequest = browserSnapshot.current;
           const fetchBrowser = !next.environment_update_required && (!browserStreamReady.current || !initialized.current);
           const [browserResult, t] = await Promise.all([
             fetchBrowser ? api("/browser/tabs").then(result => {
@@ -1277,7 +1454,6 @@ function App() {
             api("/terminals"),
           ]);
           if (!live) return;
-          const b = browserResult || browserSnapshot.current;
           const legacyMetadata = readLocal(clientStorageKey("cage-tab-layout"), {})[next.environment_identity_directory || next.environment_directory || next.workspace] || {};
           for (const item of t) {
             const saved = legacyMetadata["terminal:" + item.id];
@@ -1295,6 +1471,8 @@ function App() {
             refreshTerminals = true;
             return;
           }
+          const b = browserResult && browserSnapshot.current === snapshotAtRequest
+            ? liveBrowserSnapshot(browserResult, snapshotAtRequest.active) : browserSnapshot.current;
           browserSnapshot.current = b;
           setBrowser((previous) => (sameState(previous, b) ? previous : b));
           const logins = t.filter(item => item.background_login);
@@ -1328,6 +1506,7 @@ function App() {
           ];
           // The legacy client-wide tab remains the fallback when the environment
           // has no saved selection or its saved tab no longer exists.
+          verifyPanes?.(receivedScope, all);
           const restoredTab = receivedScope && receivedScope !== terminalTabsScopeRef.current
             ? savedLayoutTab(receivedScope, all) : "";
           terminalTabsScopeRef.current = receivedScope;
@@ -1425,25 +1604,7 @@ function App() {
   useEffect(() => {
     if (windowVisible) refreshStatus.current?.();
   }, [windowVisible]);
-  const statusLoaded = Boolean(status);
-  useEffect(() => {
-    if (!settings || !statusLoaded || fatal || connectionError || launchAcknowledged.current || !nativeAvailable()) return;
-    // Effects run after the workbench render commits. HTML navigation alone
-    // cannot confirm a successful upgrade when session/API startup failed.
-    let live = true;
-    let timer;
-    const acknowledge = () => {
-      native("workbenchReady").then((accepted) => {
-        if (!live) return;
-        if (accepted === true) launchAcknowledged.current = true;
-        else timer = setTimeout(acknowledge, 3000);
-      }).catch(() => {
-        if (live) timer = setTimeout(acknowledge, 3000);
-      });
-    };
-    acknowledge();
-    return () => { live = false; clearTimeout(timer); };
-  }, [settings, statusLoaded, fatal, connectionError]);
+  useWorkbenchReady(Boolean(settings && status && !fatal && !connectionError));
   const notificationPrefsRef = useRef(defaultNotificationPreferences);
   const notificationDedupRef = useRef(null);
   if (!notificationDedupRef.current) notificationDedupRef.current = createNotificationDeduplicator();
@@ -1578,7 +1739,7 @@ function App() {
     stream.onopen = () => { browserStreamReady.current = true; };
     stream.onerror = () => { browserStreamReady.current = false; };
     stream.onmessage = (event) => {
-      const b = JSON.parse(event.data);
+      const b = liveBrowserSnapshot(JSON.parse(event.data), browserSnapshot.current.active);
       setBrowserError("");
       if (b.desktopFocus === true) {
         const currentDesktops = notificationViewRef.current.accountDesktops;
@@ -1645,10 +1806,10 @@ function App() {
     if (current && !current.incognito) rememberActive(active);
   }, [current?.id, current?.url, current?.title, current?.incognito, active, rememberActive]);
   useEffect(() => {
-    if (!toast) return;
+    if (!notice) return;
     const timer = setTimeout(() => setToast(""), 4500);
     return () => clearTimeout(timer);
-  }, [toast]);
+  }, [notice]);
   useEffect(() => {
     if (!tailnetLogin) return;
     if (!status?.ready || managementPage || showHome || desktopOpen) {
@@ -1780,24 +1941,30 @@ function App() {
     };
     window.addEventListener("keydown", key, true);
     window.cageEditAction = (command) => {
-      if (
+      const blocked = Boolean(
         settingsOpen ||
-        managementPage ||
         transfer ||
         dialog ||
         details ||
         safetyOpen ||
         projectDialog ||
         terminalChoice ||
-        rename ||
-        showHome
-      )
-        return false;
-      if (terminal)
-        return terminalControls.current.get(current.id)?.edit(command) || false;
-      if (viewingAccountDesktop)
-        return accountDesktopControl.current?.edit(command) || false;
-      return remote.current?.edit(command) || false;
+        rename
+      );
+      if (showingAgentBrowser && !blocked) return agentBrowsers.control.current?.edit(command) || false;
+      const target = resolveDesktopEditTarget({
+        blocked,
+        showHome,
+        pluginDesktopOpen,
+        managementPage,
+        terminal,
+        desktopOpen,
+        pluginDesktopControl: pluginDesktopControl.current,
+        terminalControl: current ? terminalControls.current.get(current.id) : null,
+        accountDesktopControl: accountDesktopControl.current,
+        remoteControl: remote.current,
+      });
+      return target?.edit(command) || false;
     };
     window.cageWorkbenchAction = async (command) => {
       window.dispatchEvent(new Event("cage-input-interrupted"));
@@ -1812,6 +1979,11 @@ function App() {
       if (storageRecovery && ["openProject", "newTab", "newTerminal"].includes(command)) {
         openSettings("project");
         return;
+      }
+      if ((command === "newTab" || command === "closeTab") && !settingsOpen && !dialog && !transfer &&
+          !projectDialog && !rename && !terminalChoice && !document.querySelector("[data-browser-dialog]")) {
+        const event = new CustomEvent("browser-tab-command", { detail: command, cancelable: true });
+        if (!window.dispatchEvent(event)) return;
       }
       if (command === "openProject") {
         if (
@@ -1857,31 +2029,29 @@ function App() {
       }
       if (command === "quit") {
         if (quitAfterStop.current) return;
-        if (isRemoteClient()) {
-          await native("quitNow");
-          return;
-        }
-        if (status && !connectionError && !status.vm_running && !busy) {
-          await native("quitNow");
+        if (isRemoteClient() || (status && !connectionError && !status.vm_running && !busy)) {
+          await quitDesktopOnly();
           return;
         }
         if (connectionError || fatal) {
-          setDialog({
+          openDialog({
             title: "退出 Cage",
             body: "工作台连接已中断，暂时无法确认环境状态。仍在运行的后台任务会继续。",
             confirm: "仅退出桌面应用",
-            resolve: (confirmed) => confirmed && native("quitNow"),
+            resolve: (confirmed) => {
+              if (confirmed) void quitDesktopOnly();
+            },
           });
           return;
         }
-        setDialog({
+        openDialog({
           title: "退出 Cage",
           body: "退出前请保存文件和设置。可以保留环境，让后台任务继续运行；下次打开会重新连接。",
           confirm: "停止环境并退出",
           secondary: "保留运行并退出",
           resolve: async (result) => {
             if (result === "secondary") {
-              await native("quitNow");
+              await quitDesktopOnly();
             } else if (result) {
               await stopAndQuit();
             }
@@ -1914,6 +2084,7 @@ function App() {
     savedTabs,
     selectedProject,
     desktopOpen,
+    pluginDesktopOpen,
     viewingAccountDesktop,
     terminalChoice,
   ]);
@@ -1930,7 +2101,7 @@ function App() {
   const browserTabs = displayTabs.filter((tab) => tab.kind !== "terminal");
   // Keep the ordinary browser view mounted across short terminal/settings
   // visits. Never retain private/login displays or an unhealthy environment.
-  const retainBrowser = browserTabs.length > 0 && !browserTabs.some(tab => tab.incognito || tab.login || tab.routeScoped)
+  const retainBrowser = browserTabs.length > 0 && !browserTabs.some(tab => tab.incognito || tab.login || tab.plugin || tab.routeScoped)
     && running && status.ready && !connectionError && !storageRecovery && !status.environment_update_required && !managementPage && !desktopOpen && !showHome;
 
   const switchTabs =
@@ -2022,19 +2193,24 @@ function App() {
     if (status?.workspace) setSelectedProject(status.workspace);
   }, [status?.workspace]);
   const finishDialog = async (value) => {
-    if (!dialog || dialog.pending) return;
-    if (value === true && dialog.submit) {
-      setDialog({ ...dialog, pending: true, error: "" });
-      try { await dialog.submit(); }
+    const activeDialog = dialog;
+    if (!activeDialog || activeDialog.pending || dialogRef.current !== activeDialog) return;
+    if (value === true && activeDialog.submit) {
+      const pendingDialog = { ...activeDialog, pending: true, error: "" };
+      displayDialog(pendingDialog);
+      try { await activeDialog.submit(); }
       catch (error) {
-        setDialog({ ...dialog, pending: false, error: error.message });
+        if (dialogRef.current === pendingDialog) {
+          displayDialog({ ...pendingDialog, pending: false, error: error.message });
+        }
         return;
       }
+      if (dialogRef.current !== pendingDialog) return;
     }
-    const resolve = dialog.resolve;
-    setDialog(null);
+    const resolve = activeDialog.resolve;
+    displayDialog(null);
     // A dialog with a checkbox answers a confirmation with what was ticked.
-    resolve(value === true && dialog.check ? { checked: Boolean(dialog.checked) } : value);
+    resolve(value === true && activeDialog.check ? { checked: Boolean(activeDialog.checked) } : value);
   };
   const sidebarButton = side => sidebarCollapsed && side !== "right" &&
     <ExpandSidebar onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />;
@@ -2050,13 +2226,16 @@ function App() {
   const terminalHeader = (tab, firstSplitPane) => {
     const path = tab?.workspace || workspace;
     const presentation = terminalPresentation(tab, sessionApps, agents.agents, tr);
-    const detail = presentation?.detail || "";
+    const detail = [presentation?.detail, tab?.worktree && tr("工作树 {0}", tab.worktree)].filter(Boolean).join(" · ");
     const location = tab ? `heading-${tab.id}` : "heading";
     const accountControl = tab?.cli_session_id ? (
       <SessionAccount
+        accountNumbers={accountNumbers}
+        accounts={claudeProfiles.accounts}
         id={tab.cli_session_id}
         request={terminalAccountRequest}
         inline
+        visible={windowVisible && !settingsOpen}
         paused={tab.paused}
         onChanged={(view) => {
           if (view?.desktop_terminal_id && view.desktop_terminal_id !== tab.sessionId) {
@@ -2111,7 +2290,7 @@ function App() {
       <AppUpdateDialog updates={appUpdates} onStatus={setStatus} />
       {dialog && (
         <Modal
-          title={dialog.title}
+          title={dialogTitle(dialog, claudeProfiles.hideNames)}
           anchor={dialog.anchor}
           onClose={dialog.pending ? undefined : () => finishDialog(false)}
           footer={
@@ -2132,10 +2311,15 @@ function App() {
             <p>{tr(dialog.body)}</p>
             {dialog.check && <label className="modal-check">
               <input type="checkbox" checked={Boolean(dialog.checked)} disabled={dialog.pending}
-                onChange={event => setDialog(current => current && { ...current, checked: event.target.checked })} />
+                onChange={event => {
+                  if (dialogRef.current === dialog) displayDialog({ ...dialog, checked: event.target.checked });
+                }} />
               <span>{tr(dialog.check)}</span>
             </label>}
-            {dialog.error && <div className="error-message" role="alert"><SafetyMessage message={dialog.error} /></div>}
+            {dialog.error && <div className="error-message" role="alert"><SafetyMessage message={
+              claudeProfiles.hideNames && dialog.privateTitle
+                ? accountRedactor({ accounts: claudeProfiles.accounts, detected: claudeProfiles.detected, desktops: accountDesktops.catalog?.instances }, tr)(dialog.error)
+                : dialog.error} /></div>}
           </div>
         </Modal>
       )}
@@ -2149,7 +2333,7 @@ function App() {
                 {quitting.error ? tr("留在 Cage") : tr("取消自动退出")}
               </button>
               <button onClick={quitDesktopOnly}>{tr("仅退出桌面应用")}</button>
-              {quitting.error && (
+              {quitting.error && !quitting.desktopOnly && (
                 <button className="primary" onClick={stopAndQuit}>
                   {tr("重试停止并退出")}
                 </button>
@@ -2218,7 +2402,7 @@ function App() {
     );
   const currentSidebarMax = maxSidebarWidth(typeof window !== "undefined" ? window.innerWidth : 0);
   const startSidebarResize = (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || reorderedTap(event)) return;
     event.preventDefault();
     const rtl = document.documentElement.dir === "rtl";
     sidebarDrag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: shownSidebarWidth, rtl, latest: shownSidebarWidth };
@@ -2287,7 +2471,7 @@ function App() {
                 selection: managementPage === "app-desktop" ? appDesktop : null,
                 pageOpen: managementPage === "plugin-view" ? pluginView : "",
                 defaultRunning: pluginDesktopRunning, pending: appDesktopPending, status,
-                onDefault: openPluginView, onDefaultStop: stopPluginDesktopApp,
+                onEntry: openAppEntry, onDefault: openPluginView, onDefaultStop: stopPluginDesktopApp,
                 onAccount: (app, account) => openAppDesktop(app.app, account.id),
                 onAccountStop: stopAppDesktop, onAdd: addAppDesktop,
                 onRename: (app, account) => setRename({ id: account.id, app: app.app, title: account.label || accountTitle(account), appAccount: true }),
@@ -2295,8 +2479,8 @@ function App() {
             tailscaleOpen={managementPage === "tailscale"}
             plugins={pluginsAvailable ? { model: hostPlugins, open: pluginSidebar, page: managementPage === "plugins" ? pluginPage : null,
               onConfirm: confirm, onOpen: () => setPluginSidebar(true), onBack: leavePlugins, onPage: openPluginPage,
-              pages, pageOpen: managementPage === "plugin-view" ? pluginView : "",
-              floatingOpen: floatingPages.map(page => page.key), onView: openPluginView,
+              pages: entryPages, pageOpen: managementPage === "plugin-view" ? pluginView : "",
+              floatingOpen: floatingPages.map(page => page.key), onView: openAppEntry,
               desktopRunning: pluginDesktopRunning, onDesktopStop: stopPluginDesktopApp } : null}
             updateAction={<AppUpdateButton updates={appUpdates} />}
             workspace={selectedProject || status.workspace}
@@ -2336,6 +2520,8 @@ function App() {
             onClose={closeTab}
             onRename={renameTab}
             onPin={pinTab}
+            onDismissEndedTerminals={dismissEndedTerminals}
+            onStopRunningTerminals={stopRunningTerminals}
             splitDrag={splitDrag}
             onProjectReorder={order => persist("cage-sidebar-project-order",
               { ...savedProjectOrder, [tabLayoutKey]: order }, setSavedProjectOrder)}
@@ -2357,7 +2543,9 @@ function App() {
               rename: chat => setRename({ chat, title: chat.title || "" }),
               current: projectChat && chatKey(projectChat), activeSession: projectChat?.builtin ? "session:" + projectChat.id : "" }}
             terminalMenuAt={terminalMenuAt}
-            onBrowser={openBrowser}
+            onBrowser={() => agentBrowsers.openDefault(openBrowser)}
+            browserChoice={agentBrowsers.button}
+            independentBrowserOpen={showingAgentBrowser}
             onTailscale={() => {
               setManagementPage("tailscale");
               if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
@@ -2367,7 +2555,7 @@ function App() {
             defaultDesktopRunning={defaultDesktopRunning}
             onDefaultDesktopStop={stopDefaultDesktop}
             accountDesktops={status.account_desktops_supported ? accountDesktops : null}
-            onDesktopRename={(desktop) => setRename({ id: desktop.id, title: desktop.label || "", desktop: true })}
+            onDesktopRename={claudeProfiles.hideNames ? undefined : (desktop) => setRename({ id: desktop.id, title: desktop.label || "", desktop: true })}
             onClaudeDesktop={() => openClaudeWindow()}
             onEditor={openEditor}
             onSettings={openSettings}
@@ -2388,6 +2576,7 @@ function App() {
             aria-valuemax={currentSidebarMax}
             aria-valuenow={shownSidebarWidth}
             onPointerDown={startSidebarResize}
+            onPointerUpCapture={rememberDragRelease}
             onPointerMove={moveSidebarResize}
             onPointerUp={finishSidebarResize}
             onPointerCancel={finishSidebarResize}
@@ -2421,32 +2610,40 @@ function App() {
           )}
           {managementPage && (
             <main className="management-page" aria-labelledby={managementPage + "-title"}>
-              {!pluginDesktopOpen && !(managementPage === "app-desktop" && shownAppDesktop) && (
+              {!showingAgentBrowser && !pluginDesktopOpen && !(managementPage === "app-desktop" && shownAppDesktop) && (
                 <header className="chrome management-header">
                   {sidebarButton()}
                   <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "project-chat" ? projectChat?.title || tr("新会话") : managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : managementPage === "app-accounts" ? tr("{0} 账号管理", appAccounts.plugins.find(a => a.app === appAccountsApp)?.title || appAccountsApp) : managementPage === "app-desktop" ? shownAppDesktopApp?.title || appDesktop?.app || "" : tr("{0} 账号管理", provider.title)}</h1>
                 </header>
               )}
               <div className="management-content">
-                {managementPage === "project-chat" ? projectChat && <ProjectChat key={chatKey(projectChat)}
+                {showingAgentBrowser ? <AgentBrowserWindow model={agentBrowsers} status={status}
+                  visible={!settingsOpen && windowVisible && !storageRecovery} proxySources={proxy?.sources || []}
+                  home={settings?.browser_home_url} sidebarButton={sidebarButton()}
+                  uploads={desktopFiles.uploads} systemClipboard={browser.capabilities?.systemClipboard !== false}
+                  onFallback={(text, message) => setTransfer({ text, message, visit: accountVisit })} />
+                : managementPage === "project-chat" ? projectChat && <ProjectChat key={chatKey(projectChat)}
                   target={projectChat} model={projectAgents} ready={running && !busy && !storageRecovery}
                   visible={windowVisible && !settingsOpen} onDesktop={(projectChat.builtin ? builtinDesktop : desktopOptions.some(option =>
-                    option.agent === projectChat.agent && option.account === projectChat.account)) ? () => openChatWindow(projectChat) : undefined}
+                    option.agent === projectChat.agent && (option.account || "default") === projectChat.account)) ? () => openChatWindow(projectChat) : undefined}
                   onResume={openSessionTerminal} onTerminal={showTerminal} onWeb={url => openBrowserPage(url, false)}
                   onCreated={item => { projectAgents.setTarget(item); projectAgents.refresh(); }} />
-                : pluginDesktopOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
+                : pluginDesktopOpen ? <PluginDesktopApp key={JSON.stringify([accountScope, pluginView])}
                   titleId={managementPage + "-title"}
                   autoStart={!pluginDesktopStopped[openPage.key]}
                   refreshSignal={pluginDesktopSignal}
                   onRunningChange={(isRunning) => handlePluginDesktopRunning(openPage.key, isRunning)}
                   onInstanceChange={(id) => setPluginDesktopInstance((prev) => id ? { key: openPage.key, id } : prev?.key === openPage.key ? null : prev)}
+                  onControl={handlePluginDesktopControl}
                   plugin={openPage.plugin} app={openPage.app} status={status} uploads={desktopFiles.uploads} visible={!settingsOpen && windowVisible}
                   keyboard={status.keyboard} systemClipboard={browser.capabilities?.systemClipboard !== false}
                   onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })} onConfirm={confirm} onDetails={() => setDetails(true)}
                   onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }} />
+                : managementPage === "plugin-view" && pluginView.startsWith("app:") ? <p>{tr("此环境不支持")}</p>
                 : managementPage === "plugin-view" ? <PluginView key={`${currentClient.connection_id || "local"}:${pluginView}`} plugin={openPage?.plugin || pluginView.split("/")[0]} view={openPage?.view || { id: pluginView.split("/")[1] || "" }}
                   onConfirm={confirm} onNotify={notify} onOpenUrl={async url => Boolean(await openBrowserPage(url, false))} />
-                : managementPage === "app-desktop" ? shownAppDesktop ? <AppAccountWindow key={`${currentClient.connection_id || "local"}:${appDesktop.app}/${appDesktop.id}`}
+                : managementPage === "app-desktop" && status.account_desktops_supported === false ? <p>{tr("此环境不支持")}</p>
+                : managementPage === "app-desktop" ? shownAppDesktop ? <AppAccountWindow key={JSON.stringify([accountScope, appDesktop.app, appDesktop.id])}
                   titleId={managementPage + "-title"} app={shownAppDesktopApp} account={shownAppDesktop}
                   startSignal={appDesktopStart} refreshSignal={appDesktopSignal} onRunningChange={() => void appAccounts.load()}
                   running={Boolean(status.vm_running)} status={status} uploads={desktopFiles.uploads} visible={!settingsOpen && windowVisible}
@@ -2454,10 +2651,12 @@ function App() {
                   onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
                   onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }} />
                   : <p role="status">{appAccounts.apps === null ? tr("正在读取账号…") : localizeBackendMessage("账号不存在，请刷新后重试", tr)}</p>
-                : managementPage === "app-accounts" ? <AppAccountsPanel registry={agents} appId={appAccountsApp} store={appAccounts} status={status} running={status.vm_running} proxySources={proxy?.sources || []} onConfirm={confirm}
+                : managementPage === "app-accounts" ? <AppAccountsPanel key={JSON.stringify([accountScope, appAccountsApp])} registry={agents} appId={appAccountsApp} store={appAccounts} status={status} running={status.vm_running} proxySources={proxy?.sources || []} onConfirm={confirm}
                   onTerminal={showTerminal} onDesktop={openAppDesktop} visible={!settingsOpen && windowVisible}
-                  onDefaultDesktop={(id) => { const group = appDesktopGroups(appAccounts.apps, pages).find((g) => g.app.app === id); if (group) openPluginView(group.page); }} />
-                : managementPage === "plugins" ? pluginPage && <HostPluginsPanel model={hostPlugins} page={pluginPage} onPage={openPluginPage} status={status} onConfirm={confirm} /> : managementPage === "tailscale" ? <TailscalePanel status={status}
+                  onBrowser={status.account_desktops_supported && status.ready ? agentBrowsers.open : undefined}
+                  desktopAvailable={desktopGroups.some(group => group.app.app === appAccountsApp)}
+                  onDefaultDesktop={(id) => { const group = desktopGroups.find(g => g.app.app === id); if (group) openPluginView(group.page); }} />
+                : managementPage === "plugins" ? pluginPage && <HostPluginsPanel key={accountScope} model={hostPlugins} page={pluginPage} onPage={openPluginPage} status={status} onConfirm={confirm} /> : managementPage === "tailscale" ? <TailscalePanel status={status}
                   onOpenBrowser={async url => Boolean(await openBrowserPage(url, false))}
                   onOpenLogin={async (value) => {
                     const tab = await openBrowserPage(value.auth_url, false);
@@ -2480,8 +2679,10 @@ function App() {
                 ? { left: tr("向左拆分"), right: tr("向右拆分"), top: tr("向上拆分"), bottom: tr("向下拆分") }[dropTarget.side]
                 : dropTarget.side === "left" ? tr("放到左侧") : tr("放到右侧")}
             </div>}
-            {!storageRecovery && desktopOpen && accountDesktops.panes.length>0 && <DesktopPanes
+            {!storageRecovery && desktopOpen && <DesktopPanes
               ref={accountDesktopControl}
+              defaultControl={remote}
+              onActivePane={setActiveDesktopPane}
               model={accountDesktops}
               proxySources={proxy?.sources || []}
               authorizeAccount={authorizeAccount}
@@ -2496,19 +2697,20 @@ function App() {
               uploads={desktopFiles.uploads}
               status={status}
               onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
-              onStatus={notify}
-              onFallback={(text, message) => setTransfer({ text, message })}
+              onStatus={desktopView === accountVisit ? agentBrowsers.report : notify}
+              redact={desktopView === accountVisit ? appAccounts.redact : undefined}
+              onFallback={(text, message) => setTransfer({ text, message, visit: accountVisit })}
               onDetails={() => setDetails(true)}
-            />}
-            {!storageRecovery && desktopOpen && !accountDesktops.panes.length && <ClaudeDesktop
-              uploads={desktopFiles.uploads}
-              onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
-              status={status} visible={!settingsOpen && !managementPage} remoteRef={remote}
-              onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
-              onDetails={() => setDetails(true)}
-              refreshSignal={defaultDesktopSignal}
-              autoStart={!defaultDesktopStopped}
-              onRunningChange={handleDefaultDesktopRunning}
+              renderDefault={(focused) => <ClaudeDesktop
+                uploads={desktopFiles.uploads}
+                onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
+                status={status} visible={!settingsOpen && !managementPage} remoteRef={remote} focused={focused}
+                onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
+                onDetails={() => setDetails(true)}
+                refreshSignal={defaultDesktopSignal}
+                autoStart={!defaultDesktopStopped}
+                onRunningChange={handleDefaultDesktopRunning}
+              />}
             />}
             {status.environment_update_required && !busy && (
               <div className="environment-update-banner" role="status">
@@ -2809,8 +3011,10 @@ function App() {
             <span className="status-divider" />
             <button onClick={() => openSettings("network")}>
               <MapPin size={12} />
-              <span className={!status.network_error && (status.location || status.safety?.exit_ip) ? "status-network-value" : undefined}>
-                {status.network_error
+              <span className={!networkWait && !status.network_error && (status.location || status.safety?.exit_ip) ? "status-network-value" : undefined}>
+                {networkWait
+                  ? localizeBackendMessage(networkWait, tr)
+                  : status.network_error
                   ? tr("出口待确认")
                   : status.location || status.safety?.exit_ip
                     ? [
@@ -2830,18 +3034,18 @@ function App() {
             <span className="status-divider" />
             <NetworkLatency
               key={`${proxy?.selected}:${proxy?.revision}:${running}:${busy}:${Boolean(connectionError)}`}
-              enabled={running && !busy && !connectionError}
+              enabled={measureNetwork}
               revision={proxy?.revision}
               selected={proxy?.selected}
             />
             <NetworkSpeed
               key={`speed:${proxy?.selected}:${proxy?.revision}:${running}:${busy}:${Boolean(connectionError)}`}
-              enabled={running && !busy && !connectionError && windowVisible}
+              enabled={measureNetwork}
             />
             {/* Messages sit in the free space and grow toward the start, so the
                 clock and controls after them keep their place as text changes. */}
             <span className="status-spacer">
-              <span className={`status-feedback${toast && toastTone ? ` ${toastTone}` : ""}`} role="status">
+              <span className={`status-feedback${toast ? " transient" : ""}${toast && toastTone ? ` ${toastTone}` : ""}`} role="status">
                 <SafetyMessage message={toast ||
                   (busy
                     ? status.job.message
@@ -2891,9 +3095,10 @@ function App() {
       <BrowserUploads requests={status.ready ? browser.uploads : []} onStatus={notify} />
       {settingsOpen && (
         <SettingsPanel
+          browsers={agentBrowsers}
           desktopPages={desktopAppPages} builtinDesktop={builtinDesktop}
           sessionModel={{ defaultAgent: agents.cli?.default, visibility: sessionVisibility, agents: agents.agents, readers: projectAgents.readers,
-            apps: sessionApps,
+            apps: sessionApps, accountLabel,
             sessions: cliSessions.sessions, tabs: displayTabs, refresh: () => { projectAgents.refresh(); cliSessions.refresh(); void appAccounts.load(); } }}
           current={settings}
           status={status}
@@ -2936,7 +3141,8 @@ function App() {
         />
       )}
       <PluginRequestWindow ready={Boolean(status?.ready)} />
-      {rename && (
+      {agentBrowsers.picker(openBrowser)}
+      {renameAfterPrivacyChange(rename, claudeProfiles.hideNames) && (
         <Modal
           title={rename.chat || rename.session ? tr("重命名会话") : rename.project ? tr("重命名项目") : rename.desktop ? tr("重命名 Desktop") : rename.appAccount ? tr("重命名账号") : tr("重命名标签")}
           onClose={rename.saving ? undefined : () => setRename(null)}
@@ -3058,7 +3264,7 @@ function App() {
           footer={<button onClick={() => setSessionAccount(null)}>{tr("关闭")}</button>}
         >
           <div className="modal-body">
-            {sessionAccount.conversation ? <AgentHandoff dialog tab={sessionAccount}
+            {sessionAccount.conversation ? <AgentHandoff dialog tab={sessionAccount} accountLabel={accountLabel}
               agent={agents.terminal.find(agent => agent.id === sessionAccount.agent)} apps={appAccounts.apps}
               onMoved={result => {
                 setSessionAccount(null);
@@ -3066,6 +3272,8 @@ function App() {
                 projectAgents.refresh();
                 void appAccounts.load();
               }} /> : <SessionAccount
+              accountNumbers={accountNumbers}
+              accounts={claudeProfiles.accounts}
               id={sessionAccount.id}
               request={desktopSessionRequest}
               defaultOpen
@@ -3095,8 +3303,15 @@ function App() {
               <button
                 className="primary"
                 onClick={() => {
-                  (viewingAccountDesktop ? accountDesktopControl.current : remote.current)?.pasteText(transfer.text);
-                  setTransfer(null);
+                  const controller = resolveTextTransferTarget({
+                    pluginDesktopOpen,
+                    desktopOpen,
+                    pluginDesktopControl: pluginDesktopControl.current,
+                    accountDesktopControl: accountDesktopControl.current,
+                    remoteControl: remote.current,
+                  });
+                  if (controller?.pasteText(transfer.text)) setTransfer(null);
+                  else if ((!desktopOpen && !pluginDesktopOpen) || !controller) notify(tr("粘贴连接未就绪，请重新连接画面后重试"));
                 }}
               >
                 {tr("粘贴到 Cage")}

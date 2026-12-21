@@ -1,0 +1,24 @@
+.sidebar-browser-row .engine-choice {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 6px;
+  gap: 3px;
+  margin-inline-end: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: .857rem;
+}
+.sidebar-browser-row .engine-choice:hover { background: var(--hover); color: var(--strong); }
+.engine-picker { display: grid; gap: 12px; min-height: 0; overflow: auto; }
+.engine-picker p { margin: 0; font-size: .9286rem; line-height: 1.55; color: var(--muted); }
+.engine-picker p[role="alert"] { color: var(--danger); }
+.engine-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.engine-options button[aria-pressed="true"] { background: var(--selected); color: var(--strong); border-color: var(--accent); }
+.engine-accounts { max-height: 38vh; overflow-y: auto; }
+.engine-accounts:empty { display: none; }
+.engine-accounts strong { display: block; padding: 8px; color: var(--muted); font-size: .857rem; }
+.engine-accounts button { width: 100%; justify-content: space-between; border: none; gap: 12px; }
+.engine-accounts button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.engine-accounts small { color: var(--muted); flex-shrink: 0; }
+.management-content:has(> .agent-browser-window) { padding: 0; overflow: hidden; }

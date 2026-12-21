@@ -110,6 +110,9 @@ func (s *Server) agentTerminalAccount(p pluginApp, requested string) (account ap
 
 // agentScriptOptions are what a terminal adds to the program's own launch.
 type agentScriptOptions struct {
+	// browserProfile identifies the owner of a Chromium authorization tab,
+	// independently from the ID of the terminal's network namespace.
+	browserProfile string
 	// statusID is the terminal's identifier, for the status records a
 	// program reports its foreground task with.
 	statusID string
@@ -139,6 +142,9 @@ func agentTerminalScript(p pluginApp, home, workspace string, command, extra []s
 	words := []string{"/usr/bin/env", "-u", "XDG_CONFIG_HOME", "-u", "XDG_DATA_HOME", "-u", "XDG_CACHE_HOME", "-u", "XDG_STATE_HOME", "HOME=" + home}
 	for _, name := range sortedKeys(env) {
 		words = append(words, name+"="+env[name])
+	}
+	if options.browserProfile != "" {
+		words = append(words, "WORKBENCH_AGENT_BROWSER="+options.browserProfile)
 	}
 	if options.workbench {
 		words = append(words, "TERM=xterm-256color", "COLORTERM=truecolor")
@@ -252,7 +258,7 @@ func (s *Server) startAgentTerminal(ctx context.Context, p pluginApp, in agentLa
 		request.programStatusID = randomToken()[:32]
 	}
 	script, err := s.routeAppAccountScript(ctx, account, agentTerminalScript(p, home, cwd, in.command, extra,
-		agentScriptOptions{statusID: request.programStatusID, workbench: true, keepShell: in.command == nil}))
+		agentScriptOptions{browserProfile: agentLoginProfile(p, account), statusID: request.programStatusID, workbench: true, keepShell: in.command == nil}))
 	if err != nil {
 		return nil, err
 	}

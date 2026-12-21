@@ -144,6 +144,12 @@ func TestAbandonedCodeLoginDiscardsItsUnusedProfile(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.activities.Wait()
+			if !tc.dismiss {
+				dismissed, kept := s.terminals.dismissEnded([]terminalTarget{targetOf(login)})
+				if len(dismissed) != 1 || dismissed[0] != login.id || len(kept) != 0 {
+					t.Errorf("unsuccessful login was never released for cleanup: dismissed=%v kept=%v", dismissed, kept)
+				}
+			}
 			select {
 			case id := <-discarded:
 				if tc.account == existingID || id != login.loginGuestID {

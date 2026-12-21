@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"al.essio.dev/pkg/shellescape"
 	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
 )
 
@@ -87,6 +88,76 @@ func TestGuestSharedPreservesPathWithProfileTemplateText(t *testing.T) {
 	reply, sent, err := s.guestShared(ctx, "printf %s '"+path+"'")
 	if err != nil || !sent || reply.code != 0 || string(reply.stdout) != path {
 		t.Fatalf("path returned by guest: %q, sent=%v, err=%v", reply.stdout, sent, err)
+	}
+}
+
+func TestDesktopFilePollLargeDownloadListKeepsPendingChooser(t *testing.T) {
+	// A combined list can exceed the default 64 KiB control response.
+	const item = `{"name":"a rather long download name","state":"saved"}`
+	script := `printf '%s' '{"sources":{"default":{"downloads":['
+for ((i=0; i<1500; i++)); do printf '%s,' '` + item + `'; done
+printf '%s' '` + item + `],"uploads":[{"id":"chooser"}]}}}'`
+	for _, mode := range []string{"shared", "direct"} {
+		t.Run(mode, func(t *testing.T) {
+			s := testServer(t)
+			if mode == "shared" {
+				t.Cleanup(s.controlSession.close)
+				ctx := t.Context()
+				_, sent, err := s.controlSession.run(ctx, ctx, func(ctx context.Context) *exec.Cmd {
+					return exec.CommandContext(ctx, "python3", "-I", "-u", "-c", guestSessionServer)
+				}, "true")
+				if err != nil || !sent {
+					t.Fatalf("opening control connection: sent=%v, err=%v", sent, err)
+				}
+			} else {
+				mobileTestSSH(t, s, t.TempDir(), nil)
+				s.controlSession.retryAt = time.Now().Add(time.Minute)
+			}
+			files, err := s.readDesktopFilePoll(t.Context(), script)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(files["downloads"].([]any)) != 1501 || len(files["uploads"].([]any)) != 1 {
+				t.Fatal("large file poll lost downloads or pending chooser")
+			}
+		})
+	}
+}
+
+// #1546: one available SSH slot must suffice to attach the next project.
+// The control session can prepare and verify the mount while SSHFS uses
+// that slot for the project's own confined file stream.
+func TestProjectShareWithOneRemainingSSHConnection(t *testing.T) {
+	s := testServer(t)
+	h := newFakeSSHHost(t)
+	bin := h.dir(t, "usr/bin")
+	for name, body := range map[string]string{
+		"sudo":       "exit 0",
+		"findmnt":    "exit 1",
+		"mountpoint": "test -f \"$HOME/attached\"",
+		"ssh": "case \"$*\" in *'exec sshfs '*) ;; *) exit 255 ;; esac\n" +
+			"touch " + shellescape.Quote(h.path("attached")) + "\nexec cat",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	_, sent, err := s.controlSession.run(ctx, ctx, func(ctx context.Context) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "python3", "-I", "-u", "-c", guestSessionServer)
+		cmd.Env = []string{"HOME=" + h.root, "PATH=" + bin + ":/usr/bin:/bin"}
+		return cmd
+	}, "true")
+	if err != nil || !sent {
+		t.Fatalf("opening control connection: sent=%v, err=%v", sent, err)
+	}
+	defer s.closeProjectShares()
+	project := settledTempDir(t)
+	if err := s.ensureProjectShare(project); err != nil {
+		t.Fatal(err)
+	}
+	if files, err := os.ReadDir(project); err != nil || len(files) != 0 {
+		t.Fatalf("mount probe was not cleaned up: %v %v", files, err)
 	}
 }
 
@@ -195,15 +266,22 @@ func TestGuestSessionFallsBackOnlyBeforeTheScriptIsSent(t *testing.T) {
 	}
 
 	run, session, opened := localGuestSession(t)
+	dir := t.TempDir()
+	// Wait for the script itself to start. Closing during the handshake
+	// legitimately reports it as unsent. Removing the marker also lets
+	// the shell exit if it outlives the local server.
+	script := "marker=" + shellescape.Quote(filepath.Join(dir, "started")) + `
+: > "$marker"
+while [ -e "$marker" ] && (( SECONDS < 30 )); do sleep 0.1; done`
 	done := make(chan error, 1)
 	go func() {
-		_, sent, err := run(context.Background(), "sleep 30")
+		_, sent, err := run(context.Background(), script)
 		if !sent {
 			err = errors.New("a script cut off by the connection was reported as unsent")
 		}
 		done <- err
 	}()
-	time.Sleep(200 * time.Millisecond)
+	waitPeerFile(t, dir, "started")
 	session.close()
 	if err := <-done; !errors.Is(err, errGuestSessionEnded) {
 		t.Fatal(err)
@@ -319,6 +397,11 @@ func TestGuestSessionDropsStalledTransport(t *testing.T) {
 // not close the shared connection.
 func TestGuestSessionKeepsLiveTransportAfterOneTimeout(t *testing.T) {
 	run, session, starts := localGuestSession(t)
+	// A cold interpreter can take longer than the script deadline. Establish
+	// a working connection before timing out a request on that connection.
+	if reply, sent, err := run(context.Background(), "printf ready"); err != nil || !sent || string(reply.stdout) != "ready" {
+		t.Fatalf("start transport: sent=%v reply=%q err=%v", sent, reply.stdout, err)
+	}
 	for range guestSessionTimeouts + 1 {
 		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 		if _, sent, err := run(ctx, "sleep 5"); !sent || !errors.Is(err, context.DeadlineExceeded) {

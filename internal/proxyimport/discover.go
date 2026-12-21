@@ -37,6 +37,7 @@ type Config struct {
 	Error          string `json:"error,omitempty"`
 	Refreshable    bool   `json:"refreshable"`
 	MigrationGuide bool   `json:"migration_guide,omitempty"`
+	CheckRequired  bool   `json:"check_required,omitempty"`
 	Data           []byte `json:"-"`
 	URL            string `json:"-"`
 }
@@ -142,6 +143,15 @@ func Locations(platform, home, dataHome, configHome string) []Location {
 			out = append(out, Location{"ClashX Meta", custom, Plain, ""})
 		}
 		out = append(out, Location{"ShadowsocksX-NG", filepath.Join(home, ".ShadowsocksX-NG"), Plain, ""})
+		// 飞鸟加速 on macOS runs Mihomo from
+		// ~/Library/Application Support/com.fnjs.clash/clash/config.yaml.
+		// clashExtra/ beside clash/ is another core the app starts; its
+		// config.yaml is a runtime copy, so the scan root is the clash home.
+		// Windows and Linux builds keep this client's files elsewhere and are
+		// not registered.
+		out = append(out, Location{"飞鸟加速", filepath.Join(dataHome, "com.fnjs.clash", "clash"), Plain, ""})
+		// The macOS client stores exported profiles separately from app state.
+		out = append(out, Location{"FlclashCClient", filepath.Join(dataHome, "com.cordc.client.cclient", "profiles"), Plain, ""})
 		out = append(out, Location{"Vortex (蓝天云 / SakuraCat)", filepath.Join(home, ".config", "com.vortex.helper"), VortexCache, ""})
 		out = append(out, surgeProfileDirectories(home)...)
 	}
@@ -160,7 +170,13 @@ func Locations(platform, home, dataHome, configHome string) []Location {
 	return out
 }
 
-func Discover(key []byte) ([]Config, error) {
+// Only an explicit check or a revalidation of its content-bound handle
+// needs to read the macOS shared cache.
+const sharedConfigPrefix = "shared-"
+
+func IsSharedConfig(id string) bool { return strings.HasPrefix(id, sharedConfigPrefix) }
+
+func Discover(key []byte, readShared bool) ([]Config, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, errors.New("无法读取当前用户的配置目录，请重新检测或手动导入文件")
@@ -172,10 +188,14 @@ func Discover(key []byte) ([]Config, error) {
 	if runtime.GOOS == "darwin" {
 		dataHome = ""
 	}
-	return Scan(Locations(runtime.GOOS, home, dataHome, os.Getenv("XDG_CONFIG_HOME")), key), nil
+	return scan(Locations(runtime.GOOS, home, dataHome, os.Getenv("XDG_CONFIG_HOME")), key, readShared), nil
 }
 
 func Scan(locations []Location, key []byte) []Config {
+	return scan(locations, key, false)
+}
+
+func scan(locations []Location, key []byte, readShared bool) []Config {
 	out := []Config{}
 	seen := map[string]bool{}
 	for _, loc := range locations {
@@ -243,13 +263,19 @@ func Scan(locations []Location, key []byte) []Config {
 		}
 		switch loc.Layout {
 		case VortexCache:
-			// Check only the directory entry; a .yaml suffix is not evidence
-			// of a particular brand, encoding or importable node list.
+			// On first display, check only the directory entry.
 			info, err := os.Lstat(filepath.Join(root, "config.yaml"))
 			if err != nil || !info.Mode().IsRegular() {
 				continue
 			}
-			notice := Config{Client: loc.Client, Name: "本机配置", Error: "检测到共享配置目录。私有缓存不能直接导入；如有服务商提供的明文 YAML 或订阅链接，请使用“添加来源”。", MigrationGuide: true}
+			if readShared {
+				if c, ok, _ := build("config.yaml", "", "当前生效配置", "", true); ok && c.Error == "" {
+					c.ID = sharedConfigPrefix + c.ID
+					out = append(out, c)
+					continue
+				}
+			}
+			notice := Config{Client: loc.Client, Name: "本机配置", CheckRequired: !readShared, Error: "检测到共享配置目录。私有缓存不能直接导入；如有服务商提供的明文 YAML 或订阅链接，请使用“添加来源”。", MigrationGuide: true}
 			signConfig(&notice, filepath.Join(root, "config.yaml"), key)
 			out = append(out, notice)
 		case SakuraCat:
@@ -818,14 +844,17 @@ func providerPath(root, providers, path string) (string, bool) {
 
 func nodeData(root, providers string, data []byte) ([]byte, string, error) {
 	var input struct {
-		DNS       yaml.Node        `yaml:"dns"`
-		Proxies   []map[string]any `yaml:"proxies"`
-		Payload   []map[string]any `yaml:"payload"`
+		Hosts     managedproxy.NodeHosts `yaml:"hosts"`
+		DNS       yaml.Node              `yaml:"dns"`
+		Proxies   []map[string]any       `yaml:"proxies"`
+		Payload   []map[string]any       `yaml:"payload"`
 		Providers map[string]struct {
-			Path string `yaml:"path"`
+			Path    string         `yaml:"path"`
+			Type    string         `yaml:"type"`
+			Options map[string]any `yaml:",inline"`
 		} `yaml:"proxy-providers"`
 	}
-	if yaml.Unmarshal(data, &input) != nil {
+	if managedproxy.UnmarshalClashConfig(data, &input) != nil {
 		return nil, "", errors.New("配置格式无效")
 	}
 	var nodeDNS []string
@@ -846,10 +875,26 @@ func nodeData(root, providers string, data []byte) ([]byte, string, error) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	for i, name := range names {
+	// Preserve inline providers for the same name, filter and route checks
+	// as a pasted subscription. Never copy unrelated client settings.
+	inline := map[string]map[string]any{}
+	cacheCount := 0
+	for _, name := range names {
 		provider := input.Providers[name]
+		if strings.EqualFold(provider.Type, "inline") {
+			entry := map[string]any{"type": "inline"}
+			for key, value := range provider.Options {
+				switch strings.ToLower(strings.ReplaceAll(key, "_", "-")) {
+				case "payload", "override", "filter", "exclude-filter", "exclude-type":
+					entry[key] = value
+				}
+			}
+			inline[name] = entry
+			continue
+		}
+		cacheCount++
 		path, ok := providerPath(root, providers, provider.Path)
-		if i >= 32 || !ok {
+		if cacheCount > 32 || !ok {
 			missing++
 			continue
 		}
@@ -863,7 +908,7 @@ func nodeData(root, providers string, data []byte) ([]byte, string, error) {
 			Proxies []map[string]any `yaml:"proxies"`
 			Payload []map[string]any `yaml:"payload"`
 		}
-		if yaml.Unmarshal(cached, &nodes) != nil {
+		if managedproxy.UnmarshalClashConfig(cached, &nodes) != nil {
 			missing++
 			continue
 		}
@@ -876,7 +921,7 @@ func nodeData(root, providers string, data []byte) ([]byte, string, error) {
 		}
 		input.Proxies = append(input.Proxies, nodes.Proxies...)
 	}
-	if len(input.Proxies) == 0 {
+	if len(input.Proxies) == 0 && len(inline) == 0 {
 		var err error
 		input.Proxies, err = shadowsocksNodes(data)
 		if err != nil {
@@ -897,6 +942,25 @@ func nodeData(root, providers string, data []byte) ([]byte, string, error) {
 		}
 	}
 	output := map[string]any{"proxies": unique}
+	if len(input.Hosts) != 0 {
+		used := managedproxy.NodeHosts{}
+		for _, node := range unique {
+			input.Hosts.Collect(node, used)
+		}
+		for _, provider := range inline {
+			payload, _ := provider["payload"].([]any)
+			for _, item := range payload {
+				node, _ := item.(map[string]any)
+				input.Hosts.Collect(node, used)
+			}
+		}
+		if len(used) > 0 {
+			output["hosts"] = used
+		}
+	}
+	if len(inline) > 0 {
+		output["proxy-providers"] = inline
+	}
 	if len(nodeDNS) > 0 {
 		output["dns"] = map[string]any{"proxy-server-nameserver": nodeDNS}
 	}

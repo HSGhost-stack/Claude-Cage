@@ -46,10 +46,11 @@ func desktopAppInstance(plugin, app string) string {
 }
 
 type desktopAppTarget struct {
-	plugin string
-	dir    string
-	app    hostbridge.DesktopApp
-	id     string
+	archiveLauncher string // only from a reviewed snapshot
+	plugin          string
+	dir             string
+	app             hostbridge.DesktopApp
+	id              string
 	// account, if set, makes this an account's own instance of the
 	// application (item 7): it runs the default instance's installation
 	// with the account's home folder.
@@ -128,6 +129,7 @@ func desktopAppVariables(t desktopAppTarget) (string, error) {
 		{"app_id", t.id},
 		{"app_source", source.Type},
 		{"app_command", string(command)},
+		{"app_archive_launcher", t.archiveLauncher},
 		{"app_schemes", strings.Join(t.app.Schemes, " ")},
 		{"app_packages", strings.Join(t.app.Packages, " ")},
 		{"app_dependencies", cage.DesktopAppDependencies},
@@ -158,7 +160,7 @@ func desktopAppInstallScript(t desktopAppTarget) (string, error) {
 }
 
 func desktopAppRemoveScript(t desktopAppTarget) string {
-	return "set -euo pipefail\napp_id=" + t.id + "\n" + linuxAppRemove
+	return "set -euo pipefail\napp_id=" + t.id + "\n" + cage.APTFunctions + linuxAppRemove
 }
 
 func desktopAppTargetKey(t desktopAppTarget) string {
@@ -504,7 +506,7 @@ func (s *Server) serveDesktopApp(w http.ResponseWriter, r *http.Request, target 
 		jsonReply(w, state)
 		return
 	case "vnc":
-		s.streamDesktopSocket(w, r, run+"/vnc.sock")
+		s.streamAccountDisplay(w, r, run)
 		return
 	case "vnc-credentials":
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -512,7 +514,7 @@ func (s *Server) serveDesktopApp(w http.ResponseWriter, r *http.Request, target 
 		// A session with a settings manager renders at the density its viewer
 		// names. One started by an earlier version keeps 96 DPI: its viewer
 		// sizes the display in CSS pixels.
-		b, err := s.guest(ctx, "systemctl is-active --quiet desktop-"+target.id+".service && cat "+run+`/password && { if test -S "$HOME/.local/share/desktop-apps/`+target.id+`/input/.cache/cage-input/input.sock"; then printf 1; else printf 0; fi; } && if test -f `+run+`/xsettings.pid; then printf ' %s' "$(cat `+run+`/base-display-scale 2>/dev/null)"; fi`)
+		b, err := s.guest(ctx, "systemctl is-active --quiet desktop-"+target.id+".service && cat "+run+`/password && `+cage.NativeInputProbe(`$HOME/.local/share/desktop-apps/`+target.id+`/input`)+` && if test -f `+run+`/xsettings.pid; then printf ' %s' "$(cat `+run+`/base-display-scale 2>/dev/null)"; fi`)
 		reply, ok := accountDesktopCredentials(b)
 		if err != nil || !ok {
 			http.Error(w, "应用尚未打开", 409)

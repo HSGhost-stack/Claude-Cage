@@ -197,7 +197,7 @@ func (s *Server) hostCLIStartApp(ctx context.Context, c *hostCLIConn, in hostCLI
 	if in.TTY && s.supportsAgentAwake() {
 		request.programStatusID = randomToken()[:32]
 	}
-	script, err := s.routeAppAccountScript(ctx, account, agentTerminalScript(p, home, cwd, nil, args, agentScriptOptions{statusID: request.programStatusID}))
+	script, err := s.routeAppAccountScript(ctx, account, agentTerminalScript(p, home, cwd, nil, args, agentScriptOptions{browserProfile: agentLoginProfile(p, account), statusID: request.programStatusID}))
 	if err != nil {
 		return nil, false, err
 	}

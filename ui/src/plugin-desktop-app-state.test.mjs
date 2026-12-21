@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   derivePluginDesktopAppState,
   desktopAvailability,
+  pluginNavigation,
   isDesktopAppSessionAllowedDuringJob,
   isOwnDesktopAppJob,
   isVMLifecycleJobRunning,
@@ -108,6 +109,7 @@ test("VM lifecycle jobs pause polling and block session controls", () => {
     status: stopping,
     state: { id: "aaaa", installed: true, running: true },
   });
+  assert.equal(view.canView, false);
   assert.equal(view.canPollStatus, false);
   assert.equal(view.sessionBusy, true);
   assert.equal(view.refreshDisabled, true);
@@ -142,4 +144,27 @@ test("offline windows stay accessible, VM actions suspend all desktops", () => {
         { view: false, start: false, stop: false, maintain: false });
     }
   }
+});
+
+test("container desktops remain visible but cannot open or poll, while ordinary plugin pages still work", () => {
+  const app = { key: "app:editor/ui", kind: "desktop-app" };
+  const view = { key: "editor/docs" };
+  const pages = [app, view];
+  const remote = pluginNavigation(pages, app.key, { account_desktops_supported: false });
+  assert.equal(remote.pages[0].unsupported, true);
+  assert.equal(remote.openPage, undefined);
+  assert.deepEqual(remote.desktopAppPages, []);
+  assert.deepEqual(desktopAvailability({ vm_running: true, ready: true, account_desktops_supported: false }, "editor", "ui"),
+    { view: false, start: false, stop: false, maintain: false });
+  const state = derivePluginDesktopAppState({ status: { vm_running: true, account_desktops_supported: false },
+    plugin: "editor", appID: "ui", state: { installed: true } });
+  assert.equal(state.canView, false);
+  assert.equal(state.canPollStatus, false);
+  assert.equal(state.sessionBlockedByGlobalJob, true);
+  assert.deepEqual(pluginNavigation([{ ...app, unsupported: true }], app.key, {}).desktopAppPages, []);
+  assert.equal(pluginNavigation(pages, view.key, { account_desktops_supported: false }).openPage, view);
+  const local = pluginNavigation(pages, app.key, { account_desktops_supported: true });
+  assert.equal(local.openPage, app);
+  assert.deepEqual(local.desktopAppPages, [app]);
+  assert.equal(local.pages[0].unsupported, undefined);
 });

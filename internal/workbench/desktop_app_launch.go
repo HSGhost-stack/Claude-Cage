@@ -162,8 +162,24 @@ func (s *Server) effectiveDesktopAppArgs(t desktopAppTarget) []string {
 	if appArgs := s.desktopAppLaunchArgs(desktopAppTargetKey(t)); len(appArgs) > 0 {
 		out = append(out, appArgs...)
 	}
-	if t.account != nil && len(t.account.userArgs) > 0 {
+	if t.account != nil {
 		out = append(out, t.account.userArgs...)
+	} else {
+		// Direct desktop opens and the joined default account share one
+		// physical window. Never apply its flags to a preferred account.
+		for _, p := range s.pluginApps() {
+			if p.desktop == nil || desktopAppTargetKey(*p.desktop) != desktopAppTargetKey(t) {
+				continue
+			}
+			s.appAccounts.mu.Lock()
+			list, err := s.loadAppAccounts(p.app.App)
+			s.appAccounts.mu.Unlock()
+			if err == nil {
+				args, _ := validateDesktopLaunchArgs(list.DefaultLaunchArgs)
+				out = append(out, args...)
+			}
+			break
+		}
 	}
 	return out
 }

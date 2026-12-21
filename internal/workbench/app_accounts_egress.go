@@ -23,6 +23,10 @@ import (
 // account, the window must be closed and nothing may still run in the old
 // network, so no process changes egress while it runs.
 func (s *Server) setAppAccountNode(ctx context.Context, p pluginApp, id, node string) error {
+	if !s.op.TryLock() {
+		return errBrowserBusy
+	}
+	defer s.op.Unlock()
 	if !s.accountDesktopsSupported() {
 		return errors.New("当前环境不支持账号出口")
 	}
@@ -48,14 +52,15 @@ func (s *Server) setAppAccountNode(ctx context.Context, p pluginApp, id, node st
 		}
 	}
 	if s.vmRunning() {
-		if p.desktop != nil {
-			units, err := s.activeDesktopUnits(ctx)
-			if err != nil {
-				return errors.New("无法确认账号窗口状态，暂未更改出口")
-			}
-			if units["desktop-"+appAccountInstanceOf(p, *a)+".service"] {
-				return errors.New("请先关闭该账号的窗口，再切换出口")
-			}
+		units, err := s.busyDesktopUnits(ctx)
+		if err != nil {
+			return errors.New("无法确认账号窗口状态，暂未更改出口")
+		}
+		if units["desktop-"+agentBrowserInstance(p.plugin, p.app.App, id)+".service"] {
+			return errors.New("请先关闭该账号的浏览器，再切换出口")
+		}
+		if p.desktop != nil && units["desktop-"+appAccountInstanceOf(p, *a)+".service"] {
+			return errors.New("请先关闭该账号的窗口，再切换出口")
 		}
 		if a.ProxyNodeID != "" {
 			if err := s.checkAccountNetworkIdle(ctx, a.ID, "无法确认账号进程状态，暂未更改出口", "该账号仍有后台进程，请结束后再切换出口"); err != nil {
@@ -73,7 +78,9 @@ func (s *Server) setAppAccountNode(ctx context.Context, p pluginApp, id, node st
 	}); err != nil {
 		return err
 	}
-	s.stopAccountNetworkLink(id)
+	if a.ProxyNodeID != "" {
+		s.stopAccountNetworkLink(id)
+	}
 	return nil
 }
 

@@ -108,7 +108,9 @@ def launch(request, record):
         # Another application, or Claude Desktop, needs a view of its own.
         owner['app'] = instance
     state = unit_state()
-    if record.exists() and json.loads(record.read_bytes()) == owner and state in (b'active', b'activating'):
+    # A reattach must rotate input and focus tokens even if close was interrupted.
+    if (not request.get('expected_window') and record.exists() and
+            json.loads(record.read_bytes()) == owner and state in (b'active', b'activating')):
         return
     stop()
     user = pwd.getpwnam('cage')
@@ -161,7 +163,10 @@ def main():
             stop()
             record.unlink(missing_ok=True)
             return {'id': req['id']}
-        if unit_state() not in (b'active', b'activating'):
+        state = unit_state()
+        if state == b'inactive':  # the capture service exits after two idle minutes
+            raise Failure(410)
+        if state not in (b'active', b'activating'):
             raise Failure(503)
         user = pwd.getpwnam('cage')
         os.setgroups([])

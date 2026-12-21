@@ -341,7 +341,7 @@ func TestTerminalManagerReplacementIgnoresLiveLimit(t *testing.T) {
 		live = append(live, startControlledTerminal(t, &manager, nil, false, "shell"))
 	}
 	previous := newTerminalSession(nil)
-	previous.id, previous.kind, previous.closed = "previous-login", "claude-login", true
+	previous.id, previous.kind, previous.closed, previous.loginPending = "previous-login", "claude-login", true, true
 	close(previous.done)
 	manager.mu.Lock()
 	manager.sessions[previous.id] = previous
@@ -380,15 +380,11 @@ func newControlledSession() (*terminalSession, *controlledTerminal) {
 
 func startControlledTerminal(t *testing.T, manager *terminalManager, previous *terminalSession, background bool, kind string) *terminalSession {
 	t.Helper()
-	file := newControlledTerminal()
-	close(file.waitRelease)
-	session, err := manager.startReplacing(terminalRequest{afterLogin: previous, BackgroundLogin: background}, nil, "/project", kind, claudeSelection{}, nil, func() (terminalPTY, error) {
-		return file, nil
-	})
-	if err != nil {
-		_ = file.Close()
-		t.Fatal(err)
+	input := terminalRequest{afterLogin: previous, BackgroundLogin: background}
+	if kind == "claude-login" && !background {
+		input.loginDraft = &claudeSelection{}
 	}
+	session, _ := startControlledRequest(t, manager, input, kind)
 	return session
 }
 
@@ -431,6 +427,35 @@ func TestTerminalEOFReapsProcessBeforeSessionCompletes(t *testing.T) {
 	}
 }
 
+func TestTerminalBurstDoesNotDisconnectViewer(t *testing.T) {
+	session, file := newControlledSession()
+	t.Cleanup(func() { close(file.waitRelease); session.close() })
+	slow := session.subscribe()
+	defer slow.Close()
+	fast := session.subscribe()
+	defer fast.Close()
+	// A single list command can emit hundreds of short PTY reads before
+	// a WebSocket sender gets scheduled. Verify both viewers see every byte.
+	var want strings.Builder
+	for i := 0; i < 256; i++ {
+		line := fmt.Sprintf("文件-%d\r\n", i)
+		if _, err := io.WriteString(file.writer, line); err != nil {
+			t.Fatal(err)
+		}
+		if got := readTerminalUntil(t, fast, line); got != line {
+			t.Fatalf("fast viewer got %q, want %q", got, line)
+		}
+		want.WriteString(line)
+	}
+	if got := readTerminalUntil(t, slow, "文件-255\r\n"); got != want.String() {
+		t.Fatal("burst was truncated or reordered")
+	}
+	if _, err := io.WriteString(file.writer, "$ "); err != nil {
+		t.Fatal(err)
+	}
+	readTerminalUntil(t, slow, "$ ")
+}
+
 func TestTerminalSlowSubscriberDoesNotBlockOutput(t *testing.T) {
 	session, file := newControlledSession()
 	t.Cleanup(func() { close(file.waitRelease); session.close() })
@@ -439,17 +464,18 @@ func TestTerminalSlowSubscriberDoesNotBlockOutput(t *testing.T) {
 	defer fast.Close()
 	for i := 0; i < 66; i++ {
 		chunk := fmt.Sprintf("output-%02d\n", i)
+		chunk += strings.Repeat("x", (16<<10)-len(chunk))
 		if _, err := io.WriteString(file.writer, chunk); err != nil {
 			t.Fatal(err)
 		}
 		readTerminalUntil(t, fast, chunk)
 	}
-	count := 0
-	for range slow.Output {
-		count++
+	retained := 0
+	for data := range slow.Output {
+		retained += len(data)
 	}
-	if count != 64 {
-		t.Fatalf("slow subscriber retained %d chunks", count)
+	if retained != 1<<20 {
+		t.Fatalf("slow subscriber retained %d bytes", retained)
 	}
 	fast.Close()
 	if session.summary()["closed"].(bool) {

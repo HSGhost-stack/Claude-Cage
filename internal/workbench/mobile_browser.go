@@ -32,6 +32,17 @@ func (surface phoneSurface) label() string {
 type phoneSurfaceState struct {
 	op      sync.Mutex
 	session *phoneSurfaceSession // guarded by op
+	resume  *desktopViewResume   // guarded by op, only while disconnected
+}
+
+// A reconnect retains no pixels, input, guest credentials or live display.
+// The original pairing, unlock period and visible window must all still match.
+type desktopViewResume struct {
+	app            phoneDesktopApp
+	agent, account string
+	peer           string
+	epoch          <-chan struct{}
+	view           phoneSurfaceInput
 }
 
 func (p *mobilePairing) surface(kind phoneSurface) *phoneSurfaceState {
@@ -82,6 +93,10 @@ func (p *mobilePairing) peerLocked() string {
 type phoneSurfaceSession struct {
 	releaseDisplay func()
 	id, token      string
+	peer           string
+	epoch          <-chan struct{}
+	lastView       *desktopViewResume
+	expectedWindow string
 	ctx            context.Context
 	cancel         context.CancelFunc
 	stopEpoch      func() bool
@@ -90,28 +105,34 @@ type phoneSurfaceSession struct {
 	readyUntil     time.Time
 	uploads        map[string]*mobileDesktopUpload
 	// app is the application window a desktop session shows (mobile_desktop_apps.go).
-	app phoneDesktopApp
+	app            phoneDesktopApp
+	agent, account string
+}
+
+func (b *phoneSurfaceSession) acceptsInput(id, peer string, epoch context.Context) bool {
+	return b != nil && b.ctx.Err() == nil && b.id == id && b.peer == peer && b.epoch == epoch.Done() && b.expectedWindow == ""
 }
 
 type phoneSurfaceInput struct {
-	After       string   `json:"after,omitempty"`
-	ReturnFrame bool     `json:"return_frame,omitempty"`
-	ID          string   `json:"id,omitempty"`
-	Profile     string   `json:"profile,omitempty"`
-	Width       int      `json:"width,omitempty"`
-	Height      int      `json:"height,omitempty"`
-	PixelRatio  float64  `json:"pixel_ratio,omitempty"`
-	Quality     string   `json:"quality,omitempty"`
-	URL         string   `json:"url,omitempty"`
-	Type        string   `json:"type,omitempty"`
-	X           *float64 `json:"x,omitempty"`
-	Y           *float64 `json:"y,omitempty"`
-	DX          *float64 `json:"dx,omitempty"`
-	DY          *float64 `json:"dy,omitempty"`
-	Document    string   `json:"document,omitempty"`
-	Focus       string   `json:"focus,omitempty"`
-	Text        string   `json:"text,omitempty"`
-	Key         string   `json:"key,omitempty"`
+	ExpectedWindow string   `json:"expected_window,omitempty"` // host to guest only
+	After          string   `json:"after,omitempty"`
+	ReturnFrame    bool     `json:"return_frame,omitempty"`
+	ID             string   `json:"id,omitempty"`
+	Profile        string   `json:"profile,omitempty"`
+	Width          int      `json:"width,omitempty"`
+	Height         int      `json:"height,omitempty"`
+	PixelRatio     float64  `json:"pixel_ratio,omitempty"`
+	Quality        string   `json:"quality,omitempty"`
+	URL            string   `json:"url,omitempty"`
+	Type           string   `json:"type,omitempty"`
+	X              *float64 `json:"x,omitempty"`
+	Y              *float64 `json:"y,omitempty"`
+	DX             *float64 `json:"dx,omitempty"`
+	DY             *float64 `json:"dy,omitempty"`
+	Document       string   `json:"document,omitempty"`
+	Focus          string   `json:"focus,omitempty"`
+	Text           string   `json:"text,omitempty"`
+	Key            string   `json:"key,omitempty"`
 	// App and Account: on a desktop open, the agent (and its account) whose
 	// desktop application the phone shows. The host sends the guest the
 	// application's instance in App and no Account.
@@ -212,6 +233,13 @@ func (s *Server) retirePhoneSurfaceState(state *phoneSurfaceState, surface phone
 		return
 	}
 	state.session = nil
+	if b.ctx.Err() != nil && b.lastView != nil {
+		select {
+		case <-b.lastView.epoch: // locked or logged out
+		default:
+			state.resume = b.lastView
+		}
+	}
 	b.stopEpoch()
 	b.cancel()
 	s.cleanupMobileDesktopUploads(b)
@@ -226,7 +254,10 @@ func (s *Server) retirePhoneSurfaceState(state *phoneSurfaceState, surface phone
 }
 
 func (s *Server) phoneSurfaceGuest(ctx context.Context, surface phoneSurface, token, op string, input phoneSurfaceInput) ([]byte, int, error) {
-	data, err := json.Marshal(input)
+	data, err := json.Marshal(struct {
+		phoneSurfaceInput
+		TrackWindow bool `json:"track_window,omitempty"`
+	}{input, surface == phoneDesktop && (op == "frame" || input.ReturnFrame)})
 	if err != nil {
 		return nil, 400, err
 	}
@@ -279,7 +310,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 	if r.Method == http.MethodPost && !readJSON(w, r, &input, 48<<10) {
 		return
 	}
-	if input.After != "" || input.Profile != "" || (op != "open" && input.ID != "") ||
+	if input.After != "" || input.Profile != "" || input.ExpectedWindow != "" || (op != "open" && input.ID != "") ||
 		(input.ReturnFrame && op != "action") {
 		http.Error(w, "图形会话请求无效", 400)
 		return
@@ -304,6 +335,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		return
 	}
 	var app phoneDesktopApp
+	agent, account := input.App, input.Account
 	if surface == phoneDesktop && op == "open" {
 		var status int
 		var message string
@@ -332,11 +364,36 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		return
 	}
 	b := state.session
-	if b != nil && (b.ctx.Err() != nil || op == "open" && (b.id != input.ID || b.app != app)) {
+	if b != nil && (b.ctx.Err() != nil || b.epoch != epoch.Done() || op == "open" && (b.id != input.ID || b.app != app || b.agent != agent || b.account != account || b.peer != profile)) {
 		s.retirePhoneSurfaceState(state, surface, b)
 		b = nil
 	}
-	if op != "open" && (b == nil || b.id != input.ID) {
+	var restore *desktopViewResume
+	if b == nil && state.resume != nil {
+		saved := state.resume
+		if saved.epoch != epoch.Done() || op == "open" {
+			state.resume = nil
+		} else if saved.peer == profile && saved.view.ID == input.ID {
+			switch op {
+			case "close":
+				state.resume = nil
+				jsonReply(w, map[string]string{"id": input.ID})
+				return
+			case "frame":
+				restore, state.resume = saved, nil
+				agent, account = saved.agent, saved.account
+				resolved, status, _ := s.resolvePhoneDesktopApp(agent, account)
+				if status != 0 || resolved.instance != saved.app.instance {
+					http.Error(w, "原桌面账号不可用，请重新打开", http.StatusGone)
+					return
+				}
+				app = resolved
+			}
+		}
+	}
+	missing := b == nil && op != "open" && restore == nil
+	wrongTarget := b != nil && (b.peer != profile || b.id != input.ID)
+	if missing || wrongTarget || op == "action" && !b.acceptsInput(input.ID, profile, epoch) {
 		http.Error(w, surface.label()+"会话已结束，请重新打开", 410)
 		return
 	}
@@ -359,9 +416,13 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		s.mu.Lock()
 		token := s.credentials.Token
 		s.mu.Unlock()
-		b = &phoneSurfaceSession{id: input.ID, token: token, ctx: sessionCtx, cancel: cancel, stopEpoch: context.AfterFunc(epoch, cancel), app: app}
+		b = &phoneSurfaceSession{id: input.ID, peer: profile, epoch: epoch.Done(), agent: agent, account: account, token: token, ctx: sessionCtx, cancel: cancel, stopEpoch: context.AfterFunc(epoch, cancel), app: app}
 		if surface == phoneDesktop {
 			b.readyUntil = time.Now().Add(90 * time.Second)
+			if restore != nil {
+				b.openInput = restore.view
+				b.expectedWindow = restore.view.ExpectedWindow
+			}
 		}
 		state.session = b
 		// Only Claude Desktop hides its windows while nobody views them.
@@ -395,6 +456,10 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 			return
 		}
 		reply, status, err := s.phoneSurfaceGuest(ctx, surface, b.token, "open", b.openInput)
+		if b.expectedWindow != "" && (status == http.StatusPreconditionFailed || status == http.StatusGone) {
+			s.desktopWindowGone(w, state, b)
+			return
+		}
 		if err == nil && status == http.StatusPreconditionFailed && b.app.instance != "" {
 			s.retirePhoneSurfaceState(state, surface, b)
 			phoneDesktopAppNotRunning(w, b.app)
@@ -415,6 +480,10 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 			return
 		}
 		b.startJob, b.openInput = "", phoneSurfaceInput{}
+	}
+	if b.expectedWindow != "" {
+		input.ExpectedWindow = b.expectedWindow
+		input.After = ""
 	}
 	out, status, err := s.phoneSurfaceGuest(ctx, surface, b.token, op, input)
 	homeUnavailable := defaultHome && err == nil && (status == http.StatusBadRequest || status == http.StatusForbidden)
@@ -492,6 +561,18 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		return
 	}
 	if err != nil || status != 200 {
+		if status == http.StatusGone && b.expectedWindow != "" {
+			s.desktopWindowGone(w, state, b)
+			return
+		}
+		if op == "frame" && status == http.StatusGone && b.lastView != nil {
+			// The viewer can also expire while the room stays connected. Use
+			// the normal next-frame poll for one guarded reattach.
+			s.retirePhoneSurfaceState(state, surface, b)
+			state.resume = b.lastView
+			http.Error(w, "正在等待 "+label+" 窗口", http.StatusTooEarly)
+			return
+		}
 		if op == "open" || status == 410 || status == 404 {
 			s.retirePhoneSurfaceState(state, surface, b)
 		}
@@ -567,37 +648,40 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 	defer interruptHTTPOnCancel(w, r.WithContext(ctx))()
 	if surface == phoneDesktop && (op == "frame" || (op == "action" && input.ReturnFrame)) {
 		var frame map[string]json.RawMessage
-		if json.Unmarshal(out, &frame) == nil {
-			changed := false
-			if string(frame["pixel_ratio_control"]) == "true" {
-				// Both this host and the guest understand pixel_ratio. Older hosts
-				// must keep receiving the original request shape from new clients.
-				frame["pixel_ratio_supported"] = json.RawMessage("true")
-				changed = true
-			}
-			if string(frame["action_frame_control"]) == "true" {
-				frame["action_frame"] = json.RawMessage("true")
-				changed = true
-			}
-			if string(frame["frame_tag_control"]) == "true" {
-				frame["frame_tag_supported"] = json.RawMessage("true")
-				changed = true
-			}
-			if string(frame["quality_control"]) == "true" {
-				frame["quality_supported"] = json.RawMessage("true")
-				changed = true
-			}
-			if b.app.instance == "" {
-				frame["photo_upload_supported"] = json.RawMessage("true")
-			} else if title, err := json.Marshal(b.app.title); err == nil {
-				// Photos go to Claude Desktop's file broker only.
-				frame["title"] = title
-			}
-			changed = true
-			if changed {
-				out, _ = json.Marshal(frame)
-			}
+		if json.Unmarshal(out, &frame) != nil || frame == nil {
+			http.Error(w, "主机返回的画面无效。", http.StatusBadGateway)
+			return
 		}
+		if b.expectedWindow != "" || len(frame["image"]) > 2 {
+			view := b.desktopViewFromFrame(frame)
+			if b.expectedWindow != "" && (view == nil || view.view.ExpectedWindow != b.expectedWindow) {
+				s.desktopWindowGone(w, state, b)
+				return
+			}
+			b.expectedWindow, b.lastView = "", view
+		}
+		delete(frame, "window_ref")
+		if string(frame["pixel_ratio_control"]) == "true" {
+			// Both this host and the guest understand pixel_ratio. Older hosts
+			// must keep receiving the original request shape from new clients.
+			frame["pixel_ratio_supported"] = json.RawMessage("true")
+		}
+		if string(frame["action_frame_control"]) == "true" {
+			frame["action_frame"] = json.RawMessage("true")
+		}
+		if string(frame["frame_tag_control"]) == "true" {
+			frame["frame_tag_supported"] = json.RawMessage("true")
+		}
+		if string(frame["quality_control"]) == "true" {
+			frame["quality_supported"] = json.RawMessage("true")
+		}
+		if b.app.instance == "" {
+			frame["photo_upload_supported"] = json.RawMessage("true")
+		} else if title, err := json.Marshal(b.app.title); err == nil {
+			// Photos go to Claude Desktop's file broker only.
+			frame["title"] = title
+		}
+		out, _ = json.Marshal(frame)
 	}
 	if (op == "frame" || input.ReturnFrame) && len(out) > 3<<20 {
 		http.Error(w, "客机画面超过传输大小限制，请重新读取", http.StatusBadGateway)
@@ -605,6 +689,27 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
+}
+
+func (s *Server) desktopWindowGone(w http.ResponseWriter, state *phoneSurfaceState, b *phoneSurfaceSession) {
+	s.retirePhoneSurfaceState(state, phoneDesktop, b)
+	http.Error(w, "找不到原来的 "+b.app.label()+" 窗口，请在电脑上确认后重新打开", http.StatusGone)
+}
+
+// Use only the viewport actually delivered, never fields from a user action.
+// Older guests omit window_ref and keep the manual reopen behavior.
+func (b *phoneSurfaceSession) desktopViewFromFrame(frame map[string]json.RawMessage) *desktopViewResume {
+	var view phoneSurfaceInput
+	if b.peer == "" || len(frame["image"]) <= 2 || frame["image"][0] != '"' ||
+		json.Unmarshal(frame["id"], &view.ID) != nil || view.ID != b.id ||
+		json.Unmarshal(frame["window_ref"], &view.ExpectedWindow) != nil || len(view.ExpectedWindow) != 64 ||
+		json.Unmarshal(frame["width"], &view.Width) != nil || json.Unmarshal(frame["height"], &view.Height) != nil ||
+		json.Unmarshal(frame["requested_pixel_ratio"], &view.PixelRatio) != nil || json.Unmarshal(frame["quality"], &view.Quality) != nil ||
+		!view.valid(phoneDesktop, "open") {
+		return nil
+	}
+	view.App = b.app.instance
+	return &desktopViewResume{app: b.app, agent: b.agent, account: b.account, peer: b.peer, epoch: b.epoch, view: view}
 }
 
 func desktopPreparing(status int) bool {

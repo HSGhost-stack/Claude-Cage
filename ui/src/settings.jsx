@@ -1,3 +1,4 @@
+import { EgressInterfaceRow } from "./egress-interface";
 import { DNSPreset, SettingsDNSCheck } from "./dns-preset";
 import { MobilePairSettings } from "./mobile-pair-settings";
 import { ArchivedSessions } from "./cli-sessions";
@@ -118,6 +119,7 @@ const sectionGroups = [
   ],
 ];
 export function SettingsPanel({
+  browsers,
   sessionModel, desktopPages, builtinDesktop,
   current,
   status,
@@ -142,18 +144,24 @@ export function SettingsPanel({
     [staticDraftOffer, setStaticDraftOffer] = useState(false),
     [jobId, setJobId] = useState(""),
     [submitting, setSubmitting] = useState(false);
+  useEffect(() => {
+    if (section === "keyboard") browsers?.checkChrome();
+  }, [section, browsers?.checkChrome]);
   const localMacVM = Boolean(status.local_vm_storage) && !isRemoteClient() && getClientContext().server_platform === "darwin";
-  const changed =
-    JSON.stringify({
-      ...draft,
+  const settingsSnapshot = (value) => {
+    const copy = {
+      ...value,
       browser_home_url: undefined,
-      exit_policy: canonicalExitPolicy(draft.exit_policy),
-    }) !==
-    JSON.stringify({
-      ...current,
-      browser_home_url: undefined,
-      exit_policy: canonicalExitPolicy(current.exit_policy),
-    });
+      browser_engine: undefined,
+      exit_policy: canonicalExitPolicy(value.exit_policy),
+    };
+    if (!copy.egress_interface) delete copy.egress_interface;
+    if (!copy.location_ipinfo_fallback) delete copy.location_ipinfo_fallback;
+    if (!copy.location_ip2location_fallback) delete copy.location_ip2location_fallback;
+    if (!copy.auto_dismiss_host_terminals) delete copy.auto_dismiss_host_terminals;
+    return JSON.stringify(copy);
+  };
+  const changed = settingsSnapshot(draft) !== settingsSnapshot(current);
   const environmentChanged = [
     "dns_url",
     "dns_fallback_urls",
@@ -178,7 +186,10 @@ export function SettingsPanel({
   // Project folders of the other guest systems are always read directly.
   const update = (key, value) => {
     setDraft((p) => ({ ...p, [key]: value }));
-    if (["dns_url", "dns_fallback_urls", "dns_public_fallback"].includes(key)) setProbe(null);
+    if (["dns_url", "dns_fallback_urls", "dns_public_fallback", "egress_interface", "location_ipinfo_fallback", "location_ip2location_fallback"].includes(key)) {
+      setProbe(null);
+      setProbeFailed(false);
+    }
     setError("");
   };
   const close = async () => {
@@ -218,7 +229,7 @@ export function SettingsPanel({
     try {
       const result = await api("/settings/probe", draft);
       setProbe(result);
-      if (draft.auto_timezone)
+      if (draft.auto_timezone && result.timezone)
         setDraft((previous) => ({ ...previous, timezone: result.timezone }));
       if (draft.auto_language && result.suggested_locale)
         setDraft((previous) => ({
@@ -260,6 +271,7 @@ export function SettingsPanel({
     try {
       const payload = { ...draft };
       delete payload.browser_home_url;
+      delete payload.browser_engine;
       if (saveStaticDraft) payload.save_static_draft = true;
       const result = await api("/settings", payload);
       setJobId(result.id);
@@ -283,7 +295,8 @@ export function SettingsPanel({
   useEffect(() => {
     contentRef.current?.scrollTo(0, 0);
   }, [section]);
-  const currentLoc = probe || status.location;
+  const sameInterface = (draft.egress_interface || "") === (current.egress_interface || "");
+  const currentLoc = probe || (sameInterface ? status.location : null);
   const closeRef = useRef(close);
   closeRef.current = close;
   useEffect(() => {
@@ -348,7 +361,7 @@ export function SettingsPanel({
             ? <section className="section-title"><h3>{tr("电脑操作确认")}</h3><p>{tr("请在这台电脑本机的 Cage 窗口中修改确认设置。")}</p></section>
             : <><HostApprovalSettings /><HostCapabilitySettings /><HostSearchSettings /></>)}
           {section === "about" && <AboutSettings />}
-          {section === "archived-sessions" && <ArchivedSessions agents={sessionModel?.agents} ready={status.ready && !busy} />}
+          {section === "archived-sessions" && <ArchivedSessions agents={sessionModel?.agents} accountLabel={sessionModel?.accountLabel} ready={status.ready && !busy} />}
           {section === "vault" && <PasswordVaultSettings onConfirm={onConfirm} onDirty={setAccountDirty} />}
           {section === "plugin-secrets" && <PluginSecretSettings onConfirm={onConfirm} />}
           {section === "account" && <AccountSettings busy={busy} onDirty={setAccountDirty} onConfirm={onConfirm} />}
@@ -373,6 +386,11 @@ export function SettingsPanel({
                   }}
                 />
                 <div className="settings-card settings-exit-card">
+                  <EgressInterfaceRow
+                    value={draft.egress_interface}
+                    onChange={(next) => update("egress_interface", next)}
+                    disabled={busy}
+                  />
                   <div className="settings-row">
                     <div className="settings-row-copy">
                       <strong>
@@ -384,6 +402,7 @@ export function SettingsPanel({
                         {currentLoc ? (
                           <>
                             <code>{currentLoc.ip}</code>
+                            {currentLoc.source && <span>{currentLoc.source}</span>}
                             {currentLoc.timezone && <span>{currentLoc.timezone}</span>}
                             {currentLoc.checked_at && (
                               <span>
@@ -432,10 +451,10 @@ export function SettingsPanel({
                             </span>
                           </>
                         ) : (
-                          <>
+                          <span className="settings-exit-probe-idle">
                             <Globe2 size={14} />
                             <span>{tr("验证出口")}</span>
-                          </>
+                          </span>
                         )}
                       </button>
                     </div>
@@ -480,7 +499,7 @@ export function SettingsPanel({
                       />
                     </label>
                     <DNSPreset fallback draft={draft} update={update} disabled={busy} />
-                    <SettingsDNSCheck key={JSON.stringify([draft.dns_url, draft.dns_fallback_urls, draft.dns_public_fallback, draft.dns_bootstrap_urls, current.proxy_revision])}
+                    <SettingsDNSCheck key={JSON.stringify([draft.dns_url, draft.dns_fallback_urls, draft.dns_public_fallback, draft.dns_bootstrap_urls, draft.egress_interface, current.proxy_revision])}
                         draft={draft} disabled={busy} />
                     <label>
                       {tr("节点域名解析（每行一个数字 IP 的 DoH，留空使用默认）")}
@@ -504,7 +523,7 @@ export function SettingsPanel({
                           onChange={(e) => update("dns_public_fallback", e.target.checked)}
                         />
                       </label>
-                      <label className="settings-row settings-switch-row" title={tr("默认关闭。仅当所选代理出口会中断 curl 的 TLS 1.3 握手、导致安装或工具下载失败时开启；不影响正常浏览与对话连接。")}>
+                      <label className="settings-row settings-switch-row" title={tr("默认关闭。仅当所选代理中断 curl 的 TLS 1.3 握手，导致安装或工具下载失败时开启。不影响 APT 下载、浏览或对话。")}>
                         <span className="settings-row-copy">
                           <strong>{tr("安装与工具下载兼容模式（限制 curl 最高使用 TLS 1.2）")}</strong>
                         </span>
@@ -528,13 +547,25 @@ export function SettingsPanel({
                       </label>
                       <label className="settings-row settings-switch-row" title={tr("默认关闭。开启后，仅当默认的五家位置服务都失败时，经所选节点把已测得的出口 IP 发给 ipinfo.io 查询国家或地区；其结果只用于国家级判断，不用于绑定或核对州、省和城市。")}>
                         <span className="settings-row-copy">
-                          <strong>{tr("出口位置查询备用服务 ipinfo.io")}</strong>
+                          <strong>{tr("出口位置查询备用服务 {0}", "ipinfo.io")}</strong>
                         </span>
                         <input
                           role="switch"
                           type="checkbox"
                           checked={Boolean(draft.location_ipinfo_fallback)}
                           onChange={(e) => update("location_ipinfo_fallback", e.target.checked)}
+                        />
+                      </label>
+                      <label className="settings-row settings-switch-row">
+                        <span className="settings-row-copy">
+                          <strong>{tr("出口位置查询备用服务 {0}", "IP2Location.io")}</strong>
+                          <small>{tr("其他查询都失败后，通过所选代理发送出口 IP。仅核对国家或地区，保留当前时区。")}</small>
+                        </span>
+                        <input
+                          role="switch"
+                          type="checkbox"
+                          checked={Boolean(draft.location_ip2location_fallback)}
+                          onChange={(e) => update("location_ip2location_fallback", e.target.checked)}
                         />
                       </label>
                     </div>
@@ -723,6 +754,7 @@ export function SettingsPanel({
                 </div>
                 <div className="settings-card">
                   <LanguageSettings row />
+                  {browsers?.settings}
                   <div className="settings-row">
                     <div className="settings-row-copy">
                       <strong>{tr("时间显示格式")}</strong>
@@ -770,6 +802,14 @@ export function SettingsPanel({
                     </span>
                     <input type="checkbox" role="switch" checked={Boolean(draft.transfer_allow_unclean)}
                       onChange={(event) => update("transfer_allow_unclean", event.target.checked)} />
+                  </label>
+                  <label className="settings-row settings-switch-row">
+                    <span className="settings-row-copy">
+                      <strong>{tr("本机启动的 Claude 正常退出后关闭标签")}</strong>
+                      <small>{tr("默认关闭。停止、断开连接或锁定时保留已结束的标签。")}</small>
+                    </span>
+                    <input type="checkbox" role="switch" checked={Boolean(draft.auto_dismiss_host_terminals)}
+                      onChange={(event) => update("auto_dismiss_host_terminals", event.target.checked)} />
                   </label>
                 </div>
                 <h4>{tr("键盘习惯")}</h4>

@@ -14,11 +14,17 @@
 
 ## 服务器前提
 
+自动部署预检会在 SSH 会话的 `PATH` 之外搜索 `/usr/sbin` 和 `/sbin`，无需为 `iptables` 创建符号链接。私有引擎通过 `/run/user/<UID>/bus` 使用 D-Bus 创建容器的资源控制组。即使 `systemctl --user show-environment` 成功，也需要确认此套接字可用。Debian 和 Ubuntu 的安装与检查步骤见[准备服务器](../../docs/guide/cloud.md#准备服务器)。
+
 当前构建支持 Linux x86_64（amd64）及 aarch64（arm64）服务器，要求 cgroup v2、systemd 用户服务及 rootless Docker 29.9.1。服务器无需 KVM。运行用户须有可用的多 UID/GID 用户命名空间、至少 65,536 个 subordinate UID/GID，以及可访问的 `/dev/fuse`、`/dev/net/tun`。`newuidmap`、`newgidmap` 可通过发行版的 setuid 或文件 capability 实现映射。
 
 宿主需提供 OpenSSH、curl、tar、sha256sum、iproute2 与 iptables；Cage 服务端不依赖 GTK 或 WebKit。部署预检要求 `user@<UID>.service` 委派 `cpu`、`memory`、`pids`（读不到用户管理器 cgroup 时不判定），实际运行还会检查父层资源上限。缺少前提时应修复服务器配置，不能通过 `--privileged`、宿主网络、宿主 PID、Docker socket 挂载或整个宿主 cgroup 的可写绑定启动工作环境。
 
 Ubuntu 24.04 等系统的 [AppArmor 策略](https://documentation.ubuntu.com/security/security-features/privilege-restriction/apparmor/) 可能限制非特权用户命名空间。如果私有引擎的用户服务日志中 RootlessKit 报 `permission denied` 并提示 `apparmor_restrict_unprivileged_userns`，请管理员为实际安装路径的 RootlessKit 配置 `userns` 权限。自动部署使用配置目录下的 `cloud-host/engine/tools/rootlesskit`；其他路径已有的 AppArmor 规则不会自动覆盖它。
+
+如果容器已经运行，但启动时出现“容器文件共享连接失败”，可直接重试启动。Cage 会先核对容器隔离与资源限制，再恢复共享。再次点击启动会请求恢复联网，检查通过后才会放行。启动期间点击暂停，外网会保持关闭。若仍然失败，请管理员检查服务器的 `/dev/fuse`、配置目录下的 `state/container/environment/network.log` 和同一时刻的 AppArmor 拒绝记录。单凭 `EOF` 无法判断拒绝原因。
+
+服务器启用 AppArmor、安装了 `/etc/apparmor.d/fusermount3`，且没有相应的 `disable` 或 `force-complain` 标记时，下载目录和服务器项目使用容器内的 `mount.fuse3` 挂载。文件共享进程以普通用户运行，挂载保留 `nodev,nosuid` 限制。Cage 不修改服务器的 AppArmor 规则。
 
 每个用户的数据根默认为 `~/.claude-cage`。容器引擎的数据固定在 `~/.claude-cage/container-engine/data`，与版本号和可执行文件目录分开。显式使用其他 `CLAUDE_CAGE_CONFIG` 时，须同步修改两个用户服务中的绝对配置路径和引擎数据根；后续升级继续使用同一组路径。
 
@@ -77,7 +83,7 @@ Linux ARM64（aarch64）服务器可在本机原生构建：后端改用 `GOARCH
 
 通过 `Dockerfile.guest` 构建基础层，再创建独立的镜像构建容器。构建容器不挂载项目、个人主目录、代理配置或账户；安装下载使用单独的构建网络。默认 Debian 镜像已经固定 digest，APT 继续验证发行版签名。若部署网络需要镜像站，只调整构建阶段的 Debian 软件源，保留签名验证；基础层和完整镜像提交前均恢复 `deb.debian.org` 官方源，以符合运行环境的维护下载来源限制。
 
-基础层在批量安装前使用共同的 `internal/cage/apt-bootstrap.sh` 检查 APT；Debian 13 低于 3.0.4 时先通过官方安全源升级，升级下载禁用重试。`build-guest.sh` 将该脚本与 Dockerfile 复制到本次构建的临时上下文，部署工具包包含同一份脚本。升级失败会保留构建证据并停止后续安装。
+基础层在批量安装前使用共用的 `internal/cage/apt-bootstrap.sh` 检查 APT。Debian 13 的 APT 低于 3.0.4 时先通过官方安全源升级，期间禁用旧版 APT 的内置重试。只有升级包下载因连接提前断开或超时而失败时，脚本才会用新的 APT 进程继续下载，最多重试两次。升级包摘要校验失败时立即停止。`build-guest.sh` 将该脚本与 Dockerfile 复制到本次构建的临时上下文，部署工具包包含同一份脚本。升级失败会保留构建证据并停止后续安装。
 
 使用[完整镜像构建脚本](build-guest.sh)建立本次构建独占的父 slice、网络和容器。脚本检查实际 rootless 引擎和父层上限，再执行共同安装脚本；命名带唯一后缀，避免覆盖已有环境。
 

@@ -1,6 +1,40 @@
 package workbench
 
-import "testing"
+import (
+	"os"
+	"slices"
+	"testing"
+)
+
+func TestMobileAppAccountsSnapshot(t *testing.T) {
+	s := newAppAccountsFixture(t, false).s
+	installTestDesktopAppPlugin(t, s, "codex-app", "codex", "Codex")
+	const work = "aaaaaaaaaaaaaaaaaaaaaaaa"
+	if err := s.changeAppAccounts("example", func(list *appAccountList) error {
+		list.PreferredDesktop = work
+		list.Accounts = []appAccountRecord{
+			{ID: work, Label: "Work", Enabled: true},
+			{ID: "bbbbbbbbbbbbbbbbbbbbbbbb", Source: appDefaultID, Enabled: true},
+			{ID: "cccccccccccccccccccccccc", Enabled: false},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	apps := s.mobileApps()
+	i := slices.IndexFunc(apps, func(a mobileApp) bool { return a.ID == "example" })
+	if i < 0 || apps[i].PreferredDesktop != work || !slices.Equal(apps[i].Accounts, []conversationAccount{{ID: work, Title: "Work"}}) {
+		t.Fatalf("unexpected account snapshot: %+v", apps)
+	}
+	if err := os.WriteFile(s.appAccountsPath("example"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	apps = s.mobileApps()
+	if slices.ContainsFunc(apps, func(a mobileApp) bool { return a.ID == "example" }) ||
+		!slices.ContainsFunc(apps, func(a mobileApp) bool { return a.ID == "codex" }) {
+		t.Fatalf("failed account read must only hide the affected app: %+v", apps)
+	}
+}
 
 // With no agent plugin installed the phone lists Claude Desktop alone; the
 // built-in Codex and Antigravity declarations name desktop programs that are

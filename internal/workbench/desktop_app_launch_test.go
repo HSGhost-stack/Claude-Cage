@@ -164,3 +164,78 @@ func TestAppAccountLaunchArgsUpdateAndTarget(t *testing.T) {
 		t.Fatalf("merged args = %v", merged)
 	}
 }
+
+func TestPreferredDesktopDoesNotMoveLaunchArgs(t *testing.T) {
+	f := newAppAccountsFixture(t, false)
+	p, _ := f.s.pluginApp("example")
+	id := f.post(t, `{"app":"example","action":"add"}`, 200)["id"].(string)
+	arg := "--remote-debugging-port=0"
+	f.post(t, `{"app":"example","action":"default_launch_args","launch_args":["`+arg+`"]}`, 200)
+	f.post(t, `{"app":"example","action":"update","id":"`+id+`","launch_args":["--disable-gpu"]}`, 200)
+	prefer := `{"app":"example","action":"prefer_desktop","id":"` + id + `"}`
+	f.post(t, prefer, 200)
+	list, err := f.s.loadAppAccounts("example")
+	if err != nil || list.PreferredDesktop != id || f.list(t)["example"].PreferredDesktop != id {
+		t.Fatalf("preferred desktop not persisted: %+v, %v", list, err)
+	}
+	explicit, err := f.s.appAccountDesktopTarget(p, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args := f.s.effectiveDesktopAppArgs(explicit); slices.Contains(args, arg) || !slices.Contains(args, "--disable-gpu") {
+		t.Fatalf("independent args: %v", args)
+	}
+	if args := f.s.effectiveDesktopAppArgs(*p.desktop); !slices.Contains(args, arg) || slices.Contains(args, "--disable-gpu") {
+		t.Fatalf("original args: %v", args)
+	}
+	f.post(t, `{"app":"example","action":"prefer_desktop","id":""}`, 200)
+	if f.list(t)["example"].PreferredDesktop != "" {
+		t.Fatal("failed to reset")
+	}
+	f.post(t, prefer, 200)
+	f.post(t, `{"app":"example","action":"update","id":"`+id+`","enabled":false}`, 200)
+	f.post(t, prefer, 400)
+	if f.list(t)["example"].PreferredDesktop != "" {
+		t.Fatal("disabled account still preferred")
+	}
+	f.post(t, `{"app":"example","action":"update","id":"`+id+`","enabled":true}`, 200)
+	f.post(t, prefer, 200)
+	if err := f.s.forgetAppAccount(p, id); err != nil {
+		t.Fatal(err)
+	}
+	if f.list(t)["example"].PreferredDesktop != "" {
+		t.Fatal("deleted account still preferred")
+	}
+	f.post(t, `{"app":"example","action":"default_launch_args","launch_args":["--remote-debugging-address=0.0.0.0"]}`, 400)
+	f.post(t, `{"app":"example","action":"default_launch_args","launch_args":[]}`, 200)
+	if args := f.s.effectiveDesktopAppArgs(*p.desktop); slices.Contains(args, arg) {
+		t.Fatalf("failed to clear: %v", args)
+	}
+}
+
+func TestJoinedDefaultWindowLaunchArgs(t *testing.T) {
+	f := newAppAccountsFixture(t, false)
+	f.answer(t, map[string]any{appDefaultID: map[string]any{
+		"identity": map[string]any{"logged_in": true, "email": "me@example.com"},
+	}})
+	f.post(t, `{"app":"example","action":"refresh"}`, 200)
+	f.post(t, `{"app":"example","action":"join","identity":"me@example.com"}`, 200)
+	id := f.list(t)["example"].Accounts[0].ID
+	f.post(t, `{"app":"example","action":"update","id":"`+id+`","launch_args":["--remote-debugging-port=0"]}`, 200)
+	if _, err := f.s.setDesktopAppLaunchArgs("example-app/example", []string{"--disable-gpu"}); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := f.s.pluginApp("example")
+	target, err := f.s.appAccountDesktopTarget(p, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := f.s.effectiveDesktopAppArgs(target)
+	if target.account != nil || len(args) < 2 || !slices.Equal(args[len(args)-2:], []string{"--disable-gpu", "--remote-debugging-port=0"}) {
+		t.Fatalf("joined default window: %v", args)
+	}
+	f.post(t, `{"app":"example","action":"update","id":"`+id+`","launch_args":[]}`, 200)
+	if args := f.s.effectiveDesktopAppArgs(target); slices.Contains(args, "--remote-debugging-port=0") || !slices.Contains(args, "--disable-gpu") {
+		t.Fatalf("clearing default changed shared flags: %v", args)
+	}
+}

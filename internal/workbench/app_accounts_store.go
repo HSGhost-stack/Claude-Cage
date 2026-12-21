@@ -75,12 +75,15 @@ type appAccountRecord struct {
 }
 
 type appAccountList struct {
-	Version    int                  `json:"version"`
-	LastNumber uint32               `json:"last_number"`
-	Accounts   []appAccountRecord   `json:"accounts"`
-	Scheduling appAccountScheduling `json:"scheduling"`
-	LastPick   string               `json:"last_pick,omitempty"`
-	LastSwitch *appAccountSwitch    `json:"last_switch,omitempty"`
+	// The preferred window is a shortcut, independent of CLI scheduling and home ownership.
+	PreferredDesktop  string               `json:"preferred_desktop,omitempty"`
+	DefaultLaunchArgs []string             `json:"default_launch_args,omitempty"`
+	Version           int                  `json:"version"`
+	LastNumber        uint32               `json:"last_number"`
+	Accounts          []appAccountRecord   `json:"accounts"`
+	Scheduling        appAccountScheduling `json:"scheduling"`
+	LastPick          string               `json:"last_pick,omitempty"`
+	LastSwitch        *appAccountSwitch    `json:"last_switch,omitempty"`
 
 	extra map[string]json.RawMessage
 	// newer is a file written by a later version: shown, never saved.
@@ -236,7 +239,16 @@ func (s *Server) loadAppAccounts(app string) (appAccountList, error) {
 	if list.Scheduling.SwitchPolicy == "" {
 		list.Scheduling.SwitchPolicy = "ask"
 	}
+	list.checkPreferredDesktop()
 	return list, nil
+}
+
+func (l *appAccountList) checkPreferredDesktop() {
+	if l.PreferredDesktop != "" {
+		if a := l.find(l.PreferredDesktop); a == nil || !a.Enabled || a.isDefault() {
+			l.PreferredDesktop = ""
+		}
+	}
 }
 
 // saveAppAccounts gives new accounts their numbers and command names and
@@ -245,6 +257,7 @@ func (s *Server) saveAppAccounts(app string, list appAccountList) error {
 	if list.newer {
 		return errAppAccountsNewer
 	}
+	list.checkPreferredDesktop()
 	numbers := make([]uint32, len(list.Accounts))
 	for i, a := range list.Accounts {
 		numbers[i] = a.Number

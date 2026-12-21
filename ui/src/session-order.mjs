@@ -1,3 +1,4 @@
+import { isAgentTab } from "./agents.mjs";
 import { desktopOwner } from "./native-session-adapter.mjs";
 
 export const sessionKey = tab => tab.cli_session_id ? `session:${tab.cli_session_id}` : tab.id;
@@ -6,9 +7,67 @@ export const sessionKey = tab => tab.cli_session_id ? `session:${tab.cli_session
 export const TERMINAL_LIMIT = 12;
 export const liveTerminalCount = tabs => tabs.filter(tab => tab.kind === "terminal" && !tab.closed).length;
 
-export function unassignedTerminalTabs(tabs, projects, projectGroups = []) {
-  const folders = new Set(projects.flatMap(path => projectGroups.find(group => group.workspace === path)?.folders || [path]));
-  return tabs.filter(tab => tab.kind === "terminal" && !folders.has(tab.workspace));
+// Listed terminal tabs only; history rows and background logins are not terminals.
+const terminalTabs = tabs => tabs.filter(tab => tab.kind === "terminal" && tab.sessionId && !tab.historySession && !tab.background_login);
+
+// Counts from GET /api/terminals fields. Older hosts omit host_input, which
+// then counts as not controlled from a host terminal.
+export function terminalCounts(tabs) {
+  const counts = { running: 0, agents: 0, hostControlled: 0, ended: 0 };
+  for (const tab of terminalTabs(tabs)) {
+    if (tab.closed) { counts.ended++; continue; }
+    counts.running++;
+    if (isAgentTab(tab) || (tab.claude_running ?? (tab.terminalKind === "claude"))) counts.agents++;
+    if (tab.host_input) counts.hostControlled++;
+  }
+  return counts;
+}
+
+// The host identifies a session by ID and generation; a login tab is replaced
+// by its Claude terminal under the same ID.
+const target = tab => ({ id: tab.sessionId, generation: Number(tab.generation) || 0 });
+
+// Keep only logins still awaiting a replacement. A failed or explicitly
+// stopped login is an ordinary ended tab.
+export const endedTerminalTargets = tabs =>
+  terminalTabs(tabs).filter(tab => tab.closed && !tab.login_pending && Number(tab.generation) > 0).map(target);
+
+// Stopping needs the exact generation; a tab without one is left alone.
+export const runningTerminalTargets = tabs =>
+  terminalTabs(tabs).filter(tab => !tab.closed && Number(tab.generation) > 0).map(target);
+
+// A newer generation may already be displayed when a bulk response arrives.
+export function terminalResultMatches(targets, ids) {
+  const successful = new Set(ids);
+  const generations = new Map(targets.filter(({ id }) => successful.has(id)).map(({ id, generation }) => [id, generation]));
+  return tab => tab.kind === "terminal" && generations.get(tab.sessionId) === Number(tab.generation);
+}
+
+// Walk each source once in its original order. A folder can belong to more
+// than one project, but each project must receive a given row only once.
+export function groupProjectSessions(projects, groups, tabs, sessions) {
+  const groupsByPath = new Map(groups.map(group => [group.workspace, group]));
+  const byProject = new Map(), byFolder = new Map(), otherTerminals = [];
+  for (const path of projects) {
+    const folders = groupsByPath.get(path)?.folders || [path];
+    const project = { folders, tabs: [], sessions: [] };
+    byProject.set(path, project);
+    for (const folder of new Set(folders)) {
+      if (!byFolder.has(folder)) byFolder.set(folder, []);
+      byFolder.get(folder).push(project);
+    }
+  }
+  for (const session of sessions) {
+    const owners = byFolder.get(session.workspace);
+    if (owners) for (const project of owners) project.sessions.push(session);
+  }
+  for (const tab of tabs) {
+    if (tab.kind !== "terminal") continue;
+    const owners = byFolder.get(tab.workspace);
+    if (!owners) otherTerminals.push(tab);
+    else for (const project of owners) project.tabs.push(tab);
+  }
+  return { byProject, otherTerminals };
 }
 
 export const SESSION_PREVIEW_LIMIT = 5;
@@ -41,6 +100,7 @@ export function projectSessionRows(tabs, sessions, saved, manualOrder, baseline)
     return { ...tab, accountNumber: session?.account_id ? session.accountNumber : tab.accountNumber,
       sessionActive: Boolean(session?.active),
       sessionPaused: Boolean(session?.paused),
+      sessionWorktree: session?.worktree || tab.worktree || "",
       sessionRunningElsewhere: Boolean(tab.historySession && session?.running && !session.paused),
       desktopLabel: session?.desktopLabel,
       sessionDesktopOwner: Boolean(tab.historySession && session?.running && desktopOwner(session)),

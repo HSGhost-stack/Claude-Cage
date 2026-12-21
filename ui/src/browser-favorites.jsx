@@ -30,7 +30,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
   const toggle = useRef();
   const savingRef = useRef(false);
   const state = useRef();
-  const favorite = data?.items.find((item) => item.url === current?.url);
+  const favorite = data?.items?.find((item) => item.url === current?.url);
   let canSave = false;
   try {
     const url = new URL(current?.url);
@@ -260,6 +260,9 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                     </option>
                   ))}
                 </InlineSelect>
+                {!current && <button disabled={!data || saving} onClick={() => setEditor({
+                  kind: "item", title: "", url: "", folder_id: selectedFolder?.id || "",
+                })}>{tr("添加收藏")}</button>}
                 {selectedFolder && (
                   <>
                     <button
@@ -303,7 +306,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                     <span>
                       {query
                         ? tr("试试其他名称或网址。")
-                        : tr("点击地址栏旁的星标，保存常用网页。")}
+                        : current ? tr("点击地址栏旁的星标，保存常用网页。") : tr("添加收藏")}
                     </span>
                   </div>
                 )}

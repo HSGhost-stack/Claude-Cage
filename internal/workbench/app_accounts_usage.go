@@ -331,6 +331,16 @@ func (s *Server) refreshRunningAppAccounts(ctx context.Context, p pluginApp, uni
 
 // activeDesktopUnits are the desktop units running in the environment.
 func (s *Server) activeDesktopUnits(ctx context.Context) (map[string]bool, error) {
+	return s.desktopUnitsInStates(ctx, "active")
+}
+
+// A request can time out while its service is starting or stopping. These
+// windows still own their profile and egress until systemd finishes.
+func (s *Server) busyDesktopUnits(ctx context.Context) (map[string]bool, error) {
+	return s.desktopUnitsInStates(ctx, "active,activating,reloading,deactivating")
+}
+
+func (s *Server) desktopUnitsInStates(ctx context.Context, states string) (map[string]bool, error) {
 	if s.appAccounts.units != nil {
 		return s.appAccounts.units(ctx)
 	}
@@ -339,7 +349,8 @@ func (s *Server) activeDesktopUnits(ctx context.Context) (map[string]bool, error
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	out, err := s.guestQuick(ctx, "systemctl list-units --state=active --plain --no-legend 'desktop-*.service' 2>/dev/null | cut -d' ' -f1")
+	// Do not hide a failed service query behind a successful cut.
+	out, err := s.guestQuick(ctx, "units=$(systemctl list-units --state="+states+" --plain --no-legend 'desktop-*.service') && printf '%s\n' \"$units\" | cut -d' ' -f1")
 	if err != nil {
 		return nil, err
 	}

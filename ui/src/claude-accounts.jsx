@@ -10,9 +10,13 @@ import { AccountCommand, AccountConfigChips, AccountConfigToggle, AccountDeleteB
   AccountNameForm as SharedNameForm, accountNumber, useNodeName } from "./account-card";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
+import { AccountPrivacyToggle, accountCaption, useAccountPrivacy } from "./account-privacy";
+import { accountRedactor, showText } from "./account-privacy-state.mjs";
+import { isWindowVisible, subscribeWindowVisibility, useWindowVisibility } from "./window-visibility";
 
 // Ordinary reads never start an upstream usage query.
 export function useClaudeAccounts() {
+  const hideNames = useAccountPrivacy();
   const [registry, setRegistry] = useState(null);
   const [error, setError] = useState("");
   const generation = useRef(0);
@@ -40,7 +44,7 @@ export function useClaudeAccounts() {
     }
   }, []);
   useEffect(() => { load(); return () => { generation.current++; }; }, [load]);
-  return { accounts: registry?.accounts ?? null, detected: registry?.detected,
+  return { hideNames, accounts: registry?.accounts ?? null, detected: registry?.detected,
     detectionStatus: registry?.detection_status, detectionError: registry?.detection_error,
     usageRunning: registry?.usage_panel_running, usageUnavailable: registry?.usage_unavailable_reason,
     scheduling: registry?.scheduling || {mode:"balanced",switch_policy:"ask"}, loginNotice: registry?.login_notice, unknownFields: registry?.unknown_fields, error, load };
@@ -84,7 +88,7 @@ function QuotaClock({ accounts, children }) {
     let timer;
     const update = () => {
       clearTimeout(timer);
-      if (document.hidden) return;
+      if (!isWindowVisible()) return;
       const millis = Date.now();
       const seconds = Math.floor(millis / 1000);
       setNow(seconds);
@@ -106,8 +110,8 @@ function QuotaClock({ accounts, children }) {
       if (Number.isFinite(delay)) timer = setTimeout(update, delay * 1000 - millis % 1000);
     };
     update();
-    document.addEventListener("visibilitychange", update);
-    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", update); };
+    const unsubscribe = subscribeWindowVisibility(update);
+    return () => { clearTimeout(timer); unsubscribe(); };
   }, [accounts]);
   return <QuotaTime.Provider value={now}>{children}</QuotaTime.Provider>;
 }
@@ -230,18 +234,20 @@ function UsageRefreshControl({ profile, usage, disabled }) {
 
 function DetectedProfile({ profile, usageEnvironment, busy, join, perform, change }) {
   const tr = useTranslation();
+  const hideNames = useAccountPrivacy();
+  const caption = hideNames ? tr("普通终端账号") : profile.email;
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
-  return <article className="claude-profile claude-detected" aria-label={profile.email}>
+  return <article className="claude-profile claude-detected" aria-label={caption}>
     <div className="claude-profile-heading">
       <span className="claude-profile-avatar" aria-hidden="true"><img src={crabIcon} alt="" /></span>
       <div className="claude-profile-identity">
         <div className="claude-profile-name">
-          <h4 title={profile.email}>{profile.email}</h4>
+          <h4 title={caption}>{caption}</h4>
           {profile.plan && <span className="claude-profile-plan">{profile.plan}</span>}
         </div>
         <div className="claude-profile-meta">
           <span className="claude-profile-status">{tr("普通终端 · 已发现，未加入")}</span>
-          {profile.organization && <span className="claude-profile-email" title={profile.organization}>{profile.organization}</span>}
+          {!hideNames && profile.organization && <span className="claude-profile-email" title={profile.organization}>{profile.organization}</span>}
         </div>
       </div>
     </div>
@@ -266,29 +272,24 @@ const noticeTexts = (tr) => ({
   mcp_kept: [tr("已保留此账号的 MCP 服务器"), tr("共享的 MCP 服务器在没有删除记录的情况下消失，已保留此账号中的副本。")],
 });
 
-function ProfileNotices({ notices }) {
+// Item, paths and unrecognized messages come from the guest; `redact` masks
+// account names in them while names are hidden.
+function ProfileNotices({ notices, redact = showText }) {
   const tr = useTranslation();
   if (!notices?.length) return null;
   const texts = noticeTexts(tr);
   return notices.map((notice) => {
-    const [title, advice] = texts[notice.kind] || [tr("账号配置提示"), notice.message];
+    const [title, advice] = texts[notice.kind] || [tr("账号配置提示"), redact(notice.message)];
     return <p className="field-help claude-profile-notice" role="status" key={notice.id}
       title={notice.since ? timeLabel(notice.since) : undefined}>
-      <strong>{title}</strong>{notice.item && <>{" · "}<code>{notice.item}</code></>}
-      {notice.local && <><br />{tr("此账号：")}<code>{notice.local}</code></>}
-      {notice.shared && <><br />{tr("共享位置：")}<code>{notice.shared}</code></>}
-      {(advice || notice.message) && <><br />{advice || notice.message}</>}
+      <strong>{title}</strong>{notice.item && <>{" · "}<code>{redact(notice.item)}</code></>}
+      {notice.local && <><br />{tr("此账号：")}<code>{redact(notice.local)}</code></>}
+      {notice.shared && <><br />{tr("共享位置：")}<code>{redact(notice.shared)}</code></>}
+      {(advice || notice.message) && <><br />{advice || redact(notice.message)}</>}
     </p>;
   });
 }
 
-function accountCaption(profile) {
-  const label = profile.label || profile.email;
-  return profile.number ? `${accountNumber(profile.number)} ${label}` : label;
-}
-
-// Claude's command name is saved only once the registry names it so: an
-// older background service would drop the field without saying so.
 function AccountNameForm({ profile, busy, perform, change }) {
   const tr = useTranslation();
   return <SharedNameForm name={profile.name} busy={busy} onSave={(value) => {
@@ -303,11 +304,14 @@ function AccountNameForm({ profile, busy, perform, change }) {
   }} />;
 }
 
-function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reorderable, dragState, onDragStart, onDragOver, onDrop, onDragEnd, onMove, environment, usageEnvironment, busy, active, defaultActive, perform, change, login, cancelDraft, removeAccount, openAccountBrowser, onConfirm }) {
+function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reorderable, dragState, onDragStart, onDragOver, onDrop, onDragEnd, onMove, environment, usageEnvironment, busy, active, defaultActive, perform, change, login, cancelDraft, removeAccount, openAccountBrowser, onConfirm, redact }) {
   const tr = useTranslation();
   const [configOpen, setConfigOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  const displayName = profile.label || profile.email;
+  const hideNames = useAccountPrivacy();
+  const caption = accountCaption(profile, hideNames, tr);
+  const displayName = hideNames ? caption : profile.label || profile.email;
+  useEffect(() => { if (hideNames) setRenaming(false); }, [hideNames]);
   // saving runs a change and reports whether it went through.
   const saving = (work) => { let ok = false; return perform(async () => { await work(); ok = true; }).then(() => ok); };
   const fromTerminal = profile.source === "default";
@@ -325,7 +329,7 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
   const dropPos = dragState?.overId === profile.id && dragState.fromId !== profile.id ? dragState.position : undefined;
   return <article
     className={`claude-profile${canDrag ? " is-reorderable" : ""}${isDragging ? " is-dragging" : ""}`}
-    aria-label={accountCaption(profile)}
+    aria-label={caption}
     data-enabled={profile.enabled}
     data-drop-position={dropPos}
     draggable={canDrag}
@@ -357,13 +361,14 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
           </button>
         )}
       avatar={<img src={crabIcon} alt="" />}
-      caption={accountCaption(profile)}
+      caption={caption}
+      key={String(hideNames)}
       plan={profile.plan}
       badges={active > 0 && <span className="claude-profile-active-chip" title={active + " " + tr("个终端仍在运行")}>{active} {tr("运行中")}</span>}
       meta={<>
         <span className="claude-status-pill" data-ready={!profile.code_unlinked && profile.status === "ready"} title={codeStatusTitle}>{profile.code_unlinked ? codeStatusTitle : "Code"}</span>
         <span className="claude-status-pill" data-ready={profile.desktop_status === "ready"} title={desktopStatusTitle}>Desktop</span>
-        {profile.email && (profile.email !== displayName || profile.organization) && <span className="claude-profile-email" title={[profile.email, profile.organization].filter(Boolean).join(" · ")}>
+        {!hideNames && profile.email && (profile.email !== displayName || profile.organization) && <span className="claude-profile-email" title={[profile.email, profile.organization].filter(Boolean).join(" · ")}>
           {[profile.email !== displayName && profile.email, profile.organization].filter(Boolean).join(" · ")}
         </span>}
       </>}
@@ -371,17 +376,17 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
       busy={busy}
       enabled={profile.enabled}
       onEnabled={(enabled) => perform(() => change({ action: "update", id: profile.id, enabled }))}
-      rename={{ initial: profile.label === profile.email ? "" : profile.label || "", placeholder: profile.email || tr("账号名称"), fallback: profile.email,
+      rename={!hideNames && { initial: profile.label === profile.email ? "" : profile.label || "", placeholder: profile.email || tr("账号名称"), fallback: profile.email,
         onSave: (label) => saving(() => change({ action: "update", id: profile.id, label })) }}
       onRenaming={setRenaming}
     />
-    <AccountCommand command={profile.name ? `cage ${profile.name}` : ""} />
+    <AccountCommand command={!hideNames && profile.name ? `cage ${profile.name}` : ""} />
     <ProfileUsage quota={profile.quota} state={usage.state} />
     {!configOpen && <AccountConfigChips nodeName={desktopNetwork ? boundNodeName : ""} group={profile.handoff_group} onOpen={() => setConfigOpen(true)} />}
     {configOpen && (
       <div className="claude-profile-config">
-        <AccountDetails number={profile.number} id={profile.id} email={profile.email} emailLabel={tr("Claude 邮箱")} />
-        <AccountNameForm profile={profile} busy={busy} perform={perform} change={change} />
+        {!hideNames && <><AccountDetails number={profile.number} id={profile.id} email={profile.email} emailLabel={tr("Claude 邮箱")} />
+        <AccountNameForm profile={profile} busy={busy} perform={perform} change={change} /></>}
         {desktopNetwork && <AccountEgressSelect proxySources={proxySources} nodeId={profile.proxy_node_id} legacy={profile.desktop_dedicated_network}
           displayName={displayName} busy={busy} onChange={node => perform(async () => {
             // An account browser keeps its sign-in behind this exit, so a
@@ -411,7 +416,7 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
     {!fromTerminal && !profile.code_unlinked && profile.status === "changed" && <p className="field-help">{tr("请用原账号重新登录。")}</p>}
     {profile.status === "duplicate" && <p className="field-help">{tr("同一订阅只参与一次分配。请在此位置登录另一个账号。")}</p>}
     {profile.desktop_status === "identity_conflict" && <p className="field-help">{desktopStatusTitle}。{tr("请用原账号重新登录。")}</p>}
-    <ProfileNotices notices={profile.notices} />
+    <ProfileNotices notices={profile.notices} redact={redact} />
     <div className="claude-profile-actions">
       {canOpenBrowser && <button className="quiet-button" disabled={busy || !!environment}
         onClick={() => perform(() => openAccountBrowser(profile))}>
@@ -445,13 +450,19 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
   const [node, setNode] = useState("");
   const [browserFirst, setBrowserFirst] = useState(false);
   const [browserLabel, setBrowserLabel] = useState("");
+  const browserNameHidden = browserFirst && store.hideNames;
   const nodeAvailable = !node || proxySources.some(source => source.nodes.some(n => n.id === node && !n.blocked_reason && !n.relay_required));
   const [requestingUsage, setRequestingUsage] = useState(false);
+  const windowVisible = useWindowVisibility();
+  const manualUsageOnly = Boolean(store.scheduling.manual_usage_only);
   const [actionError, setActionError] = useState("");
   const [dragState, setDragState] = useState(null);
+  const redact = useMemo(() => store.hideNames ? accountRedactor({ accounts, detected,
+    values: [[browserLabel, tr("Claude 账号")]] }, tr) : showText, [store.hideNames, accounts, detected, browserLabel, tr]);
   const reorderable = store.scheduling.mode === "sequential" && (accounts?.length || 0) > 1;
+  const changeScheduling = (scheduling) => perform(() => load({ action: "scheduling", scheduling }));
   const applyOrder = (order) => {
-    perform(() => load({ action: "scheduling", scheduling: store.scheduling, order }));
+    perform(() => load({ action: "scheduling", order }));
   };
   const moveAccount = (fromIndex, toIndex) => {
     if (!accounts || fromIndex === toIndex || toIndex < 0 || toIndex >= accounts.length) return;
@@ -511,23 +522,25 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
   useEffect(() => {
     let requested = false, mounted = true;
     const openPanel = () => {
-      if (requested || document.hidden) return;
+      if (requested || !isWindowVisible()) return;
       requested = true;
-      setRequestingUsage(running);
-      if (running) {
+      const queryUsage = running && !manualUsageOnly;
+      setRequestingUsage(queryUsage);
+      if (queryUsage) {
         load({ action: "usage_panel" })
           .catch(() => {})
           .finally(() => { if (mounted) setRequestingUsage(false); });
       } else load();
     };
     openPanel();
-    document.addEventListener("visibilitychange", openPanel);
-    return () => { mounted = false; document.removeEventListener("visibilitychange", openPanel); };
-  }, [load, running]);
+    const unsubscribe = subscribeWindowVisibility(openPanel);
+    return () => { mounted = false; unsubscribe(); };
+  }, [load, running, manualUsageOnly]);
   useEffect(() => {
-    const timer = setInterval(() => { if (!document.hidden) load(undefined, true); }, checking ? 2000 : 12000);
+    if (!windowVisible || (manualUsageOnly && !checking && !enrollmentID)) return;
+    const timer = setInterval(() => load(undefined, true), checking ? 2000 : 12000);
     return () => clearInterval(timer);
-  }, [load, checking]);
+  }, [load, checking, enrollmentID, manualUsageOnly, windowVisible]);
   const perform = async (operation) => {
     if (busy) return;
     setBusy(true);
@@ -538,7 +551,8 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
   };
   const cancelDraft = async (profile) => {
     const last = accounts.length === 1;
-    if (await onConfirm({ title: translate("撤销添加「{0}」？", profile.label),
+    const privateTitle = translate("撤销添加「{0}」？", accountCaption(profile, true, tr));
+    if (await onConfirm({ title: store.hideNames ? privateTitle : translate("撤销添加「{0}」？", profile.label), privateTitle,
       body: last
         ? "这是列表中的最后一个账号。撤销后，新建 Claude 终端会沿用环境原有的登录。虚拟机中的资料会保留。"
         : "此账号会从列表中移除，虚拟机中的资料会保留。",
@@ -548,10 +562,11 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
   };
   const removeAccount = async (profile, anchor) => {
     const last = accounts.length === 1;
-    const displayName = profile.label || profile.email;
+    const displayName = store.hideNames ? accountCaption(profile, true, tr) : profile.label || profile.email;
     const hasIsolatedDesktop = Boolean(profile.desktop_instance_id && profile.desktop_instance_id !== "default");
     await onConfirm({
       title: translate("删除账号「{0}」？", displayName),
+      privateTitle: translate("删除账号「{0}」？", accountCaption(profile, true, tr)),
       body: last
         ? translate("这是列表中的最后一个账号。删除后会从账号管理与调度中移除，新建 Claude 终端将沿用环境原有的登录。虚拟机内的会话历史和资料会保留。")
         : hasIsolatedDesktop
@@ -584,7 +599,8 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
         )}
       </div>
       <div className="claude-toolbar-actions">
-        <button type="button" className={`claude-scheduling-trigger ${schedulingOpen ? "open" : ""}`} aria-expanded={schedulingOpen} onClick={() => setSchedulingOpen(!schedulingOpen)}>
+        <AccountPrivacyToggle />
+        <button type="button" className={`claude-scheduling-trigger ${schedulingOpen ? "open" : ""}`} disabled={accounts === null} aria-expanded={schedulingOpen} onClick={() => setSchedulingOpen(!schedulingOpen)}>
           <SlidersHorizontal size={14} />
           <span>{store.scheduling.mode === "sequential" ? tr("顺序优先") : tr("均衡分配")}</span>
         </button>
@@ -595,21 +611,27 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
     {schedulingOpen && (
       <div className="claude-scheduling-card">
         <div className="claude-scheduling-grid">
-          <label>{tr("新会话分配")}<InlineSelect inline aria-label={tr("新会话分配")} value={store.scheduling.mode} disabled={busy}
-            onValueChange={mode => perform(() => load({action:"scheduling",scheduling:{...store.scheduling,mode}}))}>
+          <label>{tr("新会话分配")}<InlineSelect aria-label={tr("新会话分配")} value={store.scheduling.mode} aria-disabled={busy}
+            onValueChange={mode => changeScheduling({ mode })}>
             <option value="balanced">{tr("均衡分配")}</option><option value="sequential">{tr("按列表顺序优先")}</option>
           </InlineSelect></label>
-          <label>{tr("新会话切换授权")}<InlineSelect inline aria-label={tr("新会话切换授权")} value={store.scheduling.switch_policy} disabled={busy}
-            onValueChange={switch_policy => perform(() => load({action:"scheduling",scheduling:{...store.scheduling,switch_policy}}))}>
+          <label>{tr("新会话切换授权")}<InlineSelect aria-label={tr("新会话切换授权")} value={store.scheduling.switch_policy} aria-disabled={busy}
+            onValueChange={switch_policy => changeScheduling({ switch_policy })}>
             <option value="ask">{tr("每次询问")}</option><option value="allow">{tr("额度耗尽后自动接续")}</option><option value="wait">{tr("始终等待原账号")}</option>
           </InlineSelect></label>
         </div>
+        <label className="check-line">
+          <input type="checkbox" checked={manualUsageOnly} aria-disabled={busy}
+            onChange={event => changeScheduling({ manual_usage_only: event.target.checked })} />
+          {tr("仅手动查询额度")}
+        </label>
+        {manualUsageOnly && <p className="claude-order-hint">{tr("点击“检查状态”更新额度。没有有效读数时，自动接续会等待。")}</p>}
         {reorderable && <p className="claude-order-hint">{tr("直接拖动下方账号卡片调整优先顺序。")}</p>}
       </div>
     )}
     {adding && <form className="claude-add-form" onSubmit={e=>{
       e.preventDefault();
-      if (!nodeAvailable) return;
+      if (!nodeAvailable || browserNameHidden) return;
       perform(async () => {
         if (browserFirst) {
           const entry = await api("/claude-account-browsers", { label: browserLabel, proxy_node_id: node });
@@ -623,15 +645,17 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
       });
     }}>
       {browserFirst && <label>{tr("账号浏览器名称")}
-        <input value={browserLabel} maxLength={64} required onChange={event => setBrowserLabel(event.target.value)} />
+        {browserNameHidden
+          ? <span>{tr("隐藏 Claude 账号名和邮箱")}</span>
+          : <input value={browserLabel} maxLength={64} required onChange={event => setBrowserLabel(event.target.value)} />}
       </label>}
       {desktopNetwork && !!proxySources.length && <label>{tr("账号出口")}<InlineSelect aria-label={tr("新账号出口")} value={node} onValueChange={setNode}>
         <option value="">{tr("跟随环境出口")}</option>
         {proxySources.map(source=><optgroup key={source.id} label={source.name}>{source.nodes.map(n=><option value={n.id} key={n.id} disabled={Boolean(n.blocked_reason || n.relay_required)}>{n.blocked_reason ? tr("{0}（需迁移）", n.name) : n.name}</option>)}</optgroup>)}
       </InlineSelect></label>}
-      <div><button className="primary" disabled={busy || !!environment || !nodeAvailable || browserFirst && !browserLabel.trim()}>
+      <div><button className="primary" disabled={busy || !!environment || !nodeAvailable || browserNameHidden || browserFirst && !browserLabel.trim()}>
         {tr(browserFirst ? "创建并打开浏览器" : "开始授权")}</button>
-        {desktopNetwork && <button type="button" disabled={busy} onClick={() => setBrowserFirst(!browserFirst)}>
+        {desktopNetwork && (browserFirst || !store.hideNames) && <button type="button" disabled={busy} onClick={() => setBrowserFirst(!browserFirst)}>
           {tr(browserFirst ? "直接授权" : "先在浏览器核验出口")}
         </button>}
         <button type="button" onClick={()=>setAdding(false)}>{tr("取消")}</button></div>
@@ -645,10 +669,10 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
           visible={terminalVisible} onStatus={onStatus} onLoginTab={onLoginTab} />
       </div>
     </Modal>}
-    {(actionError || error) && <p className="account-error" role="alert">{actionError || error}</p>}
+    {(actionError || error) && <p className="account-error" role="alert">{redact(actionError || error)}</p>}
     {!enrollmentID && loginNotice && <p className="claude-profile-note" role="status">{localizeBackendMessage(loginNotice, tr)}</p>}
     <ClaudeUnknownFields fields={store.unknownFields} />
-    {detectionError && <p className="account-error" role="alert">{localizeBackendMessage(detectionError, tr)}</p>}
+    {detectionError && <p className="account-error" role="alert">{redact(localizeBackendMessage(detectionError, tr))}</p>}
     {usageUnavailable && !environment && <p className="claude-profile-note" role="status">{usageUnavailable}</p>}
     {!running ? <p className="claude-profile-note">{tr("启动 Cage 环境后可检测普通终端的登录，也可登录新账号。")}</p> :
       detectionStatus === "offline" ? <p className="claude-profile-note">{tr("工作环境就绪后可检测和登录账号。")}</p> :
@@ -663,7 +687,7 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
           perform={perform} change={load}
           join={() => perform(joinDetected)} />}
         {accounts?.map((profile, index) => <ProfileCard proxySources={proxySources} desktopNetwork={desktopNetwork} key={profile.id} profile={profile} index={index} total={accounts.length} reorderable={reorderable} dragState={dragState} onDragStart={onDragStart} onDragOver={onDragOver} onDrop={onDrop} onDragEnd={onDragEnd} onMove={moveAccount} environment={environment} usageEnvironment={usageEnvironment}
-          busy={busy || environmentBusy || Boolean(enrollmentID)} perform={perform} change={load} login={login} cancelDraft={cancelDraft} removeAccount={removeAccount} openAccountBrowser={openAccountBrowser} onConfirm={onConfirm}
+          busy={busy || environmentBusy || Boolean(enrollmentID)} perform={perform} change={load} login={login} cancelDraft={cancelDraft} removeAccount={removeAccount} openAccountBrowser={openAccountBrowser} onConfirm={onConfirm} redact={redact}
           active={activeCounts.get(profile.id)?.all || 0} defaultActive={activeCounts.get(profile.id)?.fromDefault || 0} />)}
       </QuotaClock>
     </div>

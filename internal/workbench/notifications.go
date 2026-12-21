@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"github.com/Lee-xeo/Claude-Cage/internal/mobilelink"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -211,6 +212,12 @@ func (h *notificationHub) publish(ev notificationEvent) bool {
 		delete(h.seen, h.seenOrder[0])
 		h.seenOrder = h.seenOrder[1:]
 	}
+	// Deduplicate withdrawals on watcher restart, without sending them to
+	// desktop subscribers as new alerts.
+	if ev.Kind == mobilelink.ApprovalCleared {
+		h.mu.Unlock()
+		return true
+	}
 	for ch := range h.subscribers {
 		select {
 		case ch <- ev:
@@ -222,7 +229,7 @@ func (h *notificationHub) publish(ev notificationEvent) bool {
 }
 
 func (s *Server) dispatchGuestNotification(raw guestChannelEvent) bool {
-	if raw.Event != "turn_completed" && raw.Event != "approval_requested" {
+	if raw.Event != "turn_completed" && raw.Event != "approval_requested" && raw.Event != mobilelink.ApprovalCleared {
 		return false
 	}
 	if raw.ID == "" || raw.Connection == "" {
@@ -249,7 +256,7 @@ func (s *Server) dispatchGuestNotification(raw guestChannelEvent) bool {
 			workspaceName = base
 		}
 	}
-	return s.notifications.publish(notificationEvent{
+	published := s.notifications.publish(notificationEvent{
 		ID:            raw.ID,
 		Kind:          raw.Event,
 		TerminalID:    terminalID,
@@ -258,6 +265,12 @@ func (s *Server) dispatchGuestNotification(raw guestChannelEvent) bool {
 		TerminalTitle: title,
 		WorkspaceName: workspaceName,
 	})
+	if published && sharedID != "" {
+		s.mobileNotifications.publish(mobilelink.TaskEvent{
+			Kind: raw.Event, SessionID: sharedID, Workspace: workspace,
+		})
+	}
+	return published
 }
 
 func (s *Server) notificationEvents(w http.ResponseWriter, r *http.Request) {

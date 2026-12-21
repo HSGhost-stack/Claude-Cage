@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accountTitle, appAccountActions, appAccountDesktopPath, appDesktopGroups, commandLine, desktopPageKey, moved, pluginApps, refreshDue, windowRows } from "./app-accounts-state.mjs";
+import { accountTitle, appAccountActions, appAccountDesktopPath, appDesktopAccess, appDesktopGroups, appEntryTarget, canAddAppAccount, commandLine, desktopPageKey, moved, pluginApps, preferredDesktop, privateAppAccounts, refreshDue, windowRows } from "./app-accounts-state.mjs";
 
 test("Claude keeps its own panel; plugin apps are listed", () => {
   assert.deepEqual(pluginApps([{ app: "claude", builtin: true }, { app: "example" }]).map((a) => a.app), ["example"]);
@@ -85,4 +85,61 @@ test("account actions respect launch preferences and desktop quota capabilities 
   registry.agents[0].capabilities = ["handoff_by_id"];
   assert.deepEqual(appAccountActions(app, registry), { terminal: true, autoSwitch: false });
   assert.deepEqual(appAccountActions({ ...app, cli: false }, registry), { terminal: false, autoSwitch: false });
+});
+
+test("only enabled independent windows can replace the application entry", () => {
+  const account = { id: "two", enabled: true };
+  const app = { preferred_desktop: "two", accounts: [{ id: "one", enabled: true }, account] };
+  assert.equal(preferredDesktop(app), account);
+  for (const preferred_desktop of ["missing", "", undefined]) {
+    assert.equal(preferredDesktop({ ...app, preferred_desktop }), undefined);
+  }
+  assert.equal(preferredDesktop({ ...app, accounts: [{ ...account, source: "default" }] }), undefined);
+  assert.equal(preferredDesktop({ ...app, accounts: [{ ...account, enabled: false }] }), undefined);
+});
+
+test("hidden plugin accounts keep the launch target without exposing names", () => {
+  const account = { id: "2", number: 2, name: "private", label: "private", email: "private@test.dev", enabled: true };
+  const [app] = privateAppAccounts([{ preferred_desktop: "2", accounts: [account] }], text => text);
+  assert.equal(accountTitle(preferredDesktop(app)), "#02");
+  assert.equal(preferredDesktop(app).id, "2");
+  assert.ok(!JSON.stringify(app).includes("private"));
+  assert.equal(account.name, "private");
+});
+
+test("an application entry waits for the account snapshot and never guesses an identity on failure", () => {
+  const agent = { id: "a", desktop_plugin: "pkg", desktop_app_id: "desk", accounts: true };
+  const page = { key: desktopPageKey(agent), kind: "desktop-app" };
+  const app = { ...agent, app: agent.id, desktop: true, preferred_desktop: "work", accounts: [{ id: "work", enabled: true }] };
+  for (const store of [{ apps: null }, { apps: null, error: "offline" }, { apps: [], error: "offline" },
+    { apps: [app], error: "stale" }, { apps: [{ ...app, error: "unreadable" }] },
+    { apps: [{ ...app, accounts: [] }] }, { apps: [{ ...app, problem: "unavailable" }] }]) {
+    assert.equal(appEntryTarget(page, store, [agent]), null);
+  }
+  assert.deepEqual(appEntryTarget(page, { apps: [app] }, [agent]), { app: "a", id: "work" });
+  assert.deepEqual(appEntryTarget(page, { apps: [{ ...app, preferred_desktop: "" }] }), { page });
+  assert.deepEqual(appEntryTarget(page, { apps: [] }), { page });
+  assert.deepEqual(appEntryTarget(page, { apps: null, error: "offline" }, [{ ...agent, accounts: false }]), { page });
+  const view = { key: "pkg/docs" };
+  assert.deepEqual(appEntryTarget(view, { apps: null, error: "offline" }), { page: view });
+  assert.equal(appEntryTarget({ ...page, unsupported: true }, { apps: [app] }), null);
+  assert.deepEqual(appDesktopGroups([app], [{ ...page, unsupported: true }]), []);
+});
+
+test("stopped desktops keep host preferences and arguments editable without window access", () => {
+  const app = { desktop: true, desktop_plugin: "editor", desktop_app_id: "ui" };
+  const status = { vm_running: false, account_desktops_supported: true };
+  const stopped = { configure: true, view: false, start: false, stop: false, maintain: false };
+  assert.deepEqual(appDesktopAccess(app, status), stopped);
+  assert.deepEqual(appDesktopAccess(app, { ...status, vm_running: true }, false), stopped);
+  assert.deepEqual(appDesktopAccess(app, { ...status, vm_running: true, job: { running: true, kind: "stop" } }), stopped);
+  assert.deepEqual(appDesktopAccess(app, { vm_running: true, account_desktops_supported: false }), { ...stopped, configure: false });
+});
+
+test("adding a desktop login requires start access while terminal sign-in remains independent", () => {
+  const app = { desktop: true, cli: true, login: ["desktop"] };
+  assert.equal(canAddAppAccount(app, true, false), false);
+  assert.equal(canAddAppAccount(app, true, true), true);
+  assert.equal(canAddAppAccount({ ...app, login: ["terminal"] }, true, false), true);
+  assert.equal(canAddAppAccount({ cli: true }, false, false), false);
 });

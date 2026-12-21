@@ -1,5 +1,5 @@
 import { isMac, terminalModifier, shortcutKey } from "./platform.mjs";
-import { terminalZoomAction } from "./workbench-shortcuts.mjs";
+import { macTerminalEditingInput, terminalZoomAction } from "./workbench-shortcuts.mjs";
 import React, {
   useEffect,
   useRef,
@@ -16,15 +16,16 @@ import { terminalLoginPattern, isTerminalLoginLink } from "./terminal-login-link
 import { FitAddon } from "@xterm/addon-fit";
 import RFB from "../.generated/novnc/core/rfb.js";
 import { api, writeClipboard, nativeAvailable } from "./api";
-import { runtimeSocketURL } from "./client-context.mjs";
+import { isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
 import { readClipboardContent, transferFiles, hasFiles, imagePayload, prepareClipboardPaste, sendImage } from "./image-transfer";
 import { terminalClipboardText } from "./terminal-clipboard.mjs";
 import { openTerminalStream } from "./terminal-stream.mjs";
 import { sendFiles, shellFilePaths } from "./file-transfer";
 import { installRemoteInput } from "./remote-input";
+import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { desktopTextInput } from "./desktop-text-input.mjs";
 import { useWindowVisibility } from "./window-visibility";
-import { followDisplaySize } from "./remote-display.mjs";
+import { followDisplaySize, limitDisplayHandshake } from "./remote-display.mjs";
 import { loginTerminal, terminalIdentity } from "./native-session-adapter.mjs";
 import { claudeDesktopSizeKey, setDisplaySizeFailure } from "./display-size-warnings.mjs";
 import { guestKeys } from "./guest-keys.mjs";
@@ -52,6 +53,9 @@ export const RemoteView = forwardRef(function RemoteView(
     [attempt, setAttempt] = useState(0),
     [sizeError, setSizeError] = useState(false);
   const [warm, setWarm] = useState(false);
+  // Local viewers can request another frame after decoding the last one.
+  // Remote links keep continuous updates to avoid a round trip per frame.
+  const paceFrames = !desktop && !isRemoteClient();
   const retain = retainWhileHidden && windowVisible && connection === "connected";
   const streamWanted = screenVisible || (retain && warm);
   useEffect(() => {
@@ -61,9 +65,12 @@ export const RemoteView = forwardRef(function RemoteView(
     return () => clearTimeout(timeout);
   }, [retain, screenVisible]);
   useEffect(() => {
-    if (!screenVisible) input.current?.deactivate();
-    if (rfb.current) rfb.current.viewOnly = !screenVisible;
-  }, [screenVisible]);
+    if (!screenVisible || !focused) input.current?.deactivate();
+    if (rfb.current) {
+      rfb.current.viewOnly = !screenVisible;
+      rfb.current.cagePaused = !screenVisible;
+    }
+  }, [screenVisible, focused]);
   useEffect(() => { displayResize.current?.update(); }, [zoom]);
   useEffect(() => { input.current?.cancelCopy(); }, [copyScope]);
   useImperativeHandle(ref, () => ({
@@ -75,7 +82,7 @@ export const RemoteView = forwardRef(function RemoteView(
     copy: () => screenVisible && input.current?.copy(),
     receiveCopy: (value) => screenVisible && input.current?.receiveCopy(value),
     paste: () => screenVisible && input.current?.readAndPaste(),
-    pasteText: (text) => screenVisible && input.current?.paste(text),
+    pasteText: (text) => Boolean(screenVisible && input.current?.paste(text)),
     transfer: () =>
       screenVisible && onFallback(input.current?.text() || "", "可在此使用本机复制、粘贴。"),
   }));
@@ -87,6 +94,7 @@ export const RemoteView = forwardRef(function RemoteView(
       client,
       sizing,
       keys,
+      clearHandshake,
       reconnectTimer;
     setConnection("connecting");
     setSizeError(false);
@@ -100,14 +108,19 @@ export const RemoteView = forwardRef(function RemoteView(
       );
     };
     const desktopPrefix = desktop ? "/claude-desktop" : "";
-    api(`${desktopPrefix}/vnc-credentials`)
+    const credentials = new AbortController();
+    const desktopChannel = desktop ? desktopInputChannel(
+      () => new WebSocket(runtimeSocketURL("/claude-desktop/input")),
+      { legacyRequest: value => api("/input", { target: "desktop", id: "desktop", ...value }, "POST", {}, { signal: credentials.signal }) },
+    ) : null;
+    api(`${desktopPrefix}/vnc-credentials`, undefined, "GET", {}, { signal: credentials.signal })
       .then(({ password, display_scale, dynamic_scale, pixel_wheel }) => {
         if (disposed) return;
         client = new RFB(
           container,
           runtimeSocketURL(`${desktopPrefix}/vnc`),
           {
-            credentials: { password }, cageBrowserDisplay: !desktop,
+            credentials: { password }, cageBrowserDisplay: !desktop, cagePacedUpdates: paceFrames,
             // The Linux browser scrolls its page by the distance of a trackpad
             // gesture. A menu or a second pane declines it and gets wheel steps.
             cageWheelSink: !desktop && pixel_wheel === true
@@ -115,6 +128,7 @@ export const RemoteView = forwardRef(function RemoteView(
               : undefined,
           },
         );
+        clearHandshake = limitDisplayHandshake(client);
         rfb.current = client;
         // A Linux guest takes key events as sent; see guest-keys.mjs.
         keys = guestKeys(client.sendKey.bind(client));
@@ -123,11 +137,15 @@ export const RemoteView = forwardRef(function RemoteView(
         client.resizeSession = false;
         client.background = "var(--paper)";
         client.qualityLevel = 8;
-        client.compressionLevel = 2;
-        client.addEventListener("connect", () => {
+        client.compressionLevel = paceFrames ? 1 : 2;
+        client.addEventListener("firstframe", () => {
           if (disposed) return;
           failures.current = 0;
           setConnection("connected");
+        });
+        client.addEventListener("connect", () => {
+          if (disposed) return;
+          setConnection("waiting");
           sizing = followDisplaySize({
             client, container, desktop, density: display_scale, follow: dynamic_scale === true,
             zoom: () => current.current.zoom,
@@ -137,7 +155,7 @@ export const RemoteView = forwardRef(function RemoteView(
           });
           displayResize.current = sizing;
           const desktopText = desktop && desktopTextInput(
-            client, value => api("/input", { target: "desktop", id: "desktop", ...value }),
+            client, desktopChannel?.request,
             committed => !disposed && (committed || current.current.visible),
             () => window.cageSharedClipboardActive,
           );
@@ -203,11 +221,12 @@ export const RemoteView = forwardRef(function RemoteView(
               if (value.mode !== "cancel" && (disposed || !current.current.visible ||
                   (desktop ? "desktop" : current.current.tabId) !== id))
                 throw new Error("输入位置已切换，请重新输入");
-              const result = await api("/input", { target: desktop ? "desktop" : "browser", id, ...value });
+              const result = desktop ? await desktopChannel.request(value)
+                : await api("/input", { target: "browser", id, ...value });
               if (value.mode !== "cancel" && !result.available)
                 throw new Error("输入位置已失去焦点，请重新输入");
               return result;
-            }),
+            }, value),
             tabId: () => desktop ? "desktop" : current.current.tabId,
             caretRect: async (session) => {
               const id = desktop ? "desktop" : current.current.tabId;
@@ -224,6 +243,7 @@ export const RemoteView = forwardRef(function RemoteView(
           if (current.current.visible && !document.activeElement?.closest(".chrome")) client.focus();
         });
         client.addEventListener("disconnect", () => {
+          desktopChannel?.dispose();
           keys?.stop();
           if (disposed) return;
           input.current?.dispose();
@@ -241,16 +261,19 @@ export const RemoteView = forwardRef(function RemoteView(
       });
     return () => {
       disposed = true;
+      credentials.abort();
+      desktopChannel?.dispose();
       sizing?.dispose();
       displayResize.current = null;
       clearTimeout(reconnectTimer);
       input.current?.dispose();
       input.current = null;
       keys?.stop();
+      clearHandshake?.();
       client?.disconnect();
       rfb.current = null;
     };
-  }, [attempt, streamWanted, desktop]);
+  }, [attempt, streamWanted, desktop, paceFrames]);
   // Claude Desktop's display is frameless: its warning goes to the sidebar row
   // (display-size-warning.jsx) instead of covering the application.
   const sizeFailed = sizeError && screenVisible && connection === "connected";
@@ -279,12 +302,12 @@ export const RemoteView = forwardRef(function RemoteView(
         // only spin the icon: the title and button stay put instead of
         // swapping with "connecting" on every attempt.
         <div className="view-overlay">
-          <RefreshCw className={connection === "connecting" ? "spin" : ""} />
+          <RefreshCw className={connection !== "disconnected" ? "spin" : ""} />
           <h3>
-            {connection === "connecting" && failures.current === 0 ? translate("正在连接画面") : translate("画面连接已断开")}
+            {connection !== "disconnected" && failures.current === 0 ? translate("正在连接画面") : translate("画面连接已断开")}
           </h3>
           <p>{translate("后台任务不会因画面断开而自动结束。")}</p>
-          {(connection === "disconnected" || failures.current > 0) && (
+          {(connection !== "connecting" || failures.current > 0) && (
             <button
               className="primary"
               onClick={() => setAttempt((v) => v + 1)}
@@ -335,6 +358,10 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
   const loginURLs = JSON.stringify(session.login_urls || []);
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
+  const focusInput = () => {
+    if (visibleRef.current && !hostInput.current && !paused.current && !sessionClosed.current)
+      instance.current?.focus();
+  };
   useEffect(() => {
     setConnected(false);
     setScreenReady(false);
@@ -392,7 +419,6 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
       startupVisible = true;
       clearTimeout(startupTimer);
       setPreparing(false);
-      if (visibleRef.current && focusedRef.current) terminal.focus();
     };
     revealStartup.current = reveal;
     // A stalled launch or login prompt must remain accessible. The output is
@@ -502,7 +528,6 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
         if (disposed || !visibleRef.current) return;
         setScreenReady(true);
         resize();
-        if (startupVisible && focusedRef.current) terminal.focus();
       },
     });
     socket.current = ws;
@@ -614,6 +639,7 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
     };
     host.addEventListener("copy", onCopy, true);
     onControls?.({
+      focus: focusInput,
       edit(action) {
         if (!visibleRef.current || !focusedRef.current || !box.current?.contains(document.activeElement)) return false;
         if (action === "copy") {
@@ -632,6 +658,11 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
       },
     });
     terminal.attachCustomKeyEventHandler((event) => {
+      // macOS can emit this keydown when switching input sources. Let the
+      // following compositionend commit the text once, without an early flush.
+      if (isMac && event.type === "keydown" && event.isComposing && event.key === "Unidentified" && event.keyCode === 0) {
+        return false;
+      }
       if (event.key === "Enter" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey &&
           !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
@@ -644,6 +675,12 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
         return false;
       }
       if (event.type !== "keydown") return true;
+      const editingInput = macTerminalEditingInput(event, terminal.buffer.active.type);
+      if (editingInput !== null) {
+        event.preventDefault();
+        terminal.input(editingInput, true);
+        return false;
+      }
       const key = shortcutKey(event);
       const agentPaste = terminalIdentity(session) && !loginTerminal(session) &&
         event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && key === "v";
@@ -710,9 +747,11 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
     if (visible) {
       if (socket.current?.readyState !== WebSocket.OPEN) return;
       resizeTerminal.current?.();
-      if (focused && !preparing) instance.current?.focus();
+      // xterm cannot take focus until React has revealed the host. A control
+      // the user focused while waiting for the screen keeps its keyboard input.
+      if (focused && screenReady && !preparing && document.activeElement === document.body) focusInput();
     }
-  }, [visible, focused, preparing, session.host_input]);
+  }, [visible, focused, preparing, screenReady, session.host_input, session.paused]);
   useEffect(() => {
     if (!instance.current) return;
     instance.current.options.theme = terminalTheme(theme, variant);
@@ -721,7 +760,10 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
     resizeTerminal.current?.();
   }, [theme, variant, appearance.codeFontSize]);
   return (
-    <div className={`terminal-view ${visible ? "" : "concealed"}`}>
+    <div className={`terminal-view ${visible ? "" : "concealed"}`} onClick={event => {
+      if (event.target === event.currentTarget || event.target === box.current || event.target === instance.current?.textarea)
+        focusInput();
+    }}>
       {session.workspace_notice && <p className="connection-banner" role="status">{session.workspace_notice}</p>}
       {visible && session.paused && <PausedSession id={session.cli_session_id} request={terminalAccountRequest} onContinued={onContinued} disabled={!connected} />}
       {session.host_input && <p className="connection-banner" role="status">{tr("正在本机终端输入。关闭本机终端后可在这里继续。")}</p>}

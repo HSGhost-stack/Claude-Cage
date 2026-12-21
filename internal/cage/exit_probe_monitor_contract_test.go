@@ -38,19 +38,22 @@ func TestExitProbeErrorsMeetTheMonitorRetryContract(t *testing.T) {
 		}()
 		return "http://" + ln.Addr().String()
 	}
-	logging := func(records ...string) func(*testing.T, *diagnostics.Store) ([]exitProbeService, string) {
-		return func(t *testing.T, store *diagnostics.Store) ([]exitProbeService, string) {
-			services := stallingTLSServices(t, func() {
+	type probeSetup func(*testing.T, *diagnostics.Store) ([]exitProbeService, string, *http.Client)
+	logging := func(records ...string) probeSetup {
+		return func(t *testing.T, store *diagnostics.Store) ([]exitProbeService, string, *http.Client) {
+			services, client := stallingTLSServices(t, func() {
 				for _, record := range records {
-					_ = store.Record("warn", "proxy", record)
+					if err := store.Record("warn", "proxy", record); err != nil {
+						t.Errorf("write simulated core event: %v", err)
+					}
 				}
 			})
-			return services, stalledReachability(t)
+			return services, stalledReachability(t), client
 		}
 	}
 	for _, tc := range []struct {
 		name     string
-		services func(*testing.T, *diagnostics.Store) ([]exitProbeService, string)
+		services probeSetup
 		code     string
 		retry    bool
 	}{
@@ -64,22 +67,23 @@ func TestExitProbeErrorsMeetTheMonitorRetryContract(t *testing.T) {
 			dialFailureRecord(managedproxy.DialStageHandshake, "rejected", ""),
 			dialFailureRecord(managedproxy.DialStageHandshake, "timeout", ""),
 		), code: "node.handshake.timeout"},
-		{name: "target certificate refused", services: func(t *testing.T, _ *diagnostics.Store) ([]exitProbeService, string) {
+		{name: "target certificate refused", services: func(t *testing.T, _ *diagnostics.Store) ([]exitProbeService, string, *http.Client) {
 			untrusted := httptest.NewTLSServer(http.NotFoundHandler())
 			t.Cleanup(untrusted.Close)
 			reachable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 			t.Cleanup(reachable.Close)
-			return []exitProbeService{{id: "a", name: "主检测服务", endpoint: untrusted.URL}}, reachable.URL
+			return []exitProbeService{{id: "a", name: "主检测服务", endpoint: untrusted.URL}}, reachable.URL, &http.Client{Timeout: 2 * time.Second}
 		}},
-		{name: "node closed the stream", services: func(t *testing.T, _ *diagnostics.Store) ([]exitProbeService, string) {
-			return closingServices(t)
+		{name: "node closed the stream", services: func(t *testing.T, _ *diagnostics.Store) ([]exitProbeService, string, *http.Client) {
+			services, url := closingServices(t)
+			return services, url, &http.Client{Timeout: 2 * time.Second}
 		}, code: "node.forward.closed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := useDiagnosticStore(t)
-			services, reachability := tc.services(t, store)
+			services, reachability, client := tc.services(t, store)
 			ctx := context.WithValue(context.Background(), selectedRouteProbe{}, true)
-			ip, err := probeExitIPServices(ctx, &http.Client{Timeout: 150 * time.Millisecond}, services, time.Minute, reachability)
+			ip, err := probeExitIPServices(ctx, client, services, time.Minute, reachability)
 			if ip != "" || err == nil || usererror.Code(err) != tc.code {
 				t.Fatalf("ip=%q code=%q err=%v, want code %q", ip, usererror.Code(err), err, tc.code)
 			}

@@ -69,7 +69,8 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) {
 		requestError(w, err)
 		return
 	}
-	if slices.Contains(folders, preferences.Workspace) {
+	workspaceChanged := slices.Contains(folders, preferences.Workspace)
+	if workspaceChanged {
 		// Preserve a legacy current grant before changing the selection. If a
 		// later write fails, a retry can still find and remove this project.
 		if !slices.Contains(saved.Paths, preferences.Workspace) {
@@ -102,6 +103,9 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.detachProjectFolders(folders)
+	if workspaceChanged {
+		s.restartProjectPlugins()
+	}
 	jsonReply(w, map[string]string{"workspace": s.workspace()})
 }
 

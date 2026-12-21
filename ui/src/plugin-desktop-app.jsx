@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Monitor, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
 import { api, nativeAvailable } from "./api";
 import { localizeBackendMessage } from "./backend-message.mjs";
@@ -19,7 +19,7 @@ export { desktopAppPath };
 // PluginDesktopApp is a vendor's application that a plugin runs in the
 // environment: installed from the vendor's source at its latest release,
 // updated from here, and shown in a display of its own.
-export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refreshSignal = 0, onRunningChange, onInstanceChange, status, uploads = [], visible = true, keyboard, systemClipboard = true,
+export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refreshSignal = 0, onRunningChange, onInstanceChange, onControl, status, uploads = [], visible = true, keyboard, systemClipboard = true,
   onStatus, onFallback, onConfirm, onDetails, onProjectOpened }) {
   const tr = useTranslation();
   const path = desktopAppPath(plugin, app.id);
@@ -43,6 +43,7 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
     sessionBlockedByGlobalJob,
     sessionBusy,
     maintenanceBusy,
+    canView,
     canPollStatus,
     progressMessage,
     progressHasDetails,
@@ -59,6 +60,7 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
   });
   const maintenanceHint = otherGlobalJobRunning ? tr("另一个操作仍在进行，请稍候") : undefined;
   const refresh = async (valid = () => true) => {
+    if (!canView) return null;
     try {
       const value = await api(path + "/status");
       if (valid()) { setState(value); setError(""); }
@@ -69,6 +71,7 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
     }
   };
   const run = async (action) => {
+    if (action === "start" && sessionBlockedByGlobalJob) return;
     setSubmitting(true);
     setError("");
     try {
@@ -111,9 +114,9 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
     }
   }, [state, onRunningChange]);
   useEffect(() => {
-    if (!refreshSignal || !status?.vm_running) return;
+    if (!refreshSignal || !canView) return;
     void refresh();
-  }, [refreshSignal, status?.vm_running]);
+  }, [refreshSignal, canView]);
   useEffect(() => {
     if (ownJob && status?.job?.running && status.job.id && jobID !== status.job.id) {
       seenJob.current = true;
@@ -161,13 +164,15 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
   }, [status?.job, jobID]);
   // The instance ID comes from this application's own status, which the
   // workbench answers only for the plugin and app in this view's path.
-  const runningInstance = state?.running && status?.vm_running && state.id ? state.id : "";
+  const runningInstance = state?.running && canView && state.id ? state.id : "";
   const instanceReport = useRef(onInstanceChange);
   instanceReport.current = onInstanceChange;
   useEffect(() => {
     instanceReport.current?.(runningInstance);
     return () => instanceReport.current?.("");
   }, [runningInstance]);
+  // DesktopPane also reports null through this callback when it unmounts.
+  const handleDesktopControl = useCallback((_id, control) => onControl?.(control), [onControl]);
   const appUploads = uploads.filter((item) => state?.id && item.desktop === state.id);
   const directoryRequest = appUploads.find((item) => item.directory && item.id !== closedChooser);
   const remove = async () => {
@@ -224,7 +229,7 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
         </div>
       )}
       <div className="desktop-screen">
-        {state?.running && status?.vm_running ? (
+        {state?.running && canView ? (
           <div className="account-desktop-panes">
             <DesktopPane
               account={{ id: state.id, label: app.title }}
@@ -242,7 +247,7 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
               systemClipboard={systemClipboard}
               onStatus={onStatus}
               onFallback={onFallback}
-              onControl={() => {}}
+              onControl={handleDesktopControl}
               busy={sessionBusy}
               close={() => run("stop")}
             />

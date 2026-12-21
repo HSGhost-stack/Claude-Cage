@@ -68,6 +68,10 @@ class ClaudeCLINotInstalled(ValueError):
     pass
 
 
+# Shown in the terminal and matched by the workbench (cliconversation.CLIMissingMessage).
+CLAUDE_MISSING_MESSAGE = "未找到官方 Claude Code CLI，可能是后台自动更新中断。请在“版本与组件”中点击“更新环境工具”重新安装；会话历史已保留"
+
+
 class ClaudeCLIInstalling(ValueError):
     pass
 
@@ -371,16 +375,21 @@ def save_usage(base, data, expected, confirm_subject, query_started=None, deadli
         for key in ("five_hour", "seven_day"):
             old = previous.get(key)
             new = valid_window(rate.get(key), now)
-            # A redraw of an older terminal must not roll back the more recent
-            # account window observed in another conversation.
-            redraw = query_started is None and old and new and all(old[field] == new[field] for field in ("resets_at", "used_percentage"))
-            older = old and new and (0 < new["resets_at"] < old["resets_at"] or
-                    (query_started is None and old["resets_at"] == new["resets_at"] and new["used_percentage"] < old["used_percentage"]))
-            if old and (not new or redraw or older or (query_started is not None and old["observed_at"] > query_started)):
-                windows[key] = old
-            elif new:
+            # A passive terminal can redraw an older window. A fresh usage
+            # query can correct the reset in either direction, unless another
+            # reading arrived while the query was running.
+            if old and new:
+                if query_started is not None:
+                    if old["observed_at"] > query_started:
+                        new = None
+                elif (0 < new["resets_at"] < old["resets_at"] or
+                      (old["resets_at"] == new["resets_at"] and new["used_percentage"] <= old["used_percentage"])):
+                    new = None
+            if new:
                 windows[key] = {**new, "observed_at": now}
                 changed = True
+            elif old:
+                windows[key] = old
         # A user can run /login in an open Claude process. Ask the CLI for
         # its identity on changed readings only; never infer it from a path.
         if changed and expected and confirm_subject() == expected:
@@ -2727,7 +2736,7 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
                 return 0
             raise ValueError("not the default subscription configuration")
     binary = os.environ.get("CAGE_CLI_BINARY") if os.name == "nt" else shutil.which("claude", path=env["PATH"])
-    if not binary:
+    if not binary or _runtime["incomplete_claude_launcher"](binary):
         if _runtime["claude_installing"]():
             raise ClaudeCLIInstalling("Claude is being installed")
         raise ClaudeCLINotInstalled("Claude is not installed")
@@ -2860,9 +2869,12 @@ def entrypoint(args):
     except ClaudeCLIInstalling:
         print("Claude Code 正在安装或更新，请等待完成后重试。", file=sys.stderr)
     except ClaudeCLINotInstalled:
-        print("未找到官方 Claude Code CLI，请先在环境中安装后重试。", file=sys.stderr)
+        # The workbench matches the leading clause and shows its localized notice.
+        print(CLAUDE_MISSING_MESSAGE + "。", file=sys.stderr)
     except _runtime["RuntimePathConflict"]:
         print("终端运行路径发生冲突，原数据已保留，请同步环境组件后重试。", file=sys.stderr)
+    except _runtime["LauncherNotExecutable"]:
+        print("无法打开授权页：临时目录和主目录缓存都不允许执行程序，请检查它们的挂载选项（noexec）后重试；现有登录信息已保留。", file=sys.stderr)
     except (OSError, ValueError, subprocess.SubprocessError, TypeError) as error:
         # Record only the exception class and OS error name. The raw exception
         # can contain user paths, credentials, CLI arguments or callback URLs.

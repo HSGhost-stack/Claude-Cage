@@ -3,8 +3,8 @@ package workbench
 import (
 	"encoding/json"
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
 	"io"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -64,6 +64,34 @@ func TestProjectSelectionKeepsOneVMAndExistingSessionsOffline(t *testing.T) {
 	}
 }
 
+func startTestProjectShare(t *testing.T, root string) (*sftp.Client, <-chan struct{}) {
+	t.Helper()
+	output, requests, err := projectOutputPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	replies, input, err := os.Pipe()
+	if err != nil {
+		output.Close()
+		requests.Close()
+		t.Fatal(err)
+	}
+	server := projectTransport{output, input}
+	t.Cleanup(func() { requests.Close(); replies.Close() })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer server.Close()
+		_ = reversesshfs.ServeConfined(server, root, false, nil)
+	}()
+	client, err := sftp.NewClientPipe(replies, requests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close(); <-done })
+	return client, done
+}
+
 func TestLiveProjectTransportConfinesReadsAndAllowsGitWrites(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "project")
@@ -79,17 +107,7 @@ func TestLiveProjectTransportConfinesReadsAndAllowsGitWrites(t *testing.T) {
 	if linkErr == nil {
 		escapes = append(escapes, filepath.Join(root, "escape", "secret"))
 	}
-	server, conn := net.Pipe()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = reversesshfs.ServeConfined(server, root, false, nil)
-	}()
-	client, err := sftp.NewClientPipe(conn, conn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = client.Close(); _ = conn.Close(); <-done }()
+	client, _ := startTestProjectShare(t, root)
 	file, err := client.Create(filepath.Join(root, "note.txt"))
 	if err != nil {
 		t.Fatal(err)
@@ -375,7 +393,7 @@ func TestPrepareProjectMountCommandUnmountsStaleFuse(t *testing.T) {
 		t.Skip("guest mount commands execute in Linux guests")
 	}
 	target := filepath.Join(t.TempDir(), "Vibe coding", "项目 dir")
-	script := prepareProjectMountCommand(shellescape.Quote(target))
+	script := containerenv.NewShareMount(t.TempDir(), target).Prepare()
 
 	runCase := func(t *testing.T, findmntScript, fusermountScript, sudoScript string) (string, error) {
 		t.Helper()

@@ -265,6 +265,7 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
     document.addEventListener("visibilitychange", visibility);
     const offline = () => {gesture.current = null; session.offline();};
     window.addEventListener("offline", offline);
+    window.addEventListener("online", session.online);
     window.addEventListener("pagehide", pageHide);
     window.addEventListener("pageshow", visibility);
     visibility();
@@ -273,6 +274,7 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
       photoAbort.current = null;
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("offline", offline);
+      window.removeEventListener("online", session.online);
       window.removeEventListener("pagehide", pageHide);
       window.removeEventListener("pageshow", visibility);
       session.close();

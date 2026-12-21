@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { desktopAppOf, desktopAppsOf, desktopForConversation, desktopForSession, historySession, readAgentDirectory, sessionSummary } from "./mobile-cli/session-catalog.mjs";
+import { desktopAppOf, desktopAppsOf, desktopEntryAccount, desktopForConversation, desktopForSession, historySession, readAgentDirectory, sessionSummary } from "./mobile-cli/session-catalog.mjs";
 import { newChoices, visibleSessions } from "./mobile-cli/agent-conversations.mjs";
+
+test("phone entry never guesses the default window from an inconsistent account snapshot", () => {
+  const work = { id: "a".repeat(24), title: "Work" };
+  const app = { id: "reader", accounts: [work], preferred_desktop: "b".repeat(24) };
+  assert.equal(desktopEntryAccount(app), null);
+  assert.equal(desktopEntryAccount({ ...app, accounts: undefined }), null);
+  assert.equal(desktopEntryAccount({ ...app, preferred_desktop: work.id }), work);
+  assert.equal(desktopEntryAccount({ id: "standalone" }).id, "");
+  assert.equal(desktopEntryAccount({ ...app, preferred_desktop: "" }).id, "");
+  assert.equal(desktopForConversation([app], { agent: app.id, account: "default" }).account, "");
+  assert.equal(desktopForConversation([app], { agent: app.id, account: work.id }).account, work.id);
+});
 
 const native = { id: "reader", title: "Reader", builtin: true, sources: [{ id: "shell", kind: "cli", send: true }] };
 

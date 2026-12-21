@@ -82,14 +82,16 @@ func AgentOperations() []AgentOperation {
 		post("proxy."+action, description, "/api/proxy/"+action, schema)
 		return schema
 	}
-	importSchema := proxy("import", "Create a source from a name and either Clash/Mihomo YAML, share links (content), or an HTTPS subscription (url). Check proxy.status before retrying.", []string{"name"}, "content", "url", "host_download", "interval_hours")
+	importSchema := proxy("import", "Create a source from a name and either Clash/Mihomo YAML, share links (content), or an HTTPS subscription (url). Check proxy_import counts and look up skipped nodes in proxy.status by source_id before retrying.", []string{"name"}, "content", "url", "host_download", "interval_hours")
 	importSchema["anyOf"] = []map[string][]string{{"required": {"content"}}, {"required": {"url"}}}
 	proxy("refresh", "Refresh the source id from proxy.status. Local sources need new content. Use confirm_refresh with the reviewed job ID to confirm a conflicting update.", []string{"id"}, "content", "host_download", "confirm_refresh")
 	proxy("edit", "Edit a source by id from proxy.status. Supply its name, an optional subscription URL and the refresh interval in hours. Omitting the interval selects manual refresh.", []string{"id", "name"}, "url", "interval_hours")
-	proxy("edit-node", "Update a local node's server and port. Read both the source id and node_id from proxy.status.", []string{"id", "node_id", "server", "server_port"})
+	editNode := proxy("edit-node", "Set server and server_port on a local node, or reality_mlkem on a VLESS REALITY node. Use source to follow the subscription or local profile, on or off to retain a local choice across refreshes. Read id and node_id from proxy.status.", []string{"id", "node_id"}, "server", "server_port", "reality_mlkem")
+	editNode["anyOf"] = []map[string][]string{{"required": {"server", "server_port"}}, {"required": {"reality_mlkem"}}}
+	editNode["properties"].(map[string]any)["reality_mlkem"] = map[string]any{"type": "string", "enum": []string{"source", "on", "off"}}
 	proxy("delete", "Remove the source identified by id from proxy.status.", []string{"id"})
 	proxy("select", "Select one exit by node_id. For multiple hops use proxy.route.", []string{"node_id"}, "port")
-	routeSchema := proxy("route", "Apply node_ids or structured hops in order from entry to final exit. The final hop must be a single node.", nil, "node_ids", "hops", "port")
+	routeSchema := proxy("route", "Apply node_ids or structured hops in order from entry to final exit. The final hop must be a single node. If proxy_check_pending is true, the route was applied without verifying connectivity. Use settings.probe to check the exit.", nil, "node_ids", "hops", "port")
 	routeSchema["oneOf"] = []map[string][]string{{"required": {"node_ids"}}, {"required": {"hops"}}}
 	routeSchema["examples"] = []map[string][]string{{"node_ids": {"relay-node-id", "exit-node-id"}}}
 	proxy("restart", "Restart the current proxy route, optionally changing its listening port.", nil, "port")
@@ -153,7 +155,7 @@ func AgentOperations() []AgentOperation {
 		}
 		post("tailscale."+action, "Run the same Tailscale action as the workbench", "/api/tailscale/"+action, schema)
 	}
-	get("browser.preferences.get", "Read the browser homepage", "/api/browser/preferences")
+	get("browser.preferences.get", "Read the browser homepage, preferred engine and Chrome availability", "/api/browser/preferences")
 	post("browser.preferences.set", "Apply and persist the browser homepage with the same rollback as the UI", "/api/browser/preferences", object(map[string]string{"browser_home_url": "string"}))
 	get("browser.tabs", "Read browser tabs and state", "/api/browser/tabs")
 	for _, action := range []string{"settings", "cookies", "history", "extensions", "internal-page", "info", "new", "activate", "close", "navigate", "back", "forward", "reload", "editor", "editor-restart", "split"} {
@@ -183,6 +185,7 @@ type AgentError struct {
 	NextAction string `json:"next_action"`
 	Retryable  bool   `json:"retryable"`
 	HTTPStatus int    `json:"http_status,omitempty"`
+	MeasuredIP string `json:"measured_ip,omitempty"`
 }
 
 func (e *AgentError) Error() string { return e.Message }

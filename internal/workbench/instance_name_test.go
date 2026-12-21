@@ -18,7 +18,8 @@ import (
 
 func TestControllerNamesMatchCLIForIndependentProfiles(t *testing.T) {
 	base := os.TempDir()
-	if filepath.Separator == '/' {
+	// Respect short disk-backed TMPDIRs when /tmp itself is a tmpfs.
+	if filepath.Separator == '/' && len(base) > len("/var/tmp") {
 		base = "/tmp"
 	}
 	root, err := os.MkdirTemp(base, "vn")
@@ -65,7 +66,7 @@ func TestControllerNamesMatchCLIForIndependentProfiles(t *testing.T) {
 	if an != wantA || bn != wantB {
 		t.Fatalf("CLI names differ from their profile budgets: %q != %q, %q != %q", an, wantA, bn, wantB)
 	}
-	// /tmp keeps the POSIX fixture short enough to exercise different socket
+	// A short root keeps the POSIX fixture short enough to exercise different socket
 	// budgets. Deep Windows temp paths can legitimately reach the same minimum
 	// name; independent profile directories still isolate their state.
 	if filepath.Separator == '/' && (an == bn || len(bn) >= len(an) || len(an) >= 76) {

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { TriangleAlert } from "lucide-react";
 import { api } from "./api";
 import { SafetyMessage } from "./safety-message";
 import { useTranslation } from "./interface-language.mjs";
@@ -112,9 +113,13 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
     <p className="field-help">{data.running ? resourcesVerified ? tr("已从服务器核验容器所属资源组的实际限制。实时内存与 CPU 用量尚未提供。") : tr("无法确认运行中容器的实际资源限制，请查看下方错误或等待重新核验。") : tr("环境尚未运行，当前显示部署配置中的资源上限。")}</p>
     {resourceError && <p role="alert" className="error-message"><SafetyMessage message={resourceError} /></p>}
   </section>;
+  const highAllocation = draft && !draft.automatic && (
+    (data.half_memory_gib > 0 && draft.memory_gib > data.half_memory_gib) ||
+    (data.half_cpus > 0 && draft.cpus > data.half_cpus)
+  );
   return <section className="environment-versions resource-settings" aria-label={tr("计算资源")}>
     <h4>{tr("计算资源")}</h4>
-    <p className="field-help resource-intro">{tr("环境启动时确定自动内存上限，Windows 会为主机预留可用内存。日常保持完整可用上限以应对突发负载，仅在主机内存紧张时保守回收。CPU 按实际任务使用。")}</p>
+    <p className="field-help resource-intro">{tr("环境启动时确定自动内存上限，Windows 会为主机预留可用内存。CPU 按实际任务使用。")}</p>
     {draft ? <form className="resource-allocation" onSubmit={save}>
       <fieldset disabled={busy} className="resource-fields">
         <legend className="sr-only">{tr("资源配置")}</legend>
@@ -139,6 +144,10 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
       <p role={saved ? "status" : undefined} className="field-help resource-save-note">
         {saved ? tr("已保存，") : tr("保存后，")}{data.running ? tr("重启环境后生效。") : shrinkingDisk ? tr("点击下方按钮后生效。") : tr("下次启动环境时生效。")}
       </p>
+      {highAllocation && <p className="field-help resource-warning" role="status">
+        <TriangleAlert size={16} aria-hidden="true" />
+        {tr("CPU 或内存上限超过主机总量的一半，可能导致主机卡顿或环境启动失败。")}
+      </p>}
       {!data.running && data.disk_change_pending && !dirty && (
         <div className="resource-actions">
           <button className="text-button" type="button" disabled={busy} onClick={apply}>
@@ -158,7 +167,7 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
       {data.configured_disk_bytes > 0 && <div className="setting-summary-row"><span>{tr("环境硬盘用量")}</span><strong>{fresh && guest?.disk_total_bytes ? `${gib(guest.disk_used_bytes)} / ${gib(guest.disk_total_bytes)}` : tr("等待采样")}</strong></div>}
       {data.host_disk_allocated_bytes > 0 && <div className="setting-summary-row"><span>{tr("主机硬盘实际占用")}</span><strong>{gib(data.host_disk_allocated_bytes)}</strong></div>}
       {fresh && guest?.oom_kills > 0 && <p className="field-help" role="status">{tr("本次环境启动后，系统因内存不足终止过") + " "}{guest.oom_kills}{" " + tr("个进程。请降低重任务的并行数量，或使用内存更多的主机。")}</p>}
-      {(observation?.pressure || observation?.host_pressure) && <p className="field-help" role="status">{observation.host_pressure ? tr("主机内存紧张，暂缓扩大分配。") : tr("环境内存紧张，正在上限内增加可用内存。达到上限后请减少同时运行的任务。")}</p>}
+      {(observation?.pressure || observation?.host_pressure) && <p className="field-help" role="status">{observation.host_pressure ? tr("主机内存紧张，请关闭不需要的应用。") : tr("环境内存紧张，请减少同时运行的任务。")}</p>}
     </div>}
     {(resourceError || observation?.error) && <p role="alert" className="error-message"><SafetyMessage message={resourceError || observation.error} /></p>}
     {data?.running && <details className="resource-observation-note"><summary>{tr("资源统计说明")}</summary><p className="field-help">{tr("内存用量不含可回收缓存；这些数值反映环境内部状态，主机系统监视器还会统计虚拟化开销。")}</p></details>}

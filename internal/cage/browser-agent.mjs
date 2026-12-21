@@ -5,15 +5,16 @@ const runFile = promisify(execFile);
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, constants } from "node:fs";
 import { open } from "node:fs/promises";
 import http from "node:http";
-import { auditBrowser } from "./browser-audit.mjs";
-import { saveHomepage } from "./browser-homepage.mjs";
+import { auditBrowser, classifyAuditFailure, waitUntilTabOpenSettles } from "./browser-audit.mjs";
+import { browserLauncher, separateBrowserGroup, stopFailedBrowser } from "./browser-launch.mjs";
+import { saveHomepage, nativeTabHomes, restoreStartupHome, startupHomeAllowed } from "./browser-homepage.mjs";
 import { BrowserVault } from "./browser-vault.mjs";
 import { agentLoginMode, LoginBrowser, formatCDPDiagnostic, isClaudeSignIn } from "./browser-login.mjs";
 import { PrivateBrowser } from "./browser-private.mjs";
 import { PluginBrowser, PluginCookies, clipboardReadGuard } from "./browser-plugin.mjs";
 import { browserCookies, AccountLoginCookies } from "./browser-cookies.mjs";
 import { BrowserExtensions, extensionUploadLimit } from "./browser-extensions.mjs";
-import { BrowserHistory } from "./browser-history.mjs";
+import { BrowserHistory, navigationEntry } from "./browser-history.mjs";
 import { BrowserClipboard } from "./browser-clipboard.mjs";
 import { BrowserVisibility, rememberOpener, targetAfterClose } from "./browser-visibility.mjs";
 import { BrowserWheel, createActivitySignal, createPointerProbe } from "./browser-wheel.mjs";
@@ -57,7 +58,8 @@ function rememberSelection() {
 }
 const downloadPath = "/home/cage-browser/Downloads";
 mkdirSync(downloadPath, { recursive: true });
-const browserBinary = "/usr/bin/chromium";
+const launchBrowser = browserLauncher();
+const startup = new AbortController();
 const splitDirectory = "/usr/local/lib/cage-split";
 const extensionId = createHash("sha256").update(splitDirectory).digest("hex").slice(0, 32)
   .replace(/./g, c => String.fromCharCode(97 + parseInt(c, 16)));
@@ -100,9 +102,7 @@ const flags = [
 ];
 const freshProfile = !existsSync("/home/cage-browser/profile/Default/Sessions");
 if (freshProfile) flags.push("about:blank");
-const chrome = spawn(browserBinary, flags, {
-  stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"],
-});
+let chrome;
 let sequence = 0,
   buffer = Buffer.alloc(0),
   activeId = "",
@@ -136,8 +136,8 @@ const pending = new Map(),
   targets = new Map(),
   sessions = new Map();
 const closingTargets = new Map();
-const homepageRedirects = new Map();
-const isNativeNewTab = url => /^chrome:\/\/(newtab|new-tab-page|new-tab-page-third-party)\/?(?:[?#].*)?$/.test(url);
+const startupHomes = new Set();
+const homepageRedirects = nativeTabHomes({ targets, startupHomes, home: () => homeURL, session, cdp });
 // Developer tools share the window with the page they inspect, or cover it.
 const inspectors = new Set();
 const pointerProbe = createPointerProbe();
@@ -243,14 +243,23 @@ function cdp(method, params = {}, sessionId, timeout = 4500) {
   });
 }
 
+function restoreHomepage(id, committedFrame) {
+  if (ready && !shuttingDown) void homepageRedirects.update(id, committedFrame)?.catch(error => console.error("Could not open homepage:", error.message));
+}
+
 function updateTargetInfo(t) {
   if (t.url.startsWith("devtools://")) inspectors.add(t.targetId);
   else inspectors.delete(t.targetId);
-  if (!isBrowserTab(t)) return;
+  if (!isBrowserTab(t)) {
+    if (targets.has(t.targetId)) homepageRedirects.cancel(t.targetId);
+    return;
+  }
   const fresh = !targets.has(t.targetId);
   const previous = targets.get(t.targetId);
   targets.set(t.targetId, pluginBrowser.tab(privateBrowser.tab(loginBrowser.tab(rememberOpener(t, previous), previous))));
-  if (isNativeNewTab(t.url)) void restoreHomepage(t.targetId).catch(error => console.error("Could not open homepage:", error.message));
+  const eligible = startupHomeAllowed(targets.get(t.targetId), homeURL);
+  if (!eligible) startupHomes.delete(t.targetId);
+  restoreHomepage(t.targetId);
   if (fresh && !openingTargets) void session(t.targetId).catch(() => {});
   if (t.targetId === activeId) rememberSelection();
   broadcastState();
@@ -259,16 +268,6 @@ function updateTargetInfo(t) {
     void activate(t.targetId, true).catch(() => {});
   else if (ready && fresh && !openingTargets)
     void visibility.sync().catch(() => {});
-}
-
-function restoreHomepage(id) {
-  if (homepageRedirects.has(id)) return homepageRedirects.get(id);
-  const pending = mutate(async () => {
-    if (!isNativeNewTab(targets.get(id)?.url)) return;
-    await cdp("Page.navigate", { url: homeURL }, await session(id));
-  }).finally(() => homepageRedirects.delete(id));
-  homepageRedirects.set(id, pending);
-  return pending;
 }
 
 async function auditCDP(method, params, ...args) {
@@ -292,7 +291,7 @@ async function auditCDP(method, params, ...args) {
     complete();
   }
 }
-chrome.stdio[4].on("data", (chunk) => {
+function receiveCDP(chunk) {
   buffer = Buffer.concat([buffer, chunk]);
   let end;
   while ((end = buffer.indexOf(0)) >= 0) {
@@ -304,6 +303,7 @@ chrome.stdio[4].on("data", (chunk) => {
     } catch {
       continue;
     }
+    if (!event || typeof event !== "object") continue;
     if (event.id) {
       const call = pending.get(event.id);
       if (!call) continue;
@@ -342,6 +342,7 @@ chrome.stdio[4].on("data", (chunk) => {
       else updateTargetInfo(t);
     }
     if (event.method === "Target.targetDestroyed") {
+      homepageRedirects.forget(p.targetId);
       auditExclusions.delete(p.targetId);
       deferredTargetInfo.delete(p.targetId);
       inspectors.delete(p.targetId);
@@ -360,6 +361,7 @@ chrome.stdio[4].on("data", (chunk) => {
       const wasPrivate = closed.incognito;
       vault.remove(p.targetId);
       targets.delete(p.targetId);
+      startupHomes.delete(p.targetId);
       browserClipboard.detachTab(p.targetId);
       favicons.delete(p.targetId);
       documents.delete(p.targetId);
@@ -380,7 +382,10 @@ chrome.stdio[4].on("data", (chunk) => {
       downloads.begin(p.guid, p.suggestedFilename);
     if (event.method === "Browser.downloadProgress") downloads.progress(p);
     const uploadTab = uploadSessions.get(event.sessionId);
+    if (uploadTab && event.method === "Page.frameStartedNavigating")
+      homepageRedirects.navigating(uploadTab, p.frameId, p.url);
     if (uploadTab && event.method === "Page.frameNavigated" && !p.frame?.parentId) {
+      restoreHomepage(uploadTab, p.frame);
       documents.set(uploadTab, p.frame.loaderId);
       favicons.delete(uploadTab);
       faviconRequests.delete(uploadTab);
@@ -397,7 +402,7 @@ chrome.stdio[4].on("data", (chunk) => {
     if (uploadTab && event.method === "Page.frameNavigated" && !p.frame?.parentId)
       uploads.cancelTab(uploadTab);
   }
-});
+}
 // systemd restarts the controller after an unexpected error. Record its kind
 // and source line only: error messages can carry page addresses.
 const fatal = kind => error => {
@@ -407,23 +412,49 @@ const fatal = kind => error => {
 };
 process.on("uncaughtException", fatal("uncaught exception"));
 process.on("unhandledRejection", fatal("unhandled rejection"));
-chrome.on("exit", (code, signal) => {
-  // Record only how Chromium ended; never page addresses or contents.
-  if (!shuttingDown) console.error(`Chromium exited unexpectedly: code=${code} signal=${signal}`);
-  ready = false;
-  for (const p of pending.values()) {
-    clearTimeout(p.timer);
-    p.reject(new Error("Browser stopped"));
-  }
-  pending.clear();
-  process.exit(shuttingDown ? 0 : 1);
-});
-for (const channel of chrome.stdio.slice(3))
-  channel.on("error", (error) => {
-    if (shuttingDown) return;
-    console.error(`Chromium control pipe failed: ${error?.code || error?.name || "unknown"}`);
-    process.exit(1);
+async function startDesktop(browserBinary) {
+  const detached = separateBrowserGroup(browserBinary);
+  const child = chrome = spawn(browserBinary, flags, {
+    stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"], detached,
   });
+  let starting = true;
+  const disconnected = diagnostic => {
+    if (chrome !== child) return;
+    ready = false;
+    for (const p of pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error("Browser stopped"));
+    }
+    pending.clear();
+    if (starting) return;
+    if (!shuttingDown) console.error(diagnostic);
+    process.exit(shuttingDown ? 0 : 1);
+  };
+  const abort = () => disconnected();
+  startup.signal.addEventListener("abort", abort, { once: true });
+  child.on("error", error => disconnected(`Chromium process failed: ${error.code}`));
+  child.once("exit", (code, signal) => disconnected(`Chromium exited unexpectedly: code=${code} signal=${signal}`));
+  try {
+    if (!child.pid) throw new Error("Chromium could not start");
+    for (const channel of child.stdio.slice(3))
+      channel.on("error", error => disconnected(`Chromium control pipe failed: ${error.code || error.name}`));
+    child.stdio[4].on("data", receiveCDP);
+    // After startup let Chromium finish flushing its profile before exiting.
+    child.stdio[4].once("end", () => { if (starting) disconnected(); });
+    // Keep the cold-start allowance separate from ordinary command timeouts.
+    const version = await cdp("Browser.getVersion", {}, undefined, 30000);
+    if (!version?.protocolVersion || !version.product) throw new Error("Invalid browser handshake");
+    starting = false;
+  } catch (error) {
+    chrome = undefined;
+    child.stdio[4]?.off("data", receiveCDP);
+    buffer = Buffer.alloc(0);
+    await stopFailedBrowser(child, detached);
+    throw error;
+  } finally {
+    startup.signal.removeEventListener("abort", abort);
+  }
+}
 async function applyTabColorScheme(sessionId) {
   await cdp("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-color-scheme", value: browserTheme }],
@@ -459,8 +490,7 @@ function scheduleSplitMeasure() {
         const [metrics, history] = await Promise.all([
           cdp("Page.getLayoutMetrics", {}, sid), cdp("Page.getNavigationHistory", {}, sid),
         ]);
-        return { width: metrics.cssLayoutViewport.clientWidth, back: history.currentIndex > 0,
-          forward: history.currentIndex < history.entries.length - 1 };
+        return { width: metrics.cssLayoutViewport.clientWidth, ...navigationState(history) };
       }));
       if (pair !== splitView) return;
       const fraction = pages[0].width / (pages[0].width + pages[1].width);
@@ -582,6 +612,9 @@ async function activate(id, focus = false) {
     await cdp("Target.activateTarget", { targetId: id }).catch(() => {});
   }
   await session(id);
+  // A download popup can close during session attachment. Its opener is
+  // still active, or targetDestroyed has already selected a live tab.
+  if (!targets.has(id)) throw new Error("Tab no longer exists");
   activeId = id;
   void refreshNavigation();
   rememberSelection();
@@ -703,6 +736,9 @@ async function tabState() {
   await refreshNavigation();
   return publicState();
 }
+function navigationState(history) {
+  return { back: !!navigationEntry(history, -1), forward: !!navigationEntry(history, 1) };
+}
 async function refreshNavigation() {
   const id = activeId, sequence = ++navigationSequence;
   if (!targets.has(id)) return;
@@ -710,11 +746,7 @@ async function refreshNavigation() {
     const history = await cdp("Page.getNavigationHistory", {}, await session(id));
     // A slow response for an earlier navigation must not replace newer state.
     if (id !== activeId || sequence !== navigationSequence || !targets.has(id)) return;
-    navigation = {
-      id,
-      back: history.currentIndex > 0,
-      forward: history.currentIndex < history.entries.length - 1,
-    };
+    navigation = { id, ...navigationState(history) };
     broadcastState();
   } catch {
     // Keep the last confirmed state while the browser is temporarily unavailable.
@@ -749,6 +781,7 @@ function publicState() {
     uploads: uploads.snapshot(),
     tabs: [...targets.values()].map((t) => ({
       id: t.targetId,
+      startupHome: startupHomes.has(t.targetId) || undefined,
       incognito: Boolean(t.incognito),
       login: Boolean(t.login),
       plugin: Boolean(t.plugin),
@@ -931,14 +964,20 @@ const server = http.createServer(async (req, res) => {
     if (["/phone-browser/open", "/phone-browser/action", "/phone-browser/frame", "/phone-browser/close", "/phone-browser/history"].includes(req.url)) {
       // Load only for a phone operation, keeping desktop startup independent.
       const { PhoneBrowser } = await import("./browser-phone.mjs");
-      phoneBrowser ??= new PhoneBrowser({ binary: browserBinary });
+      phoneBrowser ??= new PhoneBrowser({ launchBrowser });
+      const op = req.url.slice("/phone-browser/".length);
+      const controller = op === "open" ? new AbortController() : null;
+      const cancel = () => controller.abort();
+      if (controller) {
+        if (res.destroyed) return;
+        res.once("close", cancel);
+      }
       try {
-        const op = req.url.slice("/phone-browser/".length);
-        res.end(JSON.stringify(op === "history" ? await phoneBrowser.history(input) : await phoneBrowser.run(op, input)));
+        res.end(JSON.stringify(op === "history" ? await phoneBrowser.history(input) : await phoneBrowser.run(op, input, controller?.signal)));
       } catch (error) {
         res.writeHead([403, 409, 410, 503].includes(error.status) ? error.status : 400);
         res.end(JSON.stringify({ error: error.message }));
-      }
+      } finally { res.off("close", cancel); }
       return;
     }
     if (req.url === "/desktop-focus") {
@@ -977,7 +1016,18 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (req.url === "/audit") {
-      if (typeof input.timezone !== "string" || input.timezone.length > 128) throw new Error("诊断时区无效");
+      if (typeof input?.timezone !== "string" || !input.timezone || input.timezone.length > 128)
+        throw new Error("诊断时区无效");
+      // Settings-only monitoring reads the profile. It does not need to run
+      // while a user tab is still being created; that race is what times the
+      // sample out and looks like a timezone failure.
+      if (input.network !== true) {
+        const stillOpening = await waitUntilTabOpenSettles(
+          () => openingTargets > 0,
+          (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        );
+        if (stillOpening) throw Object.assign(new Error("tab open"), { code: "browser_busy" });
+      }
       res.end(JSON.stringify(await auditBrowser(auditCDP, auditExclusions, input.network === true, input.timezone, input.device === true)));
       return;
     }
@@ -1036,12 +1086,6 @@ const server = http.createServer(async (req, res) => {
         if (url === "about:blank") throw new Error("Homepage must be an HTTP(S) URL");
         saveHomepage(homepageFile, url);
         homeURL = url;
-        for (const tab of targets.values()) {
-          if (tab.url === "about:blank" || isNativeNewTab(tab.url)) {
-            const sid = await session(tab.targetId);
-            await cdp("Page.navigate", { url: homeURL }, sid);
-          }
-        }
         return { ok: true };
       }
       if (req.url === "/split") return setSplit(input);
@@ -1103,6 +1147,10 @@ const server = http.createServer(async (req, res) => {
       }
       const id = input.id || activeId;
       if (!targets.has(id)) throw new Error("Tab no longer exists");
+      if (["/navigate", "/back", "/forward", "/close"].includes(req.url) || (req.url === "/reload" && input.mode !== "startup")) {
+        homepageRedirects.cancel(id);
+        if (req.url !== "/close" && startupHomes.delete(id)) broadcastState();
+      }
       switch (req.url) {
         case "/cookies": return browserCookies(cdp, session, { ...targets.get(id), url: publicURL(targets.get(id)) }, input);
         case "/copy-context": {
@@ -1170,13 +1218,19 @@ const server = http.createServer(async (req, res) => {
           await loginBrowser.resumeAuthorization(input.id, session);
           break;
         case "/reload":
+          if (input.mode === "startup") {
+            await restoreStartupHome(input.id, homeURL, {
+              pending: startupHomes, targets, active: () => activeId, session, cdp, changed: broadcastState,
+            });
+            break;
+          }
           await cdp("Page.reload", {}, await session(id));
           break;
         case "/back":
         case "/forward": {
           const sid = await session(id),
             h = await cdp("Page.getNavigationHistory", {}, sid),
-            entry = h.entries[h.currentIndex + (req.url === "/back" ? -1 : 1)];
+            entry = navigationEntry(h, req.url === "/back" ? -1 : 1);
           if (entry)
             await cdp(
               "Page.navigateToHistoryEntry",
@@ -1197,6 +1251,14 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ code: "disk_full" }));
       return;
     }
+    // Readiness and body parsing can fail before the audit route is reached.
+    // Do not echo JSON parse errors: they may quote part of the request.
+    const failure = classifyAuditFailure(error);
+    if (req.url === "/audit" || (req.url === "/health" && !ready) || failure.code === "cdp_timeout") {
+      res.writeHead(failure.status);
+      res.end(JSON.stringify({ error: failure.error, stage: failure.stage, code: failure.code }));
+      return;
+    }
     res.writeHead(400);
     res.end(JSON.stringify({ error: error.message }));
   }
@@ -1207,9 +1269,7 @@ const server = http.createServer(async (req, res) => {
 server.keepAliveTimeout = 45000;
 server.listen(18500, "127.0.0.1");
 (async () => {
-  // A cold guest can spend several seconds initializing the sandbox and fonts.
-  // Keep ordinary commands bounded separately from this initial handshake.
-  await cdp("Browser.getVersion", {}, undefined, 30000);
+  await launchBrowser(startDesktop, startup.signal);
   await cdp("Target.setDiscoverTargets", { discover: true });
   const { targetInfos } = await cdp("Target.getTargets");
   for (const t of targetInfos) {
@@ -1221,7 +1281,7 @@ server.listen(18500, "127.0.0.1");
     downloadPath,
     eventsEnabled: true,
   });
-  if (!targets.size) await newTab();
+  if (!targets.size) await newTab("about:blank");
   else
     await activate(
       [...targets.values()].find((t) => t.url === restoreURL)?.targetId ||
@@ -1229,16 +1289,22 @@ server.listen(18500, "127.0.0.1");
     );
   await setSplit({}).catch(() => {});
   await browserExtensions.restore();
-  for (const tab of targets.values()) if (isNativeNewTab(tab.url)) await restoreHomepage(tab.targetId);
-  if (freshProfile && activeId && targets.get(activeId)?.url === "about:blank")
-    await cdp("Page.navigate", { url: homeURL }, await session(activeId));
+  // Startup precedes the workbench's network check and homepage sync.
+  for (const tab of targets.values()) {
+    if ((tab.url !== "about:blank" || tab.targetId === activeId) && startupHomeAllowed(tab, homeURL))
+      startupHomes.add(tab.targetId);
+  }
   ready = true;
+  broadcastState();
 })().catch(error => {
+  if (shuttingDown) process.exit(0);
   console.error("Browser startup failed:", error.message);
   process.exit(1);
 });
 process.on("SIGTERM", () => {
   shuttingDown = true;
+  homepageRedirects.shutdown();
+  startup.abort();
   server.close();
   void phoneBrowser?.dispose();
   void Promise.allSettled([loginBrowser.shutdown(), pluginBrowser.shutdown()]).finally(() => cdp("Browser.close")).catch(() => {});

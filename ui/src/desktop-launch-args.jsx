@@ -3,6 +3,7 @@ import { api } from "./api";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { formatLaunchArgs, parseLaunchArgs, sameLaunchArgs } from "./desktop-launch-args-state.mjs";
+import { desktopAppPath } from "./plugin-desktop-app-state.mjs";
 
 export function DesktopLaunchArgsForm({
   args = [],
@@ -66,69 +67,62 @@ export function DesktopLaunchArgsForm({
 }
 
 export function PluginDesktopAppLaunchSettings({ plugin, hidden = false }) {
-  const tr = useTranslation();
   const apps = plugin?.contributes?.desktop_apps || [];
-  const [argsByApp, setArgsByApp] = useState({});
-  const [savingApp, setSavingApp] = useState("");
+  if (!plugin?.name || !apps.length || hidden) return null;
+  return (
+    <div className="plugin-desktop-launch-settings">
+      {apps.map(app => {
+        const path = desktopAppPath(plugin.name, app.id) + "/launch-args";
+        return <PluginLaunchArgs key={path} path={path} title={app.title || app.id} multiple={apps.length > 1} />;
+      })}
+    </div>
+  );
+}
+
+function PluginLaunchArgs({ path, title, multiple }) {
+  const tr = useTranslation();
+  const [args, setArgs] = useState(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [savedApp, setSavedApp] = useState("");
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    if (!plugin?.name || !apps.length) return;
     let cancelled = false;
-    setError("");
-    setSavedApp("");
-    void Promise.all(apps.map(async (app) => {
-      const path = `/desktop-apps/${encodeURIComponent(plugin.name)}/${encodeURIComponent(app.id)}/launch-args`;
-      try {
-        const reply = await api(path);
-        return [app.id, Array.isArray(reply?.args) ? reply.args : []];
-      } catch {
-        return [app.id, []];
-      }
-    })).then((entries) => {
-      if (!cancelled) setArgsByApp(Object.fromEntries(entries));
+    void api(path).then(reply => {
+      if (!cancelled) setArgs(Array.isArray(reply?.args) ? reply.args : []);
+    }).catch(e => {
+      if (!cancelled) setError(localizeBackendMessage(e.message));
     });
     return () => { cancelled = true; };
-  }, [plugin?.name, apps.map((app) => app.id).join("\0")]);
+  }, [path]);
 
-  if (!apps.length || hidden) return null;
-
-  const save = async (appId, nextArgs) => {
-    setSavingApp(appId);
+  const save = async nextArgs => {
+    setSaving(true);
     setError("");
-    setSavedApp("");
+    setSaved(false);
     try {
-      const path = `/desktop-apps/${encodeURIComponent(plugin.name)}/${encodeURIComponent(appId)}/launch-args`;
       const reply = await api(path, { args: nextArgs });
-      const saved = Array.isArray(reply?.args) ? reply.args : nextArgs;
-      setArgsByApp((prev) => ({ ...prev, [appId]: saved }));
-      setSavedApp(appId);
+      setArgs(Array.isArray(reply?.args) ? reply.args : nextArgs);
+      setSaved(true);
     } catch (e) {
       setError(localizeBackendMessage(e.message, tr));
     } finally {
-      setSavingApp("");
+      setSaving(false);
     }
   };
 
   return (
-    <div className="plugin-desktop-launch-settings">
+    <div className="plugin-desktop-launch-item">
       {error && <p className="account-error" role="alert">{error}</p>}
-      {apps.map((app) => (
-        <div key={app.id} className="plugin-desktop-launch-item">
-          <DesktopLaunchArgsForm
-            args={argsByApp[app.id] || []}
-            label={apps.length > 1 ? tr("{0} 启动参数", app.title || app.id) : tr("自定义启动参数")}
-            ariaLabel={tr("{0} 启动参数", app.title || app.id)}
-            hint={tr("启动桌面应用时附加的参数，多个参数用空格分隔，修改后需重启应用窗口生效。")}
-            busy={savingApp === app.id}
-            onSave={(nextArgs) => save(app.id, nextArgs)}
-          />
-          {savedApp === app.id && (
-            <p className="field-help" role="status">{tr("启动参数已保存，重启应用窗口后生效。")}</p>
-          )}
-        </div>
-      ))}
+      <DesktopLaunchArgsForm
+        args={args || []}
+        label={multiple ? tr("{0} 启动参数", title) : tr("自定义启动参数")}
+        ariaLabel={tr("{0} 启动参数", title)}
+        hint={tr("启动桌面应用时附加的参数，多个参数用空格分隔，修改后需重启应用窗口生效。")}
+        busy={saving || args === null}
+        onSave={save}
+      />
+      {saved && <p className="field-help" role="status">{tr("启动参数已保存，重启应用窗口后生效。")}</p>}
     </div>
   );
 }

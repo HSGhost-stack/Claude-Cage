@@ -152,7 +152,7 @@ func TestDesktopPhonePairingLifecycle(t *testing.T) {
 		t.Fatalf("desktop session could overwrite phone model: %d", w.Code)
 	}
 	testSharedPhoneFavorites(t, ctx, s, client)
-	testPairedBrowser(t, ctx, s, client, networkGate)
+	client = testPairedBrowser(t, ctx, s, client, networkGate, connect)
 	read(client, 423)
 	client.Close()
 	s.phones.mu.Lock()

@@ -18,6 +18,13 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 	if err != nil {
 		return nil, err
 	}
+	// The requested worktree (already named) is replayed after the login;
+	// refuse a project that cannot hold one before asking for a login.
+	if input.Worktree != nil {
+		if err := checkTerminalWorktreeProject(input.Workspace); err != nil {
+			return nil, err
+		}
+	}
 	ctx, done, err := s.beginActivity(epoch)
 	if err != nil {
 		return nil, err
@@ -42,6 +49,13 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 	}
 	go func() {
 		defer done()
+		defer func() {
+			// Failure or cancellation leaves a finished login tab, with no
+			// replacement left to protect from bulk cleanup.
+			login.mu.Lock()
+			login.loginPending = false
+			login.mu.Unlock()
+		}()
 		select {
 		case <-ctx.Done():
 			return

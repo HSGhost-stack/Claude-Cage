@@ -126,22 +126,106 @@ func (s *Server) openAccountBrowserPage(ctx context.Context, a claudeAccount, ad
 	if err := s.changeAccountDesktop(ctx, a.DesktopInstanceID, a, "browser"); err != nil {
 		return err
 	}
+	if address == "" {
+		s.mu.Lock()
+		home := browserHomeURL(s.preferences)
+		s.mu.Unlock()
+		return s.sendAccountBrowserAddress(ctx, a, home, true)
+	}
 	return s.sendAccountBrowser(ctx, a, address)
 }
 
 // Send the URL on stdin so SSH command arguments and sudo logs do not carry
 // official authorization links. The guest opens it in the account display.
 func (s *Server) sendAccountBrowser(parent context.Context, a claudeAccount, address string) error {
+	return s.sendAccountBrowserAddress(parent, a, address, false)
+}
+
+func (s *Server) sendAccountBrowserAddress(parent context.Context, a claudeAccount, address string, initial bool) error {
 	if !a.BrowserProfile || !validClaudeID(a.DesktopInstanceID) {
 		return errors.New("账号浏览器配置无效")
 	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
-	command := "exec " + accountBrowserOpener + " --account-id " + a.DesktopInstanceID + " --stdin"
+	mode := " --stdin"
+	if initial {
+		mode = " --initial"
+	}
+	command := "exec " + accountBrowserOpener + " --account-id " + a.DesktopInstanceID + mode
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
 	cmd.Stdin = strings.NewReader(address)
+	// Starting or reusing the display does not authorize a later navigation.
+	if !s.browserNetworkReady() {
+		return errBrowserNetwork
+	}
 	if err := cmd.Run(); err != nil {
 		return errors.New("账号浏览器未能打开页面，请确认配置已打开。")
+	}
+	return nil
+}
+
+// The CLI uses the guest profile as its --login-id, including for
+// --finish-login. Neither the terminal ID nor the display ID is a fallback.
+func (m *terminalManager) accountBrowserLogin(accountID string) *terminalSession {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var login *terminalSession
+	for _, t := range m.sessions {
+		t.mu.Lock()
+		match := t.kind == "claude-login" && t.agent == "" && t.claudeAccountID == accountID &&
+			!t.closed && !t.dismissed && !t.conversationEnded
+		t.mu.Unlock()
+		if !match {
+			continue
+		}
+		select {
+		case <-t.done:
+			continue
+		default:
+		}
+		if login != nil || !validClaudeID(t.loginGuestID) {
+			return nil
+		}
+		login = t
+	}
+	return login
+}
+
+func (s *Server) resumeAccountBrowserLogin(parent context.Context, a claudeAccount) error {
+	return s.openAccountBrowserLogin(parent, a, s.terminals.accountBrowserLogin(a.ID), "")
+}
+
+// Manual navigation and resume must address the same live login. Starting
+// the display can take long enough for that terminal to exit or be replaced.
+func (s *Server) openAccountBrowserLogin(parent context.Context, a claudeAccount, login *terminalSession, address string) error {
+	unavailable := errors.New("授权已结束，请重新发起登录。")
+	if !a.BrowserProfile || !validClaudeID(a.DesktopInstanceID) || !validClaudeID(a.ID) ||
+		login == nil || s.terminals.accountBrowserLogin(a.ID) != login {
+		return unavailable
+	}
+	if err := s.changeAccountDesktop(parent, a.DesktopInstanceID, a, "browser"); err != nil {
+		return err
+	}
+	if s.terminals.accountBrowserLogin(a.ID) != login {
+		return unavailable
+	}
+	if !s.browserNetworkReady() {
+		return errBrowserNetwork
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	mode := " --resume-login"
+	if address != "" {
+		mode = " --stdin"
+	}
+	command := "exec " + accountBrowserOpener + " --account-id " + a.DesktopInstanceID + " --login-id " + login.loginGuestID + mode
+	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
+	cmd.Stdin = strings.NewReader(address)
+	if cmd.Run() != nil {
+		if address != "" {
+			return errors.New("账号浏览器未能打开页面，请确认配置已打开。")
+		}
+		return unavailable
 	}
 	return nil
 }

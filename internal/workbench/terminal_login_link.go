@@ -71,12 +71,14 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 	defer s.op.Unlock()
 	terminal.mu.Lock()
 	agent, account := terminal.agent, terminal.agentAccountID
+	codeLogin := agent == "" && terminal.kind == "claude-login"
 	terminal.mu.Unlock()
 	s.mu.Lock()
 	preferences := s.preferences
 	s.mu.Unlock()
 	reuse := preferences.ReuseClaudeLogin
 	var a claudeAccount
+	var agentProfile string
 	if agent != "" {
 		p, ok := s.agentApp(agent)
 		if !ok || !agentAuthorizationURL(input.URL, s.agentLoginURLs(p)) {
@@ -91,6 +93,7 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 			requestError(w, err)
 			return
 		}
+		agentProfile = agentLoginProfile(p, record)
 		if !record.isDefault() {
 			a.ID, a.ProxyNodeID, a.Source = record.ID, record.ProxyNodeID, "agent"
 		}
@@ -107,13 +110,14 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	login := terminal.id
-	if terminal.loginGuestID != "" {
-		// Match the official CLI helper's private browser and cleanup key.
-		login = terminal.loginGuestID
-	}
 	if a.BrowserProfile {
-		if err := s.openAccountBrowserPage(r.Context(), a, input.URL); err != nil {
+		var err error
+		if codeLogin {
+			err = s.openAccountBrowserLogin(r.Context(), a, terminal, input.URL)
+		} else {
+			err = s.openAccountBrowserPage(r.Context(), a, input.URL)
+		}
+		if err != nil {
 			requestError(w, err)
 			return
 		}
@@ -124,10 +128,17 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, map[string]string{"desktop_instance_id": a.DesktopInstanceID, "account_id": a.ID})
 		return
 	}
+	login := terminal.id
+	if terminal.loginGuestID != "" {
+		// Match the official CLI helper's private browser and cleanup key.
+		login = terminal.loginGuestID
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 	open := map[string]any{"login": login, "url": input.URL, "private": !reuse}
-	if a.Source != "" {
+	if agentProfile != "" {
+		open["account"] = agentProfile
+	} else if a.Source != "" {
 		open["account"] = a.ID
 	}
 	if a.ProxyNodeID != "" {

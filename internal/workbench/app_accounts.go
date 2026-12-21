@@ -87,6 +87,9 @@ type appAccountScheduling struct {
 }
 
 type appAccountsEntry struct {
+	// The preferred window is a shortcut, independent of CLI scheduling and home ownership.
+	PreferredDesktop  string   `json:"preferred_desktop,omitempty"`
+	DefaultLaunchArgs []string `json:"default_launch_args,omitempty"`
 	appAccountInfo
 	Scheduling    appAccountScheduling `json:"scheduling"`
 	Accounts      []appAccountView     `json:"accounts"`

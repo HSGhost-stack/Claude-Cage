@@ -26,7 +26,7 @@ const { page, browser, errors } = await createWorkbench({
     }}));
     await page.route("**/api/desktop-instances/" + id + "/browser*", route => {
       const action = new URL(route.request().url()).pathname.split("/").at(-1);
-      if (action !== "browser" && action !== "browser-ip" && action !== "browser-claude") return route.fallback();
+      if (action !== "browser" && action !== "browser-ip" && action !== "browser-claude" && action !== "browser-resume") return route.fallback();
       actions.push(action);
       return route.fulfill({ json: { id: action, running: false } });
     });
@@ -77,7 +77,9 @@ try {
   await pane.getByRole("button", { name: "claude.ai" }).click();
   await pane.getByRole("button", { name: "授权 Code" }).click();
   await pane.getByRole("button", { name: "取消授权" }).waitFor();
-  assert.deepEqual(actions, ["browser", "browser-ip", "browser-claude", "code-login"]);
+  await pane.getByRole("button", { name: "返回 Code 授权页" }).click();
+  await pane.getByRole("button", { name: "新标签页" }).and(page.locator("button:enabled")).waitFor();
+  assert.deepEqual(actions, ["browser", "browser-ip", "browser-claude", "code-login", "browser-resume"]);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

@@ -3,9 +3,10 @@ import { DisplaySizeWarning } from "./display-size-warning";
 import { AppAccountsNav } from "./app-accounts";
 import { appDesktopGroups } from "./app-accounts-state.mjs";
 import { claudeDesktopSizeKey } from "./display-size-warnings.mjs";
+import { rememberDragRelease, reorderedTap } from "./reordered-tap.mjs";
 import { HostPluginsNav, HostPluginsSidebar, PluginPagesNav } from "./host-plugins";
 import { shortcut } from "./platform.mjs";
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   CircleAlert,
@@ -34,11 +35,41 @@ import { desktopAvailability } from "./plugin-desktop-app-state.mjs";
 import { dropAfter, isClientProjectPath, moveItem, orderedProjects as sortProjects, projectAppearance, projectName } from "./workspace-state.mjs";
 import { ProjectAppearanceDialog, ProjectIcon } from "./project-appearance";
 import { WorkspaceTabs } from "./workspace-tabs";
-import { projectSessionRows, sessionKey, unassignedTerminalTabs } from "./session-order.mjs";
+import { SESSION_PREVIEW_LIMIT, endedTerminalTargets, previewSessionRows, projectSessionRows, runningTerminalTargets, sessionKey, terminalCounts, groupProjectSessions } from "./session-order.mjs";
+import { SidebarActionMenu } from "./sidebar-action-menu";
+import { menuAnchor } from "./anchored-menu.mjs";
 import { ProjectLaunchButtons, ProjectSources } from "./project-agents.jsx";
 import { AccountMenu } from "./account";
 import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
+
+function TerminalActions({ busy, tabs, onClear, onStop }) {
+  const tr = useTranslation();
+  const [menu, setMenu] = useState(null);
+  const label = tr("{0} 的操作", tr("终端"));
+  const counts = terminalCounts(tabs);
+  return <>
+    <button type="button" className="icon-button terminal-actions-trigger"
+      aria-label={label} title={label} aria-haspopup="menu" aria-expanded={Boolean(menu)}
+      aria-controls={menu ? "terminal-actions" : undefined} disabled={busy}
+      onClick={event => setMenu(menu ? null : menuAnchor(event))}>
+      <MoreHorizontal size={15} />
+    </button>
+    {menu && <SidebarActionMenu id="terminal-actions" menu={menu} label={label} onClose={() => setMenu(null)}>
+      <div className="terminal-counts" role="presentation">
+        {tr("运行中 {0} · Agent {1} · 本机控制 {2} · 已结束 {3}", counts.running, counts.agents, counts.hostControlled, counts.ended)}
+      </div>
+      {onClear && <button type="button" role="menuitem" disabled={busy}
+        onClick={() => { menu.anchor.focus(); onClear(); }}>
+        <Trash2 size={15} />{tr("清除已结束的终端")}
+      </button>}
+      {onStop && <button type="button" role="menuitem" className="menu-item-danger" disabled={busy}
+        onClick={() => onStop(menu.anchor)}>
+        <Power size={15} />{tr("停止全部运行中的终端")}
+      </button>}
+    </SidebarActionMenu>}
+  </>;
+}
 
 function ProjectActionMenu({
   menu,
@@ -56,111 +87,15 @@ function ProjectActionMenu({
   onRemove,
 }) {
   const tr = useTranslation();
-  const node = useRef(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  const [position, setPosition] = useState(() => ({
-    left: menu.point?.x ?? 8,
-    top: menu.point?.y ?? 8,
-    ready: false,
-  }));
 
-  useLayoutEffect(() => {
-    const element = node.current;
-    const anchor = menu.anchor;
-    if (!element || !anchor?.isConnected) {
-      closeRef.current();
-      return;
-    }
-    const rect = element.getBoundingClientRect();
-    const width = rect.width || 184;
-    const height = rect.height || 210;
-    const clamp = (value, min, max) => Math.max(min, Math.min(value, Math.max(min, max)));
-    let left;
-    let top;
-    if (menu.point) {
-      left = clamp(menu.point.x, 8, window.innerWidth - width - 8);
-      top = clamp(menu.point.y, 8, window.innerHeight - height - 8);
-    } else {
-      const box = anchor.getBoundingClientRect();
-      left = clamp(box.right - width, 8, window.innerWidth - width - 8);
-      top = box.bottom + 4 + height <= window.innerHeight - 8
-        ? box.bottom + 4
-        : Math.max(8, box.top - height - 4);
-    }
-    setPosition({ left, top, ready: true });
-    const dismiss = (restoreFocus = false) => {
-      if (restoreFocus && anchor.isConnected) anchor.focus();
-      closeRef.current();
-    };
-    const outside = (event) => {
-      if (!element.contains(event.target) && !anchor.contains(event.target)) dismiss();
-    };
-    const keydown = (event) => {
-      if (event.defaultPrevented) return;
-      if (event.key === "Escape" || event.key === "Tab") {
-        if (event.key === "Escape") event.preventDefault();
-        event.stopPropagation();
-        dismiss(event.key === "Escape");
-      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-        event.preventDefault();
-        const items = [...element.querySelectorAll("button:not(:disabled)")];
-        if (!items.length) return;
-        const index = items.indexOf(document.activeElement);
-        const next = event.key === "Home" ? 0
-          : event.key === "End" ? items.length - 1
-          : event.key === "ArrowUp" && index < 0 ? items.length - 1
-          : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-        items[next]?.focus();
-      }
-    };
-    const closeCommand = () => dismiss(true);
-    const onScroll = (event) => {
-      if (!element.contains(event.target)) dismiss();
-    };
-    document.addEventListener("click", outside, true);
-    document.addEventListener("keydown", keydown);
-    document.addEventListener("scroll", onScroll, true);
-    document.addEventListener("cage-close-modal", closeCommand);
-    window.addEventListener("resize", closeCommand);
-    return () => {
-      document.removeEventListener("click", outside, true);
-      document.removeEventListener("keydown", keydown);
-      document.removeEventListener("scroll", onScroll, true);
-      document.removeEventListener("cage-close-modal", closeCommand);
-      window.removeEventListener("resize", closeCommand);
-    };
-  }, [menu]);
-
-  // A hidden menu cannot take focus, so wait until the position is applied.
-  useEffect(() => {
-    if (position.ready) node.current?.querySelector("button:not(:disabled)")?.focus();
-  }, [position.ready, menu]);
-
-  const act = (handler) => {
-    onClose();
-    handler?.();
-  };
-
-  return createPortal(
-    <div
-      ref={node}
-      id="project-action-menu"
-      className="menu project-action-menu"
-      role="menu"
-      aria-label={tr("{0} 的操作", project)}
-      style={{
-        left: position.left,
-        top: position.top,
-        visibility: position.ready ? "visible" : "hidden",
-      }}
-    >
+  return (
+    <SidebarActionMenu id="project-action-menu" menu={menu} label={tr("{0} 的操作", project)} onClose={onClose}>
       <button
         type="button"
         role="menuitem"
         title={tr("在 code-server 中打开项目目录")}
         disabled={!ready || busy}
-        onClick={() => act(onEditor)}
+        onClick={() => onEditor?.()}
       >
         <FileCode2 size={15} aria-hidden="true" />
         {tr("打开文件")}
@@ -169,7 +104,7 @@ function ProjectActionMenu({
         type="button"
         role="menuitem"
         disabled={busy || !onPin}
-        onClick={() => act(onPin)}
+        onClick={() => onPin?.()}
       >
         {pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}
         {pinned ? tr("取消置顶") : tr("置顶")}
@@ -178,7 +113,7 @@ function ProjectActionMenu({
         type="button"
         role="menuitem"
         disabled={busy || clientShare || !onRename}
-        onClick={() => act(onRename)}
+        onClick={() => onRename?.()}
       >
         <Pencil size={15} aria-hidden="true" />
         {tr("重命名")}
@@ -187,7 +122,7 @@ function ProjectActionMenu({
         type="button"
         role="menuitem"
         disabled={busy || !onAppearance}
-        onClick={() => act(onAppearance)}
+        onClick={() => onAppearance?.()}
       >
         <Palette size={15} aria-hidden="true" />
         {tr("外观")}
@@ -196,7 +131,7 @@ function ProjectActionMenu({
         type="button"
         role="menuitem"
         disabled={busy || !ready || clientShare || !onEdit}
-        onClick={() => act(onEdit)}
+        onClick={() => onEdit?.()}
       >
         <PencilLine size={15} aria-hidden="true" />
         {tr("编辑项目")}
@@ -207,13 +142,12 @@ function ProjectActionMenu({
         role="menuitem"
         className="menu-item-danger"
         disabled={busy || clientShare || !onRemove}
-        onClick={() => act(onRemove)}
+        onClick={() => onRemove?.()}
       >
         <Trash2 size={15} aria-hidden="true" />
         {tr("移除项目")}
       </button>
-    </div>,
-    document.body,
+    </SidebarActionMenu>
   );
 }
 
@@ -259,12 +193,14 @@ export function WorkspaceSidebar({
   onClose,
   onRename,
   onPin,
+  onDismissEndedTerminals,
+  onStopRunningTerminals,
   onSessionReorder,
   splitDrag,
   onNewTerminal,
   projectAgents,
   terminalMenuAt,
-  onBrowser,
+  onBrowser, browserChoice, independentBrowserOpen,
   onTailscale,
   tailscaleOpen,
   plugins,
@@ -301,6 +237,8 @@ export function WorkspaceSidebar({
   const [projectDrag, setProjectDrag] = useState(null);
   const pinnedSet = new Set(pinnedProjects);
   const orderedProjects = sortProjects(projects, projectOrder, pinnedProjects);
+  const catalog = useMemo(() => groupProjectSessions(projects, projectGroups, tabs, sessions),
+    [projects, projectGroups, tabs, sessions]);
   const moveProject = (from, to, after) => {
     if (pinnedSet.has(from) !== pinnedSet.has(to)) return;
     const order = moveItem(orderedProjects, from, to, after);
@@ -361,7 +299,9 @@ export function WorkspaceSidebar({
   const groupedPages = new Set(appAccounts?.desktop ? appDesktopGroups(appAccounts.apps, appAccounts.pages).map(group => group.page.key) : []);
   const pluginPagesBelow = (plugins?.pages || []).filter(page => !groupedPages.has(page.key));
   // Terminals whose project was removed still count toward the host limit and must stay closable.
-  const otherTerminals = projectSessionRows(unassignedTerminalTabs(tabs, projects, projectGroups), [], saved, undefined, sessionBaseline.current);
+  const otherTerminals = projectSessionRows(catalog.otherTerminals, [], saved, undefined, sessionBaseline.current);
+  const clearEnded = endedTerminalTargets(tabs).length > 0 && onDismissEndedTerminals;
+  const stopAll = runningTerminalTargets(tabs).length > 1 && onStopRunningTerminals;
   const mainSidebar = (
     <aside className="workspace-sidebar" aria-label={tr("项目与终端")} inert={plugins?.open}>
       <div className="sidebar-top">
@@ -387,7 +327,7 @@ export function WorkspaceSidebar({
       </div>
       <nav className="sidebar-navigation" aria-label={tr("主导航")}>
         {ssh && <button className="sidebar-link ssh-navigation" onClick={ssh.open} aria-label={tr("SSH 主机")}><Server size={17} />SSH</button>}
-        <div className={`sidebar-browser-row ${!desktopOpen && !home && tabs.some((tab) => tab.id === active && tab.kind !== "terminal") ? "selected" : ""}`}>
+        <div className={`sidebar-browser-row ${independentBrowserOpen || !desktopOpen && !home && tabs.some((tab) => tab.id === active && tab.kind !== "terminal") ? "selected" : ""}`}>
           <button
             className="sidebar-link"
             onClick={onBrowser}
@@ -398,6 +338,7 @@ export function WorkspaceSidebar({
             <Globe2 size={17} />
             {tr("浏览器")}
           </button>
+          {browserChoice}
         </div>
         {claudeDesktopHidden ? null : accountDesktops ? (
           <DesktopList desktopLabel={desktopLabel}
@@ -466,6 +407,7 @@ export function WorkspaceSidebar({
         <div className="sidebar-section-heading">
           <span>{tr("项目")}</span>
           <span className="sidebar-section-actions">
+            {(clearEnded || stopAll) && <TerminalActions busy={busy} tabs={tabs} onClear={clearEnded} onStop={stopAll} />}
             {onProjectRefresh && (
               <button
                 className="icon-button"
@@ -509,12 +451,11 @@ export function WorkspaceSidebar({
         )}
         {orderedProjects.map((path, index) => {
           const group = projectGroups.find(group => group.workspace === path);
-          const folders = group?.folders || [path];
+          const { folders, tabs: projectTabs, sessions: projectSessions } = catalog.byProject.get(path);
           const project = projectName(path, projectGroups);
           const pinned = pinnedSet.has(path);
           const appearance = projectAppearance(projectAppearances, path);
-          const projectSessions = sessions.filter(session => folders.includes(session.workspace));
-          const rows = projectSessionRows(tabs.filter(tab => tab.kind === "terminal" && folders.includes(tab.workspace)),
+          const rows = projectSessionRows(projectTabs,
             projectSessions, saved, saved.sessionOrder?.[path], sessionBaseline.current);
           const rowMetadata = { ...saved };
           for (const row of rows) rowMetadata[row.id] = { ...saved[row.id], pinned: row.sessionPinned };
@@ -545,10 +486,11 @@ export function WorkspaceSidebar({
                     const more = event.currentTarget.parentElement?.querySelector(".project-more-button") || event.currentTarget;
                     openProjectMenu(path, more, { x: event.clientX, y: event.clientY });
                   }}
+                  onPointerUpCapture={rememberDragRelease}
                   onPointerDown={event => {
                     if (event.button !== 0 || !event.isPrimary) return;
                     suppressProjectClick.current = false;
-                    if (projects.length < 2) return;
+                    if (projects.length < 2 || reorderedTap(event)) return;
                     projectPointer.current = { path, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
                     event.currentTarget.setPointerCapture(event.pointerId);
                   }}

@@ -16,6 +16,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/mobilelink"
 	"github.com/Lee-xeo/Claude-Cage/internal/mounts"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
@@ -46,6 +47,7 @@ type Preferences struct {
 	HostSearchProvider    string `json:"host_search_provider,omitempty"`
 	MobileRelay           string `json:"mobile_relay,omitempty"`
 	Workspace             string `json:"workspace"`
+	BrowserEngine         string `json:"browser_engine,omitempty"`
 	BrowserHomeURL        string `json:"browser_home_url"`
 	ClaudeTerminalCommand string `json:"claude_terminal_command"`
 	Keyboard              string `json:"keyboard"`
@@ -69,11 +71,21 @@ type Preferences struct {
 	// LocationIPInfoFallback lets ipinfo.io receive the measured exit IP
 	// after the five default location providers all fail. Off by default; its
 	// answer counts at country level only.
-	LocationIPInfoFallback bool `json:"location_ipinfo_fallback,omitempty"`
+	LocationIPInfoFallback      bool `json:"location_ipinfo_fallback,omitempty"`
+	LocationIP2LocationFallback bool `json:"location_ip2location_fallback,omitempty"`
+	// AutoDismissHostTerminals closes the workbench tab of a Claude terminal
+	// started from a host terminal once its process exits normally. Off by
+	// default; a stop, disconnect or lock keeps the ended tab listed.
+	AutoDismissHostTerminals bool `json:"auto_dismiss_host_terminals,omitempty"`
+	// EgressInterface is the host NIC the proxy core binds to. Empty means
+	// automatic selection, which remains the default. A name is used exactly:
+	// if that NIC is missing, down, or has no routable IPv4, egress stays
+	// closed instead of switching to another NIC.
+	EgressInterface string `json:"egress_interface"`
 }
 
 func (p Preferences) locationOptions() exitpolicy.LookupOptions {
-	return exitpolicy.LookupOptions{IPInfoFallback: p.LocationIPInfoFallback}
+	return exitpolicy.LookupOptions{IPInfoFallback: p.LocationIPInfoFallback, IP2LocationFallback: p.LocationIP2LocationFallback}
 }
 
 const defaultBrowserHomeURL = "https://www.bing.com/"
@@ -181,6 +193,7 @@ type Settings struct {
 	ExitPolicy        cage.ExitPolicy `json:"exit_policy"`
 }
 type Location struct {
+	Source                   string                       `json:"source,omitempty"`
 	IP                       string                       `json:"ip"`
 	Country                  string                       `json:"country"`
 	CountryCode              string                       `json:"country_code"`
@@ -265,6 +278,9 @@ func proposedSettings(input Settings, old cage.Config, profile string) (cage.Con
 		return c, input.Preferences, errors.New("Debian 软件源只能选择官方源优先、指定国内镜像优先或固定官方源")
 	}
 	p := input.profilePreferences()
+	if p.BrowserEngine != "" && !validBrowserEngine(p.BrowserEngine) {
+		return c, p, errBrowserEngine
+	}
 	p.MobileRelay = strings.TrimSuffix(strings.TrimSpace(p.MobileRelay), "/")
 	if p.MobileRelay != "" && (!strings.HasPrefix(p.MobileRelay, "https://") || !mobilelink.ValidRelayOrigin(p.MobileRelay)) {
 		return c, p, errors.New("中继地址须为 HTTPS 地址，只包含主机和可选端口")
@@ -273,6 +289,11 @@ func proposedSettings(input Settings, old cage.Config, profile string) (cage.Con
 		return c, p, errors.New("Agent 终端命令必须为一行，且不超过 4096 字节")
 	}
 	p.ClaudeTerminalCommand = claudeTerminalCommand(p)
+	egress, egressErr := managedproxy.NormalizeEgressInterface(p.EgressInterface)
+	if egressErr != nil {
+		return c, p, egressErr
+	}
+	p.EgressInterface = egress
 	p.BrowserHomeURL = strings.TrimSpace(browserHomeURL(p))
 	home, e := url.Parse(p.BrowserHomeURL)
 	if e != nil || home == nil || (home.Scheme != "https" && home.Scheme != "http") || home.Hostname() == "" || home.User != nil {

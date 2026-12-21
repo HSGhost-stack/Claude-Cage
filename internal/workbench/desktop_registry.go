@@ -18,10 +18,11 @@ import (
 var desktopInspection string
 
 type desktopObservation struct {
-	Generation  int                  `json:"generation,omitempty"`
-	Running     bool                 `json:"running"`
-	Identity    *claudeGuestSnapshot `json:"identity"`
-	BrowserOnly bool                 `json:"browser_only,omitempty"`
+	Generation    int                  `json:"generation,omitempty"`
+	Running       bool                 `json:"running"`
+	Identity      *claudeGuestSnapshot `json:"identity"`
+	BrowserEngine string               `json:"browser_engine,omitempty"`
+	BrowserOnly   bool                 `json:"browser_only,omitempty"`
 }
 
 func validDesktopInstance(id string) bool { return id == "default" || validClaudeID(id) }
@@ -655,6 +656,7 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 		e.Running = observed[id].Running
 		e.Generation = observed[id].Generation
 		e.BrowserOnly = observed[id].BrowserOnly
+		e.BrowserEngine = observed[id].BrowserEngine
 		instances = append(instances, e)
 	}
 	if list.hasDefaultDesktop() {

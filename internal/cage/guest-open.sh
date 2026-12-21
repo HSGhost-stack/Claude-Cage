@@ -132,6 +132,13 @@ case "${1:-}" in
         exit $?
       fi
     fi
+    # A plugin terminal may share its route ID with another Agent. The
+    # authorization controller must use its scoped profile for cookies.
+    if [ -z "$account" ] && [ -n "${WORKBENCH_AGENT_BROWSER:-}" ]; then
+      case "$WORKBENCH_AGENT_BROWSER" in *[!a-f0-9]*) exit 2 ;; esac
+      [ "${#WORKBENCH_AGENT_BROWSER}" = 24 ] || exit 2
+      account=$WORKBENCH_AGENT_BROWSER
+    fi
     if [ -n "$login" ]; then
       set -- /login-open "$1" "$login"
     else

@@ -5,6 +5,7 @@
     "desktopApp": "antigravity-app/antigravity",
     "mcpConfig": {
       "format": "json",
+      "proxyScope": "global",
       "file": "~/.gemini/config/mcp_config.json",
       "fallbackFiles": ["~/.gemini/antigravity/mcp_config.json"],
       "key": ["mcpServers"]
@@ -16,7 +17,7 @@
     "title": "Codex",
     "desktopApp": "codex-app/codex",
     "cli": { "command": ["/usr/lib/chatgpt/resources/codex"], "resume": ["resume", "--last"] },
-    "mcpConfig": { "format": "toml", "file": "~/.codex/config.toml", "table": "mcp_servers" },
+    "mcpConfig": { "format": "toml", "proxyScope": "global", "file": "~/.codex/config.toml", "table": "mcp_servers" },
     "route": { "instructions": "~/.codex/AGENTS.md" }
   }
 ]

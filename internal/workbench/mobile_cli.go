@@ -13,6 +13,7 @@ import (
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/Lee-xeo/Claude-Cage/internal/cliconversation"
+	"github.com/Lee-xeo/Claude-Cage/internal/mobilelink"
 	"github.com/google/uuid"
 )
 
@@ -269,7 +270,7 @@ func (s *Server) admitMobileTurn(request context.Context, record *mobileRecord, 
 		defer cancel()
 		turn := &record.Turns[len(record.Turns)-1]
 		runner.Approve = func(ctx context.Context, request cliconversation.PermissionRequest) bool {
-			return m.awaitMobileDecision(ctx, run, turn, request)
+			return s.awaitMobileDecision(ctx, run, turn, request)
 		}
 		runner.OnTools = func(tools []cliconversation.ToolActivity) {
 			m.mu.Lock()
@@ -293,8 +294,7 @@ func (s *Server) admitMobileTurn(request context.Context, record *mobileRecord, 
 		defer m.mu.Unlock()
 		record.Resume = resume || result.Started
 		record.SingleTurn = result.SingleTurn && result.Started
-		turn.Approval = nil
-		run.pending = nil
+		s.clearMobileApproval(run, turn)
 		switch {
 		case ctx.Err() != nil || turn.Status == "stopping":
 			turn.Status = "stopped"
@@ -321,6 +321,11 @@ func (s *Server) admitMobileTurn(request context.Context, record *mobileRecord, 
 		if m.catalog != nil {
 			m.catalog[record.ID] = record.summary()
 		}
+		if turn.Status == "completed" || turn.Status == "failed" {
+			s.mobileNotifications.publish(mobilelink.TaskEvent{
+				Kind: "turn_completed", SessionID: record.ID, Workspace: record.Workspace, Status: turn.Status,
+			})
+		}
 	}()
 	return view, nil
 }
@@ -340,15 +345,28 @@ func (s *Server) stopMobileTurn(id, requestID string) (mobileSession, error) {
 	run := m.active[id]
 	if run != nil && run.cancel != nil && turn.Status == "running" && turn == &record.Turns[len(record.Turns)-1] {
 		turn.Status = "stopping"
-		turn.Approval = nil
-		run.pending = nil
+		s.clearMobileApproval(run, turn)
 		record.changed()
 		run.cancel()
 	}
 	return record.snapshot(), nil
 }
 
-func (m *mobileCLIStore) awaitMobileDecision(ctx context.Context, run *mobileRun, turn *mobileTurn, request cliconversation.PermissionRequest) bool {
+// Caller holds mobileCLI.mu. Retire the alert together with its decision,
+// before the next approval can take the same session's notification slot.
+func (s *Server) clearMobileApproval(run *mobileRun, turn *mobileTurn) {
+	if run.pending == nil {
+		return
+	}
+	run.pending = nil
+	turn.Approval = nil
+	s.mobileNotifications.publish(mobilelink.TaskEvent{
+		Kind: mobilelink.ApprovalCleared, SessionID: run.record.ID, Workspace: run.record.Workspace,
+	})
+}
+
+func (s *Server) awaitMobileDecision(ctx context.Context, run *mobileRun, turn *mobileTurn, request cliconversation.PermissionRequest) bool {
+	m := &s.mobileCLI
 	// Parallel tool calls retain their own identities. Expose one complete
 	// request at a time so an answer cannot migrate to a competing operation.
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
@@ -368,13 +386,15 @@ func (m *mobileCLIStore) awaitMobileDecision(ctx context.Context, run *mobileRun
 	run.pending = pending
 	turn.Approval = &mobileApproval{ID: uuid.NewString(), Tool: request.Tool, Input: request.Input}
 	run.record.changed()
+	s.mobileNotifications.publish(mobilelink.TaskEvent{
+		Kind: "approval_requested", SessionID: run.record.ID, Workspace: run.record.Workspace,
+	})
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if run.pending == pending {
-			run.pending = nil
-			turn.Approval = nil
+			s.clearMobileApproval(run, turn)
 			run.record.changed()
 		}
 	}()

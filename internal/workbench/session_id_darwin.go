@@ -4,6 +4,7 @@ package workbench
 
 /*
 #include <bsm/audit.h>
+#include <bsm/audit_session.h>
 */
 import "C"
 

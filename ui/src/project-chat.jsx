@@ -30,7 +30,7 @@ export function ProjectChat({ target, model, ready, visible, onDesktop, onResume
   const source = reader?.sources?.find(item => item.id === (view?.source || target.source));
   const agent = reader?.title || target.agentTitle || target.agent;
   const label = [agent, source?.title || target.sourceTitle || target.source,
-    target.account_title || (target.account === "default" ? tr("默认账号") : target.account)].join(" · ");
+    model.accountLabel(target.agent, target.account, target.account_title)].join(" · ");
   const last = view?.turns?.at(-1);
   const running = view?.running || last?.status === "running" || last?.status === "queued";
   const update = value => {

@@ -144,6 +144,9 @@ type SearchClient struct {
 // are: Key, the path to the servers object of a JSON file, or Table, the
 // servers table of a TOML file.
 type ClientConfig struct {
+	// ProxyScope adds forwarded servers under stable per-project names
+	// (global), in a JSON projects map (project), or not at all (off).
+	ProxyScope string `json:"proxyScope,omitempty"`
 	// Format is "json" or "toml".
 	Format string `json:"format"`
 	File   string `json:"file"`
@@ -269,6 +272,15 @@ func validLaunchValue(value string) bool {
 }
 
 func (c ClientConfig) check(where string) error {
+	switch c.ProxyScope {
+	case "", "global", "off":
+	case "project":
+		if c.Format != "json" {
+			return fmt.Errorf("%s.proxyScope: project needs a JSON configuration", where)
+		}
+	default:
+		return fmt.Errorf("%s.proxyScope must be global, project or off", where)
+	}
 	switch {
 	case !validHomePath(c.File):
 		return fmt.Errorf("%s.file must be a path in the home folder, written ~/...", where)

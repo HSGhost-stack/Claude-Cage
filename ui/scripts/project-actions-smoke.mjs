@@ -28,8 +28,8 @@ try {
       await page.getByRole("region", { name: "项目 beta" }).waitFor();
       const alphaRegion = page.getByRole("region", { name: "项目 alpha", exact: true });
       const betaRegion = page.getByRole("region", { name: "项目 beta", exact: true });
-      // Project heading action bar keeps only New Terminal + More (...).
-      assert.equal(await alphaRegion.locator(".project-heading > .icon-button").count(), 2);
+      // Keep the quick launch, agent picker and project actions together.
+      assert.equal(await alphaRegion.locator(".project-heading > .icon-button").count(), 3);
       assert.equal(await alphaRegion.getByRole("button", { name: "打开 alpha 的编辑器" }).count(), 0);
       const header = page.locator("header.terminal-chrome");
       const checkHeader = async () => {
@@ -163,7 +163,7 @@ try {
       const scopedAppearances = storedAppearances[state.status.environment_directory] || {};
       assert.equal(Object.hasOwn(scopedAppearances, projectA), false);
       assert.deepEqual(scopedAppearances[projectB], { color: "green" });
-      await page.getByRole("button", { name: "在 beta 新建终端" }).click();
+      await page.getByRole("button", { name: "为 beta 选择会话来源和账号" }).click();
       await page.getByRole("menuitem", { name: "普通终端" }).click();
       await page.getByRole("tab", { name: "终端 1" }).waitFor();
       assert.equal(state.terminals[0].workspace, projectB);
@@ -192,7 +192,7 @@ try {
       await offlineRename.getByRole("button", { name: "保存名称", exact: true }).click();
       await page.getByRole("region", { name: "项目 Beta 离线改名", exact: true }).waitFor();
       assert.deepEqual(errors, []);
-      console.log(`PASS ${platform}: 项目操作栏（新建终端+更多菜单）、置顶、外观、重命名、编辑、移除、右键菜单和快捷键`);
+      console.log(`PASS ${platform}: 项目操作栏（快速启动、选择来源和更多菜单）、置顶、外观、重命名、编辑、移除、右键菜单和快捷键`);
     } finally {
       await browser.close();
     }

@@ -1,9 +1,18 @@
 set -euo pipefail
 id=$1
 [[ $id =~ ^[0-9a-f]{24}$ ]]
+node=$2
+[[ $node =~ ^[0-9a-f]{24}$ ]]
 ns="net-$id"
 exec 9>/run/account-network.lock
 flock -w 20 9
+# Also guard a controller restart or relay loss. The namespace and its
+# users can outlive the SSH process. This marker is root-owned and ephemeral.
+binding="/run/account-node-$id"
+if test -e "/run/netns/$ns" && [[ ! -r $binding || $(< "$binding") != "$node" ]]; then
+  users=$(ip netns pids "$ns")
+  [[ -z "$users" ]] || { echo "Account network is still in use" >&2; exit 1; }
+fi
 if ! test -e "/run/netns/$ns"; then
   ip netns add "$ns"
   trap 'ip netns del "$ns"' ERR
@@ -19,8 +28,11 @@ if ! test -e "/run/netns/$ns"; then
   ip netns exec "$ns" iptables -t nat -A OUTPUT ! -d 127.0.0.0/8 -p tcp -j REDIRECT --to-ports 15301
   trap - ERR
 fi
+(umask 077; printf '%s\n' "$node" >"$binding")
 install -d -m 0755 "/etc/netns/$ns"
-printf 'nameserver 127.0.0.1\noptions attempts:1 timeout:4\n' >"/etc/netns/$ns/resolv.conf"
+# Allow the 2.5s DoH failover plus a slow backup, and retry once through
+# the same local relay if the first lookup times out.
+printf 'nameserver 127.0.0.1\noptions attempts:2 timeout:5\n' >"/etc/netns/$ns/resolv.conf"
 # Let the workbench browser reach this namespace without exposing a guest TCP
 # listener. The browser controller's group is configured for custom guest users.
 group=$(stat -c %G /etc/workbench/browser-control.json)
@@ -35,6 +47,11 @@ set -euo pipefail
 id=${0%/open}; id=${id##*/}
 [[ $id =~ ^[a-f0-9]{24}$ ]]
 args=(--route-id "$id")
+# sudo clears the calling terminal's environment. Forward only the public
+# profile ID, never its URL, through command arguments.
+if [[ ${WORKBENCH_AGENT_BROWSER:-} =~ ^[a-f0-9]{24}$ ]]; then
+  args+=(--account-id "$WORKBENCH_AGENT_BROWSER")
+fi
 while [[ $# -ge 3 ]]; do
   [[ $1 == --account-id || $1 == --login-id ]] && [[ $2 =~ ^[a-f0-9]{24}$ ]] || exit 2
   args+=("$1" "$2"); shift 2

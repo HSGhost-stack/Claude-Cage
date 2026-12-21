@@ -41,7 +41,7 @@ try {
   await nav.getByRole('button', { name: '外观', exact: true }).click();
   const layout = settings.getByRole('combobox', { name: '标签栏布局', exact: true });
   await layout.click();
-  await settings.getByRole('option', { name: '竖排（左侧）', exact: true }).click();
+  await page.getByRole('option', { name: '竖排（左侧）', exact: true }).click();
   await page.getByRole('complementary', { name: '竖排标签栏' }).waitFor();
   await page.reload();
   await page.getByRole('button', { name: '打开浏览器', exact: true }).click();
@@ -78,6 +78,7 @@ try {
   await shot('extensions-imported');
   const web = await controller.api('/new', { url: controller.origin + '/import-test' });
   await controller.waitFor(() => controller.evaluate(web.id, 'document.documentElement.dataset.cageSettingsExtension === "active"'), 'imported extension runs');
+  await page.waitForFunction(url => document.querySelector(".address-bar input")?.value === url, controller.origin + "/import-test");
   await page.getByRole('tab', { name: '设置', exact: true }).click();
   await settings.getByRole('button', { name: '刷新扩展', exact: true }).click();
   await settings.getByRole('button', { name: '移除', exact: true }).click();

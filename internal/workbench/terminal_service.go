@@ -11,8 +11,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/Lee-xeo/Claude-Cage/internal/cliconversation"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
@@ -26,6 +28,8 @@ var (
 	errTerminalStart    = errors.New("无法创建终端连接")
 )
 
+// dismissOnExit is read after the process exits normally; when it reports
+// true the ended session is removed instead of staying listed.
 type terminalRequest struct {
 	programStatusID string
 	BackgroundLogin bool    `json:"background_login,omitempty"`
@@ -34,11 +38,15 @@ type terminalRequest struct {
 	Kind            string  `json:"kind"`
 	ClaudeAccountID string  `json:"claude_account_id"`
 	AutoHandoff     *bool   `json:"auto_handoff,omitempty"`
-	loginDraft      *claudeSelection
-	afterLogin      *terminalSession
-	sharedID        string
-	requestContext  context.Context
-	hostInput       bool
+	// Worktree opts a new official Claude Code terminal into its own Git
+	// worktree. Absent means none; "" asks for a generated local name.
+	Worktree       *string `json:"worktree,omitempty"`
+	loginDraft     *claudeSelection
+	afterLogin     *terminalSession
+	sharedID       string
+	requestContext context.Context
+	hostInput      bool
+	dismissOnExit  func() bool
 	// Declared agents (agent_terminal.go): the agent of an "agent"
 	// terminal, the account it asks for, and whether it continues the
 	// folder's most recent conversation.
@@ -102,8 +110,10 @@ func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, w
 	session.conversation, session.agentDefault = input.conversation, input.agentDefault
 	session.programStatus.id = input.programStatusID
 	session.hostInput = input.hostInput
+	session.hostStarted = input.hostInput
 	session.creationOrder = m.sequence
 	session.backgroundLogin = background
+	session.loginPending = kind == "claude-login" && input.loginDraft != nil
 	session.id, session.title, session.workspace, session.cmd = randomToken()[:16], title, workspace, cmd
 	if previous != nil {
 		session.id = previous.id
@@ -138,9 +148,170 @@ func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, w
 				delete(m.sessions, session.id)
 			}
 			m.mu.Unlock()
+		} else if input.dismissOnExit != nil {
+			m.dismissAfterNormalExit(session, input.dismissOnExit)
 		}
 	}()
 	return session, nil
+}
+
+// dismissAfterNormalExit removes an ended session that exited by itself with
+// status 0 when enabled() still allows it. Only this session is removed, never
+// a replacement under the same ID. A stopped or disconnected session stays.
+func (m *terminalManager) dismissAfterNormalExit(session *terminalSession, enabled func() bool) {
+	session.mu.Lock()
+	normal := session.normalExit
+	session.mu.Unlock()
+	if !normal || !enabled() {
+		return
+	}
+	m.mu.Lock()
+	current := m.sessions[session.id] == session
+	if current {
+		session.mu.Lock()
+		session.dismissed = true
+		session.mu.Unlock()
+		delete(m.sessions, session.id)
+	}
+	m.mu.Unlock()
+	if current {
+		// The process has ended; this only releases its replay history.
+		session.close()
+	}
+}
+
+// terminalCounts summarizes the listed terminals. Background account logins
+// are not tabs and are left out, like the workbench list leaves them out.
+type terminalCounts struct {
+	Running        int `json:"running"`
+	Claude         int `json:"claude"`
+	HostControlled int `json:"host_controlled"`
+	Ended          int `json:"ended"`
+}
+
+func (m *terminalManager) counts() terminalCounts {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var c terminalCounts
+	for _, session := range m.sessions {
+		session.mu.Lock()
+		ended, claudeRunning := session.activityLocked()
+		switch {
+		case session.backgroundLogin:
+		case ended:
+			c.Ended++
+		default:
+			c.Running++
+			if claudeRunning {
+				c.Claude++
+			}
+			if session.hostInput {
+				c.HostControlled++
+			}
+		}
+		session.mu.Unlock()
+	}
+	return c
+}
+
+// terminalTarget names one listed session. A login tab is replaced by its
+// Claude terminal under the same ID, so the generation must match as well.
+type terminalTarget struct {
+	ID         string `json:"id"`
+	Generation int    `json:"generation"`
+}
+
+const terminalBulkLimit = 256
+
+func (m *terminalManager) targetLocked(target terminalTarget) *terminalSession {
+	session := m.sessions[target.ID]
+	if session == nil || target.Generation <= 0 || session.creationOrder != target.Generation {
+		return nil
+	}
+	session.mu.Lock()
+	background := session.backgroundLogin
+	session.mu.Unlock()
+	if background {
+		return nil
+	}
+	return session
+}
+
+// dismissEnded removes the named sessions whose process has already ended,
+// with the same effect as closing each ended tab. A running session, a
+// replacement under the same ID, and an ended login whose Claude terminal may
+// still replace it are kept. Conversation records are not touched.
+func (m *terminalManager) dismissEnded(targets []terminalTarget) (dismissed, kept []string) {
+	var removed []*terminalSession
+	m.mu.Lock()
+	for _, target := range targets {
+		if target.Generation <= 0 {
+			kept = append(kept, target.ID)
+			continue
+		}
+		if m.sessions[target.ID] == nil {
+			// Already gone, for example dismissed from another window.
+			dismissed = append(dismissed, target.ID)
+			continue
+		}
+		session := m.targetLocked(target)
+		if session == nil || !session.ended() || session.replaceable() {
+			kept = append(kept, target.ID)
+			continue
+		}
+		session.mu.Lock()
+		session.dismissed = true
+		session.mu.Unlock()
+		delete(m.sessions, session.id)
+		removed = append(removed, session)
+		dismissed = append(dismissed, target.ID)
+	}
+	m.mu.Unlock()
+	for _, session := range removed {
+		// Already ended: this only releases its replay history.
+		session.close()
+	}
+	return dismissed, kept
+}
+
+// stopRunning ends the processes of the named running sessions, as a host
+// terminal disconnect does. Each stays listed with its output until it is
+// dismissed; conversation records, archives and other sessions are unchanged.
+// A session that has not finished within wait is reported as failed.
+func (m *terminalManager) stopRunning(targets []terminalTarget, wait time.Duration) (stopped, skipped, failed []string) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	var sessions []*terminalSession
+	m.mu.Lock()
+	for _, target := range targets {
+		session := m.targetLocked(target)
+		if session == nil || !session.requestStop() {
+			skipped = append(skipped, target.ID)
+			continue
+		}
+		sessions = append(sessions, session)
+	}
+	m.mu.Unlock()
+	expired := false
+	for _, session := range sessions {
+		if !expired {
+			select {
+			case <-session.done:
+				stopped = append(stopped, session.id)
+				continue
+			case <-timer.C:
+				expired = true
+			}
+		}
+		// After the deadline, report each remaining session without waiting.
+		select {
+		case <-session.done:
+			stopped = append(stopped, session.id)
+		default:
+			failed = append(failed, session.id)
+		}
+	}
+	return stopped, skipped, failed
 }
 
 func (m *terminalManager) admissionErrorLocked(previous *terminalSession) error {
@@ -339,6 +510,14 @@ func (s *Server) createTerminal(input terminalRequest) (*terminalSession, error)
 	if input.AutoHandoff != nil && input.Kind != "claude" {
 		return nil, errors.New("只有 Claude Code 会话可选择自动接续")
 	}
+	if input.Worktree != nil {
+		s.mu.Lock()
+		launcher := claudeTerminalCommand(s.preferences)
+		s.mu.Unlock()
+		if err := normalizeTerminalWorktree(&input, launcher); err != nil {
+			return nil, err
+		}
+	}
 	if input.Kind == "claude" && input.sharedID == "" {
 		s.mu.Lock()
 		launcher := claudeTerminalCommand(s.preferences)
@@ -408,6 +587,19 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 	if sharedRecord != nil && (!sharedCLILauncher(command) || sharedRecord.Launcher != "" && sharedRecord.Launcher != command) {
 		return nil, errors.New("主机启动命令与原会话不一致，请恢复原配置后重试")
 	}
+	// A completed login replays the original request; recheck the option
+	// against the current launcher instead of starting a normal terminal.
+	if input.Worktree != nil {
+		if input.Kind != "claude" || input.sharedID != "" || input.loginDraft != nil {
+			return nil, errTerminalWorktreeKind
+		}
+		if command != "claude" {
+			return nil, errTerminalWorktreeLauncher
+		}
+		if !validTerminalWorktree(*input.Worktree) {
+			return nil, errTerminalWorktreeName
+		}
+	}
 	if !s.vmRunning() || s.busy() {
 		return nil, errTerminalNotReady
 	}
@@ -436,6 +628,16 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 		workspace, err = s.connectProject(input.Workspace, false)
 		if err != nil {
 			return nil, err
+		}
+	}
+	worktree := ""
+	if input.Worktree != nil {
+		if err := checkTerminalWorktreeProject(workspace); err != nil {
+			return nil, err
+		}
+		worktree = *input.Worktree
+		if s.terminals.worktreeInUse(workspace, worktree) {
+			return nil, errTerminalWorktreeBusy
 		}
 	}
 	launchCommand := command
@@ -524,10 +726,13 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 	}
 	var conversation *mobileRecord
 	if input.Kind == "claude" && sharedCLILauncher(command) {
-		script, conversation, err = s.prepareTerminalConversation(workspace, selection, input.sharedID, input.AutoHandoff, input.programStatusID)
+		script, conversation, err = s.prepareTerminalConversation(workspace, selection, input.sharedID, input.AutoHandoff, input.programStatusID, worktree)
 		if err != nil {
 			return nil, err
 		}
+	} else if worktree != "" {
+		// Only the managed official launch can carry --worktree.
+		return nil, errTerminalWorktreeLauncher
 	}
 	if selection.ID != "" {
 		script, err = s.routeAccountCommand(s.lifetimeContext(), selection.ID, script)
@@ -554,6 +759,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 		session.mu.Lock()
 		session.sharedID = conversation.ID
 		session.connectionID = conversation.Connection
+		session.worktree = conversation.Worktree
 		session.mu.Unlock()
 		s.mobileCLI.mu.Lock()
 		conversation.TerminalID = session.id
@@ -566,7 +772,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			return nil, err
 		}
 		s.prepareCLIConnection(session, conversation.ID)
-		s.monitorClaudeAccount(session, conversation.ID)
+		s.monitorClaudeAccount(session)
 		s.notifications.wake()
 	}
 	if err == nil && input.Kind == "claude" && selection.ID != "" {
@@ -621,7 +827,9 @@ func (s *Server) readClaudeReportForSubject(ctx context.Context, id, subject, co
 	}
 	data, stderr, err := s.guestControlWithStderr(ctx, command)
 	if err != nil {
-		probeErr := classifyAccountProbeError(err, stderr)
+		// If the deadline stops a running SSH client, Wait returns its exit
+		// error. Keep the deadline too so the login panel can explain it.
+		probeErr := classifyAccountProbeError(errors.Join(ctx.Err(), err), stderr)
 		diagnostics.Log("warn", "accounts", fmt.Sprintf("guest account report exec failed: exit=%d err=%v stderr=%q", probeErr.exitCode, err, sanitizeAccountNetworkStderr(stderr)))
 		return snapshot, probeErr
 	}
@@ -637,6 +845,10 @@ func (s *Server) readClaudeReportForSubject(ctx context.Context, id, subject, co
 }
 
 const claudeInstallPendingMessage = "Claude Code 正在安装或更新，请等待完成后重试"
+
+// claudeMissingMessage is shown when the guest has no runnable Claude Code
+// and no installer holds its lock. Saved sessions stay listed and readable.
+const claudeMissingMessage = cliconversation.CLIMissingMessage
 
 func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 	exitCode := -1
@@ -672,7 +884,7 @@ func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 		strings.Contains(lower, "claude is not installed") ||
 		strings.Contains(lower, "claude: command not found"):
 		return &accountProbeError{
-			message:  "未找到官方 Claude Code CLI，请先在环境中安装后重试",
+			message:  claudeMissingMessage,
 			cause:    err,
 			exitCode: exitCode,
 		}

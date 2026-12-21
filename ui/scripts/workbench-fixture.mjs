@@ -115,7 +115,7 @@ export async function createWorkbench({
     const path = new URL(request.url()).pathname.replace("/api", "");
     const body = request.headers()["content-type"]?.includes("application/json") ? request.postDataJSON() : undefined;
     state.requests.push({ path, method: request.method(), body: path.startsWith("/account") ? undefined : body });
-    if (clientRequest && path.startsWith("/client/")) return clientRequest(route, path, body);
+    if (clientRequest && path.startsWith("/client/") && path !== "/client/approvals/events") return clientRequest(route, path, body);
     if (path === "/client/context") return route.fulfill({ json: clientContext });
     if (path === "/environment/initialization") {
       if (body?.action === "install") state.initialization.started = true;
@@ -302,7 +302,7 @@ export async function createWorkbench({
       state.split = body.left ? { left: body.left, right: body.right, fraction: 0.5 } : null;
       result = { split: state.split };
     }
-    else if (path === "/browser/events" || path === "/notifications/events")
+    else if (["/browser/events", "/notifications/events", "/client/approvals/events", "/host-tools/approvals/events"].includes(path))
       return route.fulfill({
         contentType: "text/event-stream",
         body: ": fixture\n\n",
@@ -310,9 +310,11 @@ export async function createWorkbench({
     else if (path === "/browser/preferences") {
       if (request.method() === "POST") {
         if (state.failSave) return route.fulfill({ status: 500, body: "浏览器设置保存失败，请重试" });
-        state.settings.browser_home_url = body.browser_home_url;
+        Object.assign(state.settings, body);
+        return route.fulfill({ json: body });
       }
-      result = { browser_home_url: state.settings.browser_home_url };
+      result = { browser_home_url: state.settings.browser_home_url,
+        browser_engine: state.settings.browser_engine || "firefox", chrome_available: false };
     }
     else if (path === "/browser/settings") {
       let tab = state.tabs.find(tab => tab.kind === "browser-settings");

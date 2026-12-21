@@ -58,7 +58,7 @@ function ProjectSource({ group, active, current, busy, model, renderTabs }) {
     {visible.length > 0 && renderTabs(visible, heading)}
     {chats.length > 0 && <div className="sidebar-tabs">{chats.map(chat => {
       const key = chatKey(chat);
-      const label = chat.account_title || (chat.account === "default" ? tr("默认账号") : chat.account);
+      const label = model.accountLabel(chat.agent, chat.account, chat.account_title);
       const title = chat.title || tr("新会话");
       const handoff = model.handoff(chat);
       return <div key={key} className={"sidebar-tab" + (current === key ? " active" : "")}>
@@ -110,7 +110,7 @@ export function ProjectSources({ workspace, expanded, rows, sessions, model, act
     }, { interval: 15000 });
   }, [scope, workspace, revision, expanded, nearby, visible, available, retry]);
   const result = reply?.scope === scope && reply.workspace === workspace && available !== "[]" ? reply : null;
-  const groups = projectGroupsBySource(rows, sessions, readers, agents, result?.conversations, model.hidden);
+  const groups = projectGroupsBySource(rows, sessions, readers, agents, result?.conversations, model.hidden, model.accountLabel);
   const errors = result?.error || result?.problems?.map(problem => problem.agent + " · " + problem.message).join("\n");
   return <>
     <span ref={marker} hidden />

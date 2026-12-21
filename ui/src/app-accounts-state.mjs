@@ -1,5 +1,6 @@
 // Item 7: the accounts of apps that plugins add. Pure helpers for the
 // panel, kept apart so they can be tested without a browser.
+import { desktopAvailability } from "./plugin-desktop-app-state.mjs";
 
 // A reading older than this is shown as a historical one, as Claude's.
 export const FRESH_SECONDS = 15 * 60;
@@ -20,6 +21,20 @@ export function appAccountActions(app, registry) {
     terminal: Boolean(app.cli && !registry?.cli?.disabled?.includes(app.app)),
     autoSwitch: Boolean(app.desktop && agent?.capabilities?.includes("auto_switch")),
   };
+}
+
+// Preferences and launch arguments live on the host. Editing them doesn't
+// require a running guest or a desktop page that has finished loading.
+export function appDesktopAccess(app, status, pageAvailable = true) {
+  const configure = Boolean(app.desktop && status?.account_desktops_supported !== false);
+  const live = configure && pageAvailable ? status : null;
+  return { configure, ...desktopAvailability(live, app.desktop_plugin, app.desktop_app_id) };
+}
+
+// A dual-mode app may sign in from a terminal even without desktop services.
+export function canAddAppAccount(app, running, desktopStart) {
+  const desktopLogin = app.login?.length ? app.login.includes("desktop") : app.desktop;
+  return Boolean(running && !app.problem && (!desktopLogin || desktopStart));
 }
 
 // windowRows are an account's readings in display order: time windows
@@ -68,6 +83,23 @@ export function accountTitle(account) {
   return account?.label || account?.name || account?.email || (account?.number ? `#${account.number}` : "");
 }
 
+// The display copy retains the IDs used for actions. Joining a detected
+// identity still uses the original value, never the placeholder.
+export function privateAppAccounts(apps, tr) {
+  return apps?.map(app => ({
+    ...app,
+    accounts: app.accounts?.map(account => ({
+      ...account, label: account.number ? "#" + String(account.number).padStart(2, "0") : tr("{0} 账号", app.title),
+      name: "", email: "", organization: "",
+    })),
+  })) ?? apps;
+}
+
+// Only an unqualified application open follows this preference.
+export function preferredDesktop(app) {
+  return app?.accounts?.find(a => a.id === app.preferred_desktop && a.enabled && a.source !== "default");
+}
+
 // desktopPageKey is the key of the plugin page that shows an app's default
 // window, as pluginPages names it; empty when the app has no desktop app.
 export function desktopPageKey(app) {
@@ -81,10 +113,27 @@ export function appDesktopGroups(apps, pages) {
   const groups = [];
   for (const app of apps || []) {
     const key = desktopPageKey(app);
-    const page = key && (pages || []).find((entry) => entry.key === key && entry.kind === "desktop-app");
+    const page = key && (pages || []).find((entry) => entry.key === key && entry.kind === "desktop-app" && !entry.unsupported);
     if (app.desktop && page) groups.push({ app, page });
   }
   return groups;
+}
+
+// Only the unqualified entry needs to resolve an identity. A missing
+// snapshot (including a failed refresh) is not an empty account list.
+export function appEntryTarget(page, { apps, error }, agents) {
+  if (page.kind !== "desktop-app") return { page };
+  if (page.unsupported) return null;
+  const app = appDesktopGroups(apps, [page])[0]?.app;
+  if (!app) {
+    const owners = agents?.filter(agent => desktopPageKey(agent) === page.key);
+    if (owners?.length && owners.every(agent => agent.accounts === false)) return { page };
+    if (owners?.some(agent => agent.accounts)) return null;
+  }
+  if (!apps || error || app?.error) return null;
+  if (!app?.preferred_desktop) return { page };
+  const account = preferredDesktop(app);
+  return account && !app.problem ? { app: app.app, id: account.id } : null;
 }
 
 // appAccountDesktopPath is the address of an account's own window.

@@ -69,6 +69,7 @@ def watch(request):
     max_age = max(1.0, float(request.get("max_age", 60.0)))
     fast, slow = 0.2, 1.5
     file_stats, last_done, seen_approvals = {}, {}, set()
+    pending = {}
     try:
         notifier = Inotify() if request.get("inotify", True) else None
     except (OSError, AttributeError):
@@ -113,11 +114,19 @@ def watch(request):
                 if fresh:
                     emit({"id": f"{conn}:turn:{done}", "event": "turn_completed", "connection": conn,
                           "cli_id": state.get("cli_id", ""), "seq": done})
+            # A successful stop or the last decision explicitly empties the
+            # queue. Missing or unreadable state is not a decision.
+            if conn in pending and fresh and state.get("approvals") == []:
+                aid = pending.pop(conn)
+                emit({"id": f"{conn}:cleared:{aid}", "event": "approval_cleared", "connection": conn})
             approvals = state.get("approvals") if isinstance(state.get("approvals"), list) else []
             for item in approvals:
                 aid = item.get("id") if isinstance(item, dict) else None
                 if isinstance(aid, str) and aid and aid not in seen_approvals:
                     seen_approvals.add(aid)
+                    # A restarted watcher still needs to withdraw an older
+                    # pending alert, without replaying the original banner.
+                    pending[conn] = aid
                     if fresh:
                         emit({"id": f"{conn}:approval:{aid}", "event": "approval_requested", "connection": conn,
                               "cli_id": state.get("cli_id", "")})

@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { Archive, ArrowLeft, ArrowUp, LoaderCircle, Monitor, RefreshCw, Square, Terminal, X } from "lucide-react";
 import { RemoteDisplay } from "./remote-browser";
 import { CodeNavigation, ProjectTree, WorkspaceDrawer, WorkspaceSidebar, workspaceTools } from "./workspace-drawer";
+import { notificationTarget } from "./notification-route.mjs";
 import { deviceCommand } from "./device-navigation.mjs";
 import cageLogo from "../logo.png";
 import { accessDenied, mobileRequest, request, sessionPath } from "./transport.mjs";
@@ -93,6 +94,7 @@ function App() {
   const [catalog, setCatalog] = useState(null);
   const [error, setError] = useState("");
   const [gate, setGate] = useState("");
+  const [notificationNotice, setNotificationNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [visible, setVisible] = useState(!document.hidden);
   const [creating, setCreating] = useState(false);
@@ -108,6 +110,7 @@ function App() {
   const browserControls = useRef(null);
   const createBusy = useRef(false);
   const pageGeneration = useRef(0);
+  const pendingNotification = useRef(null);
   const accessGeneration = useRef(0);
   const refreshAll = useCallback(() => setRefresh((n) => n + 1), []);
   useEffect(() => {
@@ -121,6 +124,8 @@ function App() {
     if (catalog?.host && devices.current) deviceCommand("name", { id: devices.current, name: catalog.host });
   }, [catalog?.host, devices.current]);
   const restricted = useCallback((error) => {
+    pendingNotification.current = null;
+    setNotificationNotice("");
     pageGeneration.current++;
     accessGeneration.current++;
     drafts.current.clear();
@@ -164,6 +169,12 @@ function App() {
     };
   }, [refreshAll]);
   const sidebarVisible = wideWorkspace ? sidebarOpen : drawer;
+  const open = (project, session = "", push = false) => {
+    const next = {tool: "code", displayID: "", project, session};
+    pageGeneration.current++;
+    setNotificationNotice("");
+    saveRoute(next, push); setCurrent(next); setError("");
+  };
   useEffect(() => {
     if (!visible) return;
     const controller = new AbortController();
@@ -193,8 +204,33 @@ function App() {
           hiddenSources: conversationAgents?.hidden || previous?.hiddenSources || [], cli: conversationAgents?.cli || previous?.cli, views: pluginViews?.views || [],
           apps: desktopAppsOf(desktopApps, conversationAgents),
           conversations: { ...(previous?.conversations || {}), ...Object.fromEntries(lists) } })); setGate(""); setError(mobileBackendText(list.notice) || "");
+        const pending = pendingNotification.current;
+        pendingNotification.current = null;
+        if (pending && pending.page === pageGeneration.current) {
+          const target = notificationTarget(pending.id, info.projects, list.sessions);
+          const project = info.projects?.find(p => p.path === target?.project);
+          const available = project && visibleSessions({ sessions: list.sessions,
+            ...conversationFeatures(conversationAgents, pluginViews?.views),
+            hiddenSources: conversationAgents?.hidden || [],
+          }, project).some(session => session.id === target.session);
+          if (available) {
+            browserControls.current?.close();
+            setExpanded(previous => new Map(previous).set(target.project, true));
+            open(target.project, target.session, target.session !== current.session || current.tool !== "code");
+            setDrawer(false);
+          } else {
+            setNotificationNotice(mobileText("提醒中的会话已不可用，请重新选择。"));
+            if (matchesTabletWorkspace()) setSidebarOpen(true);
+            else setDrawer(true);
+          }
+        }
       } catch (error) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || expectedAccess !== accessGeneration.current || expectedCatalog !== catalogGeneration.current) return;
+        if (pendingNotification.current?.page === pageGeneration.current && !accessDenied(error)) {
+          if (matchesTabletWorkspace()) setSidebarOpen(true);
+          else setDrawer(true);
+        }
+        pendingNotification.current = null;
         if (accessDenied(error)) { restricted(error); return; }
         setError(error.message);
         retry = true;
@@ -205,11 +241,6 @@ function App() {
     void load();
     return () => { clearTimeout(timer); controller.abort(); };
   }, [refresh, visible, restricted, current.session, current.tool, sidebarVisible, expanded]);
-  const open = (project, session = "", push = false) => {
-    const next = {tool: "code", displayID: "", project, session};
-    pageGeneration.current++;
-    saveRoute(next, push); setCurrent(next); setError("");
-  };
   const updateSession = useCallback((snapshot) => {
     setCatalog((old) => {
       if (!old) return old;
@@ -441,6 +472,19 @@ function App() {
     window.addEventListener("cage-open-archives", openArchives);
     return () => window.removeEventListener("cage-open-archives", openArchives);
   }, [current.project]);
+  useEffect(() => {
+    if (!nativePhone) return;
+    const tapped = ({detail}) => {
+      delete window.__cagePendingSession;
+      setNotificationNotice("");
+      catalogGeneration.current++;
+      pendingNotification.current = {id: detail, page: pageGeneration.current};
+      refreshAll();
+    };
+    window.addEventListener("cage-open-session", tapped);
+    if (window.__cagePendingSession) tapped({detail: window.__cagePendingSession});
+    return () => window.removeEventListener("cage-open-session", tapped);
+  }, [refreshAll]);
   const sidebarProps = {
     active: current.tool === "view" ? "view:" + current.view : displayApp ? appKey(displayApp.app, displayApp.app === nativeDesktop?.id ? "" : displayApp.account) : current.tool,
     pluginPages, onPluginPage: openPluginPage, apps: catalog?.apps || [],
@@ -455,6 +499,7 @@ function App() {
     onOpenUrl: openWebFromPlugin, onNotify: phoneDialogs.notify, onConfirm: phoneDialogs.confirm, onDenied: restricted };
   const selectedRow = current.conversation && catalog?.conversations?.[project?.path]?.find(item => conversationKey(item) === terminalRows.conversation);
   const sidebarChildren = <>
+    {notificationNotice && <Notice>{notificationNotice}</Notice>}
     {error && <Notice onRetry={refreshAll}>{error}</Notice>}
     {!gate && catalog && <PluginCards views={catalog.views} base={viewsBase} onOpenUrl={openWebFromPlugin} onNotify={phoneDialogs.notify} onConfirm={phoneDialogs.confirm} onDenied={restricted} />}
     {!gate && catalog && <QuickActions views={catalog.views} workspace={project?.path} onNotify={phoneDialogs.notify} onConfirm={phoneDialogs.confirm} onDenied={restricted} />}
@@ -973,7 +1018,7 @@ function Chat({ id, drafts, ready, visible, refresh, headerSlot, onOpenWeb, onDe
       {session && <Status dotOnly value={last?.status} paused={session.paused} awaitingApproval={last?.status === "running" && last.approval} />}
       <h1 title={session?.workspace ? `${chatTitle} — ${session.workspace}` : chatTitle}>{chatTitle}</h1>
     </div>
-    {session && <SessionAccount id={id} request={request} paused={session.paused} onChanged={() => setReload(n => n + 1)} inline minimal />}
+    {session && <SessionAccount id={id} request={request} visible={visible} paused={session.paused} onChanged={() => setReload(n => n + 1)} inline minimal />}
   </>;
   return <>
     {headerSlot ? createPortal(headerContent, headerSlot) : <section className="chat-header chat-header--bar">{headerContent}</section>}
@@ -1024,7 +1069,9 @@ function Chat({ id, drafts, ready, visible, refresh, headerSlot, onOpenWeb, onDe
       {!ready && <p className="note">{mobileText("请在电脑上启动 Cage 环境。")}</p>}
       {session?.paused && <PausedSession id={id} request={request} disabled={!ready || busy}
         onContinued={snapshot => accept(snapshot, session.generation)} />}
-      <div className="composer-field">
+      <div className="composer-field" onClick={event => {
+        if (event.target === event.currentTarget) composerInput.current?.focus();
+      }}>
         <textarea ref={composerInput} aria-label={mobileText("消息")} rows="1" placeholder={session?.paused ? tr("已暂停") : running ? mobileText("正在运行，可继续输入排队发送") : willQueue ? mobileText("可继续输入，将按顺序排队发送") : mobileText("输入消息")} value={draft} disabled={!canEditDraft({ ready, session })}
           onChange={(e) => {
             const value = e.target.value;

@@ -115,6 +115,8 @@ var errShareLinkMASQUE = errors.New("MASQUE 分享链接暂不支持：随附 Mi
 
 func parseShareLink(line string) (map[string]any, error) {
 	switch shareLinkScheme(line) {
+	case "socks":
+		return parseShadowrocketSOCKS(line)
 	case "trojan":
 		return parseTrojanLink(line)
 	case "vless":
@@ -278,7 +280,7 @@ func parseVLESSLink(line string) (map[string]any, error) {
 		p["tls"] = true
 	case "reality":
 		p["tls"] = true
-		if err := applyReality(p, q.Get("pbk"), q.Get("sid")); err != nil {
+		if err := SetRealityOptions(p, q.Get("pbk"), q.Get("sid"), q[RealityMLKEMOption]); err != nil {
 			return nil, err
 		}
 	default:
@@ -298,13 +300,23 @@ func parseVLESSLink(line string) (map[string]any, error) {
 	return p, nil
 }
 
-// applyReality maps a VLESS link's REALITY public key and short ID.
-func applyReality(p map[string]any, publicKey, shortID string) error {
+const RealityMLKEMOption = "support-x25519mlkem768"
+
+// SetRealityOptions keeps an explicit key-exchange choice from a link or
+// local profile. Absence leaves the decision to the core.
+func SetRealityOptions(p map[string]any, publicKey, shortID string, mlkem []string) error {
 	if publicKey == "" {
-		return errors.New("VLESS Reality 分享链接缺少公钥")
+		return errors.New("VLESS REALITY 节点缺少公钥")
 	}
 	opts := map[string]any{"public-key": publicKey}
 	setString(opts, "short-id", shortID)
+	if len(mlkem) > 0 {
+		enabled, ok := linkBool(mlkem[0])
+		if !ok || len(mlkem) != 1 || mlkem[0] == "" {
+			return errors.New("support-x25519mlkem768 只能填写一次，取值为 true、false、1 或 0")
+		}
+		opts[RealityMLKEMOption] = enabled
+	}
 	p["reality-opts"] = opts
 	return nil
 }
@@ -382,11 +394,11 @@ var errShadowrocketParam = errors.New("Shadowrocket 分享链接含有暂不支�
 // may change how the node connects.
 var shadowrocketParams = map[string]bool{
 	"remarks": true, "obfs": true, "obfsParam": true, "path": true, "tls": true, "peer": true,
-	"allowInsecure": true, "alpn": true, "fp": true, "udp": true, "tfo": true, "mux": true, "xtls": true,
+	"allowInsecure": true, "alpn": true, "fp": true, "fingerprint": true, "udp": true, "tfo": true, "mux": true, "xtls": true,
 }
 
 // shadowrocketLink is the scheme://Base64(method:id@server:port)?params form
-// Shadowrocket exports for VLESS and VMess. The name is in remarks, not in
+// Shadowrocket exports for VLESS, VMess and SOCKS5. The name is in remarks, not in
 // the fragment.
 type shadowrocketLink struct {
 	method, id string
@@ -415,7 +427,7 @@ func parseShadowrocketLink(line, typ string, extra ...string) (*shadowrocketLink
 	host, portText, err := net.SplitHostPort(decoded[at+1:])
 	port, portErr := strconv.Atoi(portText)
 	if err != nil || portErr != nil || port < 1 || port > 65535 || method == "" || id == "" || host == "" ||
-		strings.ContainsAny(id, ":@/?# \t\r\n") || strings.ContainsAny(host, "@/?# \t\r\n") {
+		(typ != "socks5" && strings.ContainsAny(id, ":@/?# \t\r\n")) || strings.ContainsAny(host, "@/?# \t\r\n") {
 		return nil, true, errShareLinkInvalid
 	}
 	q, err := url.ParseQuery(rawQuery)
@@ -441,7 +453,7 @@ func parseShadowrocketLink(line, typ string, extra ...string) (*shadowrocketLink
 	return &shadowrocketLink{method: method, id: id, p: p, q: q}, true, nil
 }
 
-func shadowrocketBool(v string) (bool, bool) {
+func linkBool(v string) (bool, bool) {
 	switch strings.ToLower(v) {
 	case "", "0", "false":
 		return false, true
@@ -456,7 +468,7 @@ func shadowrocketBool(v string) (bool, bool) {
 func (l *shadowrocketLink) apply(allowHTTP bool) error {
 	flags := map[string]bool{}
 	for _, k := range []string{"tls", "allowInsecure", "udp", "tfo", "mux"} {
-		v, ok := shadowrocketBool(l.q.Get(k))
+		v, ok := linkBool(l.q.Get(k))
 		if !ok {
 			return errShadowrocketParam
 		}
@@ -467,6 +479,13 @@ func (l *shadowrocketLink) apply(allowHTTP bool) error {
 		return errShadowrocketParam
 	}
 	p, q := l.p, l.q
+	fp := strings.TrimSpace(q.Get("fp"))
+	if alias := strings.TrimSpace(q.Get("fingerprint")); alias != "" {
+		if fp != "" && fp != alias {
+			return errors.New("节点字段 fp/fingerprint 存在重复写法，请仅保留一种")
+		}
+		fp = alias
+	}
 	// xtls=2 is Shadowrocket's XTLS Vision; its other XTLS modes have no
 	// Mihomo equivalent. pbk and sid are accepted for VLESS alone.
 	switch q.Get("xtls") {
@@ -479,7 +498,8 @@ func (l *shadowrocketLink) apply(allowHTTP bool) error {
 	default:
 		return errShadowrocketParam
 	}
-	if (q.Has("pbk") || q.Has("sid")) && !flags["tls"] {
+	reality := q.Has("pbk") || q.Has("sid") || q.Has(RealityMLKEMOption)
+	if reality && !flags["tls"] {
 		return errShadowrocketParam
 	}
 	if flags["tls"] {
@@ -491,9 +511,9 @@ func (l *shadowrocketLink) apply(allowHTTP bool) error {
 		if alpn := commaList(q.Get("alpn")); len(alpn) > 0 {
 			p["alpn"] = alpn
 		}
-		setString(p, "client-fingerprint", q.Get("fp"))
-		if q.Has("pbk") || q.Has("sid") {
-			if err := applyReality(p, q.Get("pbk"), q.Get("sid")); err != nil {
+		setString(p, "client-fingerprint", fp)
+		if reality {
+			if err := SetRealityOptions(p, q.Get("pbk"), q.Get("sid"), q[RealityMLKEMOption]); err != nil {
 				return err
 			}
 		}
@@ -534,8 +554,31 @@ func (l *shadowrocketLink) apply(allowHTTP bool) error {
 	return errShareLinkTransport
 }
 
+// Only the full Base64(username:password@host:port) form identifies the
+// supported Shadowrocket format. Do not guess the meaning of other socks URLs.
+func parseShadowrocketSOCKS(line string) (map[string]any, error) {
+	l, ok, err := parseShadowrocketLink(line, "socks5")
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errShareLinkUnsupported
+	}
+	for key := range l.q {
+		if key != "remarks" && key != "udp" {
+			return nil, errShadowrocketParam
+		}
+	}
+	udp, valid := linkBool(l.q.Get("udp"))
+	if !valid {
+		return nil, errShadowrocketParam
+	}
+	l.p["username"], l.p["password"], l.p["udp"] = l.method, l.id, udp
+	return l.p, nil
+}
+
 func parseShadowrocketVLESS(line string) (map[string]any, error) {
-	l, ok, err := parseShadowrocketLink(line, "vless", "pbk", "sid")
+	l, ok, err := parseShadowrocketLink(line, "vless", "pbk", "sid", RealityMLKEMOption)
 	if err != nil {
 		return nil, err
 	}

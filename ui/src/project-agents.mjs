@@ -33,10 +33,19 @@ export function desktopChoices(agents, pages, apps, builtinInstalled) {
   const choices = [];
   for (const agent of agents || []) {
     if (agent.problem || !can(agent, "desktop")) continue;
-    if (agent.builtin ? !builtinInstalled : !pages.some(page => page.key === desktopPageKey(agent))) continue;
+    const page = pages.find(page => page.key === desktopPageKey(agent) && !page.unsupported);
+    if (agent.builtin ? !builtinInstalled : !page) continue;
     const base = { agent: agent.id, builtin: agent.builtin, title: agent.title };
-    choices.push({ ...base, account: "default" });
-    if (agent.builtin) continue;
+    if (agent.builtin) {
+      choices.push({ ...base, account: "default" });
+      continue;
+    }
+    // An empty account follows the application preference. "default" is
+    // reserved for the original window, including chats that belong to it.
+    choices.push({ ...base, account: "", pending: page.accountsPending });
+    if (apps?.find(app => app.app === agent.id)?.preferred_desktop) {
+      choices.push({ ...base, account: "default" });
+    }
     for (const account of agentAccounts(agent, apps)) {
       if (account.source === "default" || account.status !== "ready") continue;
       choices.push({ ...base, account: account.id, label: accountTitle(account) });
@@ -74,7 +83,7 @@ export function historyHandoff(chat, registry, apps) {
   return handoffTargets(tab, apps).length ? tab : null;
 }
 
-export function projectGroupsBySource(rows, sessions, readers, registry, conversations, hidden) {
+export function projectGroupsBySource(rows, sessions, readers, registry, conversations, hidden, accountLabel) {
   const provider = nativeProvider(registry, readers);
   const groups = new Map();
   const titles = new Map((registry || []).map(agent => [agent.id, agent.title]));
@@ -95,13 +104,14 @@ export function projectGroupsBySource(rows, sessions, readers, registry, convers
     const identity = terminalIdentity(row, provider);
     const id = session ? sessionAgent(session, provider) : identity?.id || "";
     const kind = session?.kind || session?.source || (id ? "cli" : "");
-    const account = session?.account_id || identity?.account;
+    const account = session?.account_id || session?.account || identity?.account;
     // A live tab is still the user's way to reach and close its terminal.
     if ((row.historySession || row.closed) && !sessionVisible(hidden, id, kind, account)) continue;
     const declared = readersByID.get(id)?.sources?.filter(item => item.kind === kind);
     const source = declared?.length === 1 ? declared[0].id : kind;
-    groupFor(id, kind, source).rows.push(row.historySession && session?.account_label
-      ? { ...row, accountLabel: session.account_label } : row);
+    const label = session?.account_label || session?.account_title;
+    groupFor(id, kind, source).rows.push(row.historySession && (label || account)
+      ? { ...row, accountLabel: accountLabel ? accountLabel(id, account, label) : label } : row);
   }
   for (const item of conversations || []) {
     if (!sessionVisible(hidden, item.agent, item.kind, item.account)) continue;

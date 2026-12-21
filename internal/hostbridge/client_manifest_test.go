@@ -176,3 +176,29 @@ func TestAccountsCLIResume(t *testing.T) {
 		t.Fatalf("old engine: %v", err)
 	}
 }
+
+func TestProxyScopeDeclaration(t *testing.T) {
+	for _, tc := range []struct {
+		scope, version string
+		toml, valid    bool
+	}{
+		{"global", "0.2.16", true, true}, {"project", "0.2.16", false, true},
+		{"project", "0.2.16", true, false}, {"off", "0.2.16", false, true},
+		{"other", "0.2.16", false, false}, {"global", "0.2.15", false, false},
+	} {
+		m, err := parseManifest(clientsManifest(t, func(raw map[string]any) {
+			raw["engines"] = map[string]any{"cage": ">=" + tc.version}
+			client := clientEntry(raw)
+			if tc.toml {
+				client["mcpConfig"] = map[string]any{"format": "toml", "table": "mcp_servers", "file": "~/.example/config.toml"}
+			}
+			client["mcpConfig"].(map[string]any)["proxyScope"] = tc.scope
+		}))
+		if (err == nil) != tc.valid {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+		if tc.valid && (m.EngineSatisfied("0.2.15") || !m.EngineSatisfied("0.2.16")) {
+			t.Fatalf("wrong engine for %+v", tc)
+		}
+	}
+}

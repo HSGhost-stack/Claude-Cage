@@ -12,7 +12,7 @@ const { browser, page, state, errors } = await createWorkbench({ nativeRequest: 
 let entries = [], blocked = [], candidate = null, filled = null, sequence = 0;
 await page.route("**/api/vault**", async route => {
   const req = route.request(), input = req.method() === "POST" ? req.postDataJSON() : {};
-  if (!state.account.unlocked) return route.fulfill({ status: 423, body: "Cage 已锁定" });
+  if (!state.account.unlocked) return route.fulfill({ status: 423, contentType: "text/plain; charset=utf-8", body: "Cage 已锁定" });
   const redacted = value => { const { password, ...rest } = value; return rest; };
   if (new URL(req.url()).pathname === "/api/vault/browser") {
     if (input.action === "status") return route.fulfill({ json: {
@@ -39,7 +39,7 @@ await page.route("**/api/vault**", async route => {
     else entries.push({ ...entry, id: `saved-${++sequence}` });
   }
   if (input.action === "reveal") {
-    if (input.account_password !== state.accountPassword) return route.fulfill({ status: 400, body: "密码不正确" });
+    if (input.account_password !== state.accountPassword) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
     return route.fulfill({ json: { password: entries.find(e => e.id === input.id).password } });
   }
   if (input.action === "delete") entries = entries.filter(e => e.id !== input.id);
@@ -97,21 +97,27 @@ try {
   await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
   await page.getByRole("menuitem", { name: /密码 · 1 个账号/ }).waitFor();
   const trigger = page.getByRole("menuitem", { name: /密码 · 1 个账号/ });
-  const before = await page.locator(".browser-chrome").boundingBox();
+  // The picker expands the vault section of the floating menu. It must
+  // release that space when closed without moving the page viewport.
+  const vaultSection = page.locator(".browser-more-menu .vault-browser");
+  const chrome = page.locator(".browser-chrome");
+  const viewportHeight = (await chrome.boundingBox()).height;
+  const before = await vaultSection.boundingBox();
   await trigger.press("Enter");
   const picker = page.getByRole("region", { name: "当前网站的密码" });
   await picker.waitFor();
-  const after = await page.locator(".browser-chrome").boundingBox();
+  const after = await vaultSection.boundingBox();
   assert.ok(after.height > before.height + 60, "password picker did not occupy layout space");
+  assert.equal((await chrome.boundingBox()).height, viewportHeight);
   await picker.getByRole("button", { name: /work@example.test/ }).focus();
   await page.keyboard.press("Enter");
   await page.getByRole("status").filter({ hasText: "已填写" }).waitFor();
   assert.equal(filled, entries[0].id);
-  const filledHeight = (await page.locator(".browser-chrome").boundingBox()).height;
+  const filledHeight = (await vaultSection.boundingBox()).height;
   const pickerHeight = (await picker.boundingBox()).height;
   await trigger.press("Escape");
   await picker.waitFor({ state: "hidden" });
-  assert.equal(Math.round((await page.locator(".browser-chrome").boundingBox()).height), Math.round(filledHeight - pickerHeight),
+  assert.equal(Math.round((await vaultSection.boundingBox()).height), Math.round(filledHeight - pickerHeight),
     "closing the password picker releases its space while preserving the fill confirmation");
   candidate = { id: "pending", tab: "web-vault", origin: "https://mail.example.test", username: "work@example.test", password: "new-fixture-secret" };
   await page.getByText("更新此账号的密码？", { exact: true }).waitFor();

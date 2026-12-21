@@ -67,7 +67,9 @@ export function isDesktopAppSessionAllowedDuringJob(job, plugin, appID) {
 // A network check can close egress without stopping the local environment.
 export function desktopAvailability(status, plugin, appID) {
   const job = status?.job;
-  const view = Boolean(status?.vm_running && !status.storage_recovery?.required && !isVMLifecycleJobRunning(job));
+  // The built-in default window can run without independent desktop support.
+  const view = Boolean(status?.vm_running && (!plugin || status.account_desktops_supported !== false) &&
+    !status.storage_recovery?.required && !isVMLifecycleJobRunning(job));
   const idle = !job?.running;
   const otherPackage = job?.target && ["desktop-app-install", "desktop-app-update", "desktop-app-remove"].includes(job.kind);
   const session = view && Boolean(plugin
@@ -121,10 +123,24 @@ export function derivePluginDesktopAppState({
     sessionBlockedByGlobalJob,
     sessionBusy,
     maintenanceBusy,
+    canView: access.view,
     canPollStatus,
     pollIntervalMs,
     progressMessage,
     progressHasDetails,
     refreshDisabled,
+  };
+}
+
+// Desktop plugins and account desktops require the same guest services.
+// Other views from the same plugin still work in a cloud container.
+export function pluginNavigation(pages, selected, status) {
+  const supported = status?.account_desktops_supported !== false;
+  const isApp = page => page.kind === "desktop-app";
+  const items = supported ? pages : pages.map(page => isApp(page) ? { ...page, unsupported: true } : page);
+  return {
+    pages: items,
+    openPage: items.find(page => page.key === selected && !page.unsupported),
+    desktopAppPages: items.filter(page => isApp(page) && !page.unsupported),
   };
 }

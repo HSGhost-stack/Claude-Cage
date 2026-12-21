@@ -41,7 +41,7 @@ export function readHidden(raw) {
 
 // Include agents with no terminal and accounts known only through history.
 // Names are for display only and never form part of a saved preference.
-export function sessionCatalog({ agents, readers, apps, sessions, tabs, visibility }) {
+export function sessionCatalog({ agents, readers, apps, sessions, tabs, visibility, accountLabel }) {
   const provider = nativeProvider(agents, readers);
   const groups = new Map();
   const defaults = new Map();
@@ -88,6 +88,7 @@ export function sessionCatalog({ agents, readers, apps, sessions, tabs, visibili
     // A hidden default must remain reachable after removal of the last named account.
     const defaultHidden = [...item.kinds].some(kind => visibility?.hidden.has(visibilityKey(item.id, kind, "default")));
     if (accounts.length || defaultHidden) accounts.unshift(["default", item.accounts.get("default")]);
-    return { ...item, accounts };
+    return { ...item, accounts: accountLabel
+      ? accounts.map(([id, name]) => [id, accountLabel(item.id, id, name)]) : accounts };
   });
 }

@@ -60,6 +60,13 @@ export function AgentMenuItems({ agents, apps, disabled, onStart, onConfigure })
   ));
 }
 
+// A masked account title is already its number.
+function accountOptionTitle(account) {
+  const title = accountTitle(account);
+  const number = account.number ? "#" + String(account.number).padStart(2, "0") : "";
+  return !number || number === title ? title : `${number} ${title}`;
+}
+
 // AgentLaunchForm chooses what an agent's terminal starts with: the
 // account, when the agent has several, and whether to continue the
 // folder's last conversation, when its program can.
@@ -74,7 +81,7 @@ export function AgentLaunchForm({ menuRef, agent, apps, busy, onStart }) {
   const chosen = choices.some((choice) => choice.value === account) ? account : choices[0]?.value || AGENT_ACCOUNT_DEFAULT;
   const name = (choice) => choice.kind === "auto" ? tr("自动选择账号")
     : choice.kind === "default" ? tr("默认 {0}", agent.title)
-    : `#${String(choice.account.number).padStart(2, "0")} ${choice.title}${choice.ready ? "" : " · " + tr("需要登录")}`;
+    : accountOptionTitle(choice.account) + (choice.ready ? "" : " · " + tr("需要登录"));
   return (
     <div ref={menuRef} id="terminal-create-menu" className="terminal-create-menu terminal-create-form"
       role="group" aria-label={tr("{0} 终端", agent.title)}>
@@ -116,7 +123,7 @@ export function AgentTokenUsage({ onConfirm }) {
 // where the agent's accounts plugin can move a conversation: the plugin
 // copies it to the chosen account, and a new terminal opens there on it.
 // The terminal it came from, and its account's history, stay as they are.
-export function AgentHandoff({ tab, agent, apps, onMoved, dialog = false }) {
+export function AgentHandoff({ tab, agent, apps, onMoved, dialog = false, accountLabel }) {
   const tr = useTranslation();
   const root = useRef(null);
   const [open, setOpen] = useState(false);
@@ -180,7 +187,7 @@ export function AgentHandoff({ tab, agent, apps, onMoved, dialog = false }) {
       {(dialog || open) && <div className="session-account-options">
         {dialog ? <div className="handoff-summary">
           <strong>{tab.title || tr("新会话")}</strong>
-          <p>{[agent.title, tab.accountTitle || tab.agent_account_id].filter(Boolean).join(" · ")}</p>
+          <p>{[agent.title, accountLabel(tab.agent, tab.agent_account_id, tab.accountTitle)].filter(Boolean).join(" · ")}</p>
         </div> : <div className="terminal-handoff-summary">
           <p>{tr("打开终端时选择的会话")}</p>
           {selection?.title && <strong>{selection.title}</strong>}
@@ -191,7 +198,7 @@ export function AgentHandoff({ tab, agent, apps, onMoved, dialog = false }) {
         </div>}
         <label>{tr("接续账号")}<InlineSelect aria-label={tr("接续账号")} value={chosen} disabled={!ready || busy || !targets.length}
           onValueChange={(value) => { setTarget(value); setConfirmed(""); }}>
-          {targets.length ? targets.map((account) => <option key={account.id} value={account.id}>{`#${account.number} ${accountTitle(account)}`}</option>)
+          {targets.length ? targets.map((account) => <option key={account.id} value={account.id}>{accountOptionTitle(account)}</option>)
             : <option value="">{tr("无可用账号")}</option>}
         </InlineSelect></label>
         <p>{tr("在所选账号下打开一个新终端并接着这段对话，原终端和原账号的历史保留不动。")}</p>

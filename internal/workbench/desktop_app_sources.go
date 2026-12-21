@@ -43,6 +43,12 @@ func prepareDesktopAppInstall(t desktopAppTarget, review desktopreview.Document)
 		}
 		t.app = manifest.Contributes.DesktopApps[idx]
 		t.dir = filepath.Join(root, t.plugin)
+		// Google's 2.42.0 Linux archives renamed the executable on both
+		// architectures. Keep the installed 0.1.x manifest and its digest.
+		if t.plugin == "antigravity-app" && t.app.ID == "antigravity" &&
+			t.app.Source.Type == hostbridge.SourceArchive && len(t.app.Command) > 0 && t.app.Command[0] == "antigravity" {
+			t.archiveLauncher = "antigravity-app"
+		}
 		plan.httpsHosts = hosts
 	} else {
 		plan.unreviewedPlugin = t.plugin

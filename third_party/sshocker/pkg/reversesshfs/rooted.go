@@ -68,6 +68,10 @@ func newRootedServerAt(rwc io.ReadWriteCloser, localPath, exportedPath string, r
 		relay:         newRelay(),
 		now:           time.Now,
 	}
+	if err := h.allowHostMoves(rwc); err != nil {
+		h.Close()
+		return nil, nil, err
+	}
 	for _, n := range readonlyNames {
 		h.foldedNames = append(h.foldedNames, FoldName(n))
 	}
@@ -105,6 +109,9 @@ func (h *rootedHandlers) Close() error {
 // rel maps a request path to a path relative to the root.
 // The result has no "." or ".." component, except "." for the root itself.
 func (h *rootedHandlers) rel(p string) (string, error) {
+	if !h.cloud && !h.rootAtOriginalPath() {
+		return "", errDenied
+	}
 	if !path.IsAbs(p) {
 		p = path.Join(h.rootPath, p)
 	}
@@ -207,6 +214,10 @@ func (h *rootedHandlers) openRead(rel string) (*os.File, error) {
 	if !fi.Mode().IsRegular() && !fi.IsDir() {
 		f.Close()
 		return nil, &os.PathError{Op: "open", Path: rel, Err: errDenied}
+	}
+	if err := rejectGuestLinkFile(f, fi); err != nil {
+		f.Close()
+		return nil, err
 	}
 	return f, nil
 }
@@ -387,11 +398,17 @@ func (h *rootedHandlers) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
 			if err != nil {
 				return nil, err
 			}
-			return listerAt{fi}, nil
+			return listerAt{guestFstat(f, fi)}, nil
 		}
 		fi, err := h.root.Stat(rel)
 		if err != nil {
 			return nil, err
+		}
+		if fi, err = h.guestStat(rel, fi); err != nil {
+			return nil, err
+		} else if _, ok := fi.(guestLinkInfo); ok {
+			// A guest-only target cannot be followed by host-side SFTP STAT.
+			return nil, sftp.ErrSSHFxOpUnsupported
 		}
 		return listerAt{fi}, nil
 	}
@@ -408,6 +425,10 @@ func (h *rootedHandlers) Lstat(r *sftp.Request) (sftp.ListerAt, error) {
 	if err != nil {
 		return nil, err
 	}
+	fi, err = h.guestStat(rel, fi)
+	if err != nil {
+		return nil, err
+	}
 	return listerAt{fi}, nil
 }
 
@@ -417,8 +438,23 @@ func (h *rootedHandlers) Readlink(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if fi, err := h.root.Lstat(rel); err != nil {
+		return "", err
+	} else if fi, err = h.guestStat(rel, fi); err != nil {
+		return "", err
+	} else if link, ok := fi.(guestLinkInfo); ok {
+		return link.target, nil
+	}
 	return h.root.Readlink(rel)
 }
+
+type guestLinkInfo struct {
+	os.FileInfo
+	target string
+}
+
+func (fi guestLinkInfo) Mode() os.FileMode { return os.ModeSymlink | 0o777 }
+func (fi guestLinkInfo) Size() int64       { return int64(len(fi.target)) }
 
 // RealPath implements sftp.RealPathFileLister.
 // It does not resolve symlinks, and does not access the file system.
@@ -450,6 +486,12 @@ func (d *dirLister) ListAt(ls []os.FileInfo, offset int64) (int, error) {
 	}
 	for len(d.buf) < len(ls) && !d.eof {
 		fis, err := d.f.Readdir(len(ls) - len(d.buf))
+		// Cloud grants expose host files, just like cloudHandlers.Lstat.
+		if !d.cloud {
+			if err := presentGuestEntries(d.f, fis); err != nil {
+				return 0, err
+			}
+		}
 		d.buf = append(d.buf, fis...)
 		if errors.Is(err, io.EOF) {
 			d.eof = true

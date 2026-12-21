@@ -25,6 +25,138 @@ FIRST = "1" * 24
 SECOND = "2" * 24
 
 
+class AccountPreferences(unittest.TestCase):
+    def test_only_generated_language_keys_follow_the_environment(self):
+        prepare = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))["prepare_profile"]
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp)
+            user = profile / "user.js"
+            custom = 'user_pref("intl.accept_languages", "es-MX,es");'
+            user.write_text(custom + "\n")
+            for lang in ("en-US", "es-MX", "zh-CN"):
+                prepare(profile, lang)
+                self.assertIn(custom, user.read_text())
+                self.assertIn(f'user_pref("intl.locale.requested", "{lang}");', user.read_text())
+            saved = profile / "prefs.js"
+            saved.write_text('user_pref("intl.locale.requested", "it-IT");\n')
+            prepare(profile, "fr-FR")
+            self.assertNotIn("intl.locale.requested", user.read_text())
+            self.assertIn("it-IT", saved.read_text())
+
+    def test_plain_home_and_blank_do_not_need_a_redirect(self):
+        handoff = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))["handoff"]
+        for target in ("https://example.org", "https://example.org/", "about:blank", ""):
+            self.assertEqual(handoff(target), target)
+
+
+    def test_code_login_manual_open_resume_and_finish(self):
+        browser = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))
+        opener = browser["account_opener"]
+        pending, opened = {}, []
+        old = "https://claude.ai/oauth/authorize?state=old"
+        current = "https://claude.com/cai/oauth/authorize?state=current"
+
+        def send(path, address, login_id="", action="open"):
+            self.assertEqual(path.parent.name, "desktop-" + FIRST)
+            if login_id:
+                browser["handle_login_address"](pending, opened.append, login_id, action, address)
+            else:
+                opened.append(address)
+
+        args = [FIRST, "--login-id", SECOND]
+        with patch.dict(opener.__globals__, send_account_address=send), patch.object(Path, "exists", return_value=True):
+            opener([*args, old])
+            opener([*args, old])  # Automatic BROWSER and xdg-open callbacks deduplicate.
+            for _ in range(2):
+                with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(current.encode()))):
+                    opener([*args, "--stdin"])
+            opener([FIRST, old])  # A regular terminal must not replace the login.
+            opener([*args, "--resume-login"])
+            self.assertEqual(opened, [old, current, current, old, current])
+            self.assertEqual(list(pending), [SECOND])
+            opener([*args, "--finish-login"])
+            self.assertFalse(pending)
+            with self.assertRaises(ValueError):
+                opener([*args, "--resume-login"])
+
+    def test_login_handoff_does_not_depend_on_name_resolution(self):
+        from http.client import HTTPConnection
+        from urllib.parse import urlsplit
+        opener = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))
+        target = "https://example.test/authorize?state=private-value&redirect_uri=http%3A%2F%2Flocalhost"
+        with patch("socket.getfqdn", side_effect=AssertionError("unexpected reverse lookup")):
+            local = urlsplit(opener["handoff"](target))
+            self.assertEqual(local.hostname, "127.0.0.1")
+            self.assertNotIn("private-value", local.geturl())
+            for path, status in [("/wrong", 404), (local.path, 302)]:
+                with contextlib.closing(HTTPConnection(local.hostname, local.port, timeout=3)) as client:
+                    client.request("GET", path)
+                    with client.getresponse() as response:
+                        self.assertEqual(response.status, status)
+                        self.assertEqual(response.getheader("Location"), target if status == 302 else None)
+                        if status == 302:
+                            self.assertEqual(response.getheader("Cache-Control"), "no-store")
+                            self.assertEqual(response.getheader("Referrer-Policy"), "no-referrer")
+
+    def test_native_upgrade_restores_tabs_without_replacing_personal_files(self):
+        opener = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp)
+            sheet = profile / "chrome/userChrome.css"
+            sheet.parent.mkdir()
+            custom = "#nav-bar { color: blue; }\n"
+            sheet.write_text(custom + "#TabsToolbar, #nav-bar, #PersonalToolbar { visibility: collapse !important; }\n")
+            for name in ("cookies.sqlite", "places.sqlite", "sessionstore.jsonlz4"):
+                (profile / name).write_bytes(b"previous data")
+            for _ in range(2):
+                opener["prepare_profile"](profile)
+                self.assertEqual(sheet.read_text(), custom)
+                for name in ("cookies.sqlite", "places.sqlite", "sessionstore.jsonlz4"):
+                    self.assertEqual((profile / name).read_bytes(), b"previous data")
+
+    def test_browser_upgrade_removes_only_previous_preferences(self):
+        opener = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp)
+            startup = profile / "user.js"
+            saved = profile / "prefs.js"
+            personal = '// keep\nuser_pref("browser.zoom.siteSpecific", false);\n'
+            old = ('user_pref("intl.accept_languages", "ja-JP,ja");\n'
+                   'user_pref("intl.locale.requested", "ja-JP");\n'
+                   'user_pref("browser.startup.page", 0);\n'
+                   'user_pref("network.trr.mode", 5);\n'
+                   'user_pref("network.http.http3.enable", false);\n'
+                   'user_pref("media.peerconnection.enabled", false);\n'
+                   'user_pref("extensions.startupScanScopes", 8);\n'
+                   'user_pref("extensions.enabledScopes", 13);\n')
+            startup.write_text(personal + old)
+            saved.write_text(personal + old + 'user_pref("remote.prefs.recommended.applied", true);\n'
+                             'user_pref("extensions.autoDisableScopes", 0);\n'
+                             'user_pref("browser.safebrowsing.phishing.enabled", false);\n'
+                             'user_pref("dom.max_script_run_time", 20);\n')
+            opener["prepare_profile"](profile)
+            expected = (personal +
+                        'user_pref("browser.sessionstore.resume_from_crash", false);\n')
+            self.assertEqual(startup.read_text(), expected)
+            self.assertEqual(saved.read_text(), personal + 'user_pref("dom.max_script_run_time", 20);\n')
+            custom = 'user_pref("network.trr.mode", 5);\nuser_pref("signon.rememberSignons", false);\n'
+            saved.write_text(custom)
+            opener["prepare_profile"](profile)
+            self.assertEqual(startup.read_text(), expected)
+            self.assertEqual(saved.read_text(), custom)
+
+    def test_browser_keeps_explicit_session_restore_preferences(self):
+        opener = runpy.run_path(str(source.with_name("desktop-auth-browser.py")))
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp)
+            preferences = ('user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);\n'
+                           'user_pref("browser.startup.page", 3);\n'
+                           'user_pref("browser.sessionstore.resume_from_crash", true);\n')
+            (profile / "user.js").write_text(preferences)
+            opener["prepare_profile"](profile)
+            self.assertEqual((profile / "user.js").read_text(), preferences)
+
+
 class ClaudeAccountTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -552,6 +684,15 @@ printf '%s\\n' "$@"
         self.assertEqual(denied.stdout, "")
         self.assertEqual(self.run_helper("native", FIRST, "auth", "logout", env=changed).stdout, "auth\0logout\0")
 
+    def test_missing_cli_notice_names_the_recovery_and_keeps_history(self):
+        output = io.StringIO()
+        with patch.object(helper, "main", side_effect=helper.ClaudeCLINotInstalled("x")), contextlib.redirect_stderr(output):
+            self.assertEqual(helper.entrypoint(["run", FIRST]), 1)
+        # The workbench classifies the leading clause; the rest is the recovery.
+        self.assertTrue(output.getvalue().startswith("未找到官方 Claude Code CLI"))
+        self.assertIn("更新环境工具", output.getvalue())
+        self.assertIn("会话历史已保留", output.getvalue())
+
     def test_official_process_receives_no_controller_flags_and_callbacks_still_work(self):
         capture = self.home / "child-environment"
         env = {**self.env, "BROWSER_LANG": "en-US", "WORKBENCH_TERMINAL": "1", "TEST_CAPTURE_ENV": str(capture)}
@@ -579,6 +720,39 @@ printf '%s\\n' "$@"
         result = subprocess.run(runtime["command"](probe), env=runtime["environment"](self.env),
                                 text=True, capture_output=True, check=True)
         self.assertEqual(json.loads(result.stdout), {"flags": [], "subject": self.subject})
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("unshare"), "noexec mounts need a Linux mount namespace")
+    def test_browser_launcher_runs_when_tmp_is_mounted_noexec(self):
+        # Container engines mount /tmp noexec; the login BROWSER launcher must
+        # still run there or the authorization page never opens (#1652).
+        tmp = self.scratch / "tmp"
+        tmp.mkdir()
+        probe = self.scratch / "probe.py"
+        probe.write_text(
+            "import os, runpy, subprocess, sys\n"
+            "runtime = runpy.run_path(sys.argv[1], init_globals={'_controller_context': {}})\n"
+            "launcher = runtime['launcher']('/bin/true', executable=True)\n"
+            "print(subprocess.run([launcher]).returncode, launcher.startswith(sys.argv[2]))\n")
+        script = 'mount -t tmpfs -o noexec tmpfs "$1" && exec "$2" -I "$3" "$4" "$1"'
+        env = {**self.env, "HOME": str(self.home), "TMPDIR": str(tmp)}
+        if subprocess.run(["unshare", "-rm", "sh", "-c", 'mount -t tmpfs -o noexec tmpfs "$1"', "sh", str(tmp)],
+                          capture_output=True).returncode != 0:
+            self.skipTest("unprivileged mount namespaces are unavailable")
+        result = subprocess.run(["unshare", "-rm", "sh", "-c", script, "sh", str(tmp), sys.executable, str(probe),
+                                 str(source.with_name("client_runtime.py"))], env=env, text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), ["0", "False"])
+
+    def test_unrunnable_browser_launcher_reports_the_cause(self):
+        runtime = runpy.run_path(source.with_name("client_runtime.py"), init_globals={"_controller_context": self.env})
+        with patch.object(os, "access", return_value=False):
+            with self.assertRaises(runtime["LauncherNotExecutable"]):
+                runtime["launcher"]("/bin/true", executable=True)
+        with patch.object(helper, "main", side_effect=helper._runtime["LauncherNotExecutable"]()):
+            output = io.StringIO()
+            with contextlib.redirect_stderr(output):
+                self.assertEqual(helper.entrypoint(["login", FIRST]), 1)
+        self.assertIn("noexec", output.getvalue())
 
     def test_installed_account_symlink_finds_its_versioned_runtime(self):
         installed = self.home / "version"
@@ -838,6 +1012,16 @@ printf '%s\\n' "$@"
                 helper.main(["login", FIRST])
             self.assertEqual(run.call_args.args[0], ["/bin/true", "--login-id", FIRST, "--finish-login"])
 
+    def test_cancel_managed_login_releases_the_guest_key_on_its_display(self):
+        with patch.dict(os.environ, self.env, clear=True), \
+                patch.dict(helper._controller_context, LOGIN_OWNER=FIRST, ACCOUNT_BROWSER="/bin/true"), \
+                patch.object(helper.subprocess, "call", side_effect=KeyboardInterrupt), \
+                patch.object(helper.subprocess, "run") as run:
+            with self.assertRaises(KeyboardInterrupt):
+                helper.main(["login", SECOND])
+            self.assertEqual(run.call_args.args[0], ["/bin/true", "--account-id", FIRST,
+                                                     "--login-id", SECOND, "--finish-login"])
+
     def test_login_callback_retains_account_without_passing_controller_flags(self):
         opener = self.home / "cage-open"
         opener.write_text('#!/bin/sh\n[ "$1" = --login-id ] || exit 2\nlogin="$2"; shift 2\nprintf "%s:%s\\n" "$login" "$1" >> "$HOME/opened"\n')
@@ -943,6 +1127,38 @@ else:
         calls.write_text("")
         self.assertEqual(query([weekly])["usage_status"], "identity_changed")
         self.assertEqual(calls.read_text().splitlines(), ["auth"])
+
+    def test_active_usage_can_correct_an_earlier_weekly_reset(self):
+        self.install_usage_fixture()
+        now = int(time.time())
+        old_week = {"used_percentage": 13, "resets_at": now + 5 * 86400, "observed_at": now - 86400}
+        with patch.dict(os.environ, self.env):
+            base = helper.profile(FIRST)
+            base.mkdir(parents=True)
+            (base / "quota.json").write_text(json.dumps({
+                "identity": self.subject, "observed_at": now - 86400, "seven_day": old_week,
+            }))
+        reset = old_week["resets_at"] - 3600
+        # A redraw from a different terminal is not proof that the reset moved.
+        self.run_helper("statusline", FIRST, data={"rate_limits": {
+            "seven_day": {"used_percentage": 42, "resets_at": reset},
+        }})
+        self.assertEqual(helper.read_quota(base)["seven_day"], old_week)
+        rows = [
+            {"kind": "weekly_all", "percent": 42, "resets_at": datetime.fromtimestamp(reset, timezone.utc).isoformat()},
+            {"kind": "session", "percent": 100, "resets_at": None},
+        ]
+        result = json.loads(self.run_helper("usage", FIRST, self.subject, env={**self.env, "ROWS": json.dumps(rows)}).stdout)
+        self.assertEqual(result["usage_status"], "reported")
+        self.assertEqual(result["quota"]["five_hour"]["used_percentage"], 100)
+        week = result["quota"]["seven_day"]
+        self.assertEqual((week["used_percentage"], week["resets_at"]), (42, reset))
+        self.assertGreaterEqual(week["observed_at"], now)
+        self.assertEqual(helper.read_quota(base)["seven_day"], week)
+        # A query that started before this reading must not undo it.
+        helper.save_usage(base, {"rate_limits": {"seven_day": old_week}}, self.subject,
+                          lambda: self.subject, query_started=now - 1)
+        self.assertEqual(helper.read_quota(base)["seven_day"], week)
 
     def test_legacy_control_windows_and_row_fallback(self):
         self.install_usage_fixture()

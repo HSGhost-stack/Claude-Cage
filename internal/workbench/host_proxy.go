@@ -20,12 +20,9 @@ import (
 // (hostbridge.Proxy): a manifest only, no program. Cage connects to the
 // service once for each shared project and serves its tools at
 // hostbridge.ProxyPath/<plugin>/<project key> on the bridge, through the
-// same forward as the other tools. In the environment each shared project's
-// client is given the plugin under its own name, at Claude Code's local
-// scope (projects[<project folder>].mcpServers in .claude.json), which
-// overrides a server of the same name in the project's own .mcp.json
-// without touching the project's files. A client therefore reaches the
-// service of the project it was started in.
+// same forward as the other tools. The guest adapter writes project-local
+// entries for Claude Code and declared project clients. Global clients get
+// one server per plugin and project key, without modifying project files.
 //
 // Calls are judged as local development services (cmdclass.LocalDevService),
 // always allowed unless the user changes that, and their results are

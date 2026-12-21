@@ -23,11 +23,9 @@
 #
 # Plugins that forward a service already running on the computer (a game
 # engine's editor, say) are servers of their own, one per shared project:
-# each project's client is given the plugin under the plugin's name, scoped
-# to that project (for Claude Code, the local scope: projects[<folder>] in
-# .claude.json, which wins over a server of the same name in the project's
-# own .mcp.json), through the same relay, so a client reaches the service of
-# the project it was started in.
+# project-aware clients get the plugin in their local project scope. Global
+# clients receive a separate server named <plugin>-<project key> for each
+# project. Both use the same relay and private endpoint file.
 #
 # ENTRY, RELAY, SEARCH (strings), ROUTE (the routing hook's source) and
 # MANAGED (the managed-settings drop-in folder, or "") are defined by the
@@ -47,6 +45,7 @@
 # hook, so routing rests on the instructions and that setting.
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -226,20 +225,28 @@ def proxy_entry(home, name, key):
     return {"type": "stdio", "command": "/usr/bin/python3", "args": [str(program), str(proxy_endpoint(home, name, key))]}
 
 
-def ours_proxy(home):
-    """Whether a project's server entry is one written here for a
-    forwarded plugin: the relay with one of our proxy endpoint files."""
-    program = str(state_dir(home) / "relay.py")
+def ours_proxy(home, *, global_names=False):
+    """Only the generated server name and relay command together identify
+    a managed entry. A user may point a separate alias at the same relay."""
     prefix = str(home / ".config/mcp-relay") + "/proxy."
 
-    def check(current):
+    def check(current, server):
         args = current.get("args") if isinstance(current, dict) else None
-        return (isinstance(args, list) and len(args) == 2 and args[0] == program
-                and isinstance(args[1], str) and args[1].startswith(prefix) and args[1].endswith(".json"))
+        if not (isinstance(args, list) and len(args) == 2 and isinstance(args[1], str)
+                and args[1].startswith(prefix)):
+            return False
+        match = re.fullmatch(r"([a-z0-9]+(?:-[a-z0-9]+)*)\.([A-Za-z0-9_-]+)\.json", args[1][len(prefix):])
+        if not match:
+            return False
+        name, key = match.groups()
+        if server != (name + "-" + key if global_names else name):
+            return False
+        entry = proxy_entry(home, name, key)
+        return current == entry or current == {"command": entry["command"], "args": entry["args"]}
     return check
 
 
-def sync_project_servers(path, wanted, is_ours):
+def sync_project_servers(path, wanted, is_ours, *, home=None, app="claude-code", keys=("mcpServers",)):
     """Makes the per-project servers written here in one client
     configuration file match wanted ({project: {name: entry}}): adds those
     missing, replaces ours that differ and removes ours no longer wanted.
@@ -256,47 +263,52 @@ def sync_project_servers(path, wanted, is_ours):
         return False
     if not isinstance(data, dict):
         return False
+    def owned(name, entry):
+        return is_ours(entry, name) if home is not None else is_ours(entry)
+
     projects = data.get("projects")
     if not isinstance(projects, dict):
-        if not wanted:
+        if "projects" in data or not wanted:
             return False
         projects = {}
     changed = False
     for project, config in list(projects.items()):
-        servers = config.get("mcpServers") if isinstance(config, dict) else None
+        servers = json_servers(config, keys, False) if isinstance(config, dict) else None
         if not isinstance(servers, dict):
             continue
         removed = False
         for name in list(servers):
-            if is_ours(servers[name]) and servers[name] != wanted.get(project, {}).get(name):
+            if owned(name, servers[name]) and servers[name] != wanted.get(project, {}).get(name):
                 del servers[name]
                 removed = True
         if removed:
             changed = True
             if not servers:
-                del config["mcpServers"]
+                for i in range(len(keys) - 1, -1, -1):
+                    parent = json_servers(config, keys[:i], False)
+                    if parent[keys[i]]:
+                        break
+                    del parent[keys[i]]
             if not config:
                 del projects[project]
     for project, entries in wanted.items():
         config = projects.setdefault(project, {})
         if not isinstance(config, dict):
             continue
-        servers = config.get("mcpServers")
-        if not isinstance(servers, dict):
-            servers = config["mcpServers"] = {}
+        servers = json_servers(config, keys, True)
+        if servers is None:
+            continue
         for name, entry in entries.items():
             current = servers.get(name)
-            if current == entry or (current is not None and not is_ours(current)):
+            if current == entry or (name in servers and not owned(name, current)):
                 continue
             servers[name] = entry
             changed = True
-        if not servers:
-            del config["mcpServers"]
-        if not config:
-            del projects[project]
     if not changed:
         return False
     data["projects"] = projects
+    if home is not None:
+        return write_client(home, app, path, json.dumps(data, indent=2))
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
     return write_private(path, json.dumps(data, indent=2), mode)
 
@@ -414,7 +426,7 @@ class ClaudeCode(Adapter):
     def sync_projects(self, home, wanted, is_ours):
         # The local scope, which wins over the project's .mcp.json.
         for file in self.profile_files(home):
-            sync_project_servers(file, wanted, is_ours)
+            sync_project_servers(file, wanted, is_ours, home=home)
 
     def hook_settings(self, home):
         """The managed-settings drop-in: a PreToolUse hook over Claude Code's
@@ -499,6 +511,9 @@ def valid_client(spec):
         return False
     config, route = spec.get("mcpConfig"), spec.get("route")
     if not isinstance(config, dict) or not isinstance(route, dict) or client_path(config.get("file")) is None or client_path(route.get("instructions")) is None:
+        return False
+    scope = config.get("proxyScope", "global")
+    if scope not in ("global", "project", "off") or scope == "project" and config.get("format") != "json":
         return False
     record = spec.get("desktopRecord")
     if record is not None and not desktop_record_path(record):
@@ -609,7 +624,7 @@ def json_servers(data, keys, create):
     for key in keys:
         child = node.get(key)
         if not isinstance(child, dict):
-            if not create or child is not None:
+            if not create or key in node:
                 return None
             child = node[key] = {}
         node = child
@@ -641,13 +656,75 @@ def toml_get(data, keys):
 
 def toml_section(lines, header):
     """The lines of [header], from its header to the next table, or None."""
+    try:
+        wanted = tomllib.loads(header)
+    except tomllib.TOMLDecodeError:
+        return None
     for start, line in enumerate(lines):
-        if line.strip() == header:
-            end = start + 1
-            while end < len(lines) and not lines[end].lstrip().startswith("["):
-                end += 1
-            return start, end
+        if not line.lstrip().startswith("["):
+            continue
+        try:
+            # Compare parsed keys: Codex can quote or escape individual
+            # parts of a dotted header and append an inline comment.
+            if tomllib.loads(line) != wanted:
+                continue
+            # A lookalike inside a multiline string or array has an
+            # incomplete document before it. Never edit such a line.
+            tomllib.loads("\n".join(lines[:start]))
+        except tomllib.TOMLDecodeError:
+            continue
+        end = start + 1
+        while end < len(lines) and not lines[end].lstrip().startswith("["):
+            end += 1
+        return start, end
     return None
+
+
+# Ignore brackets, newlines and '#' inside strings when locating complete
+# statements. Only tomllib determines what the keys and values mean.
+TOML_TOKENS = re.compile(r'''
+    "{3}(?:\\.|(?!""")[^\\])*"{3,5} | '{3}.*?'{3,5}
+    | "(?:\\.|[^"\\])*" | '[^']*'
+    | ([ \t]*\#[^\n]*) | [\[\]{}\n]
+''', re.VERBOSE | re.DOTALL)
+
+
+def toml_comments(lines):
+    """Retain comments when removing a relay, ignoring '#' inside strings."""
+    return [m[1] for m in TOML_TOKENS.finditer("\n".join(lines)) if m[1]]
+
+
+def without_toml_servers(text, keys, names):
+    """Remove only statements belonging to a single, already verified relay.
+    Parse each assignment under its actual header so quoted keys, dotted
+    keys and inline tables work even with interleaved user settings."""
+    kept, header = [], ""
+    start = depth = 0
+    for token in TOML_TOKENS.finditer(text + "\n"):
+        value = token[0]
+        if value in ("[", "{"):
+            depth += 1
+        elif value in ("]", "}"):
+            depth -= 1
+        elif value == "\n" and not depth:
+            statement = text[start:token.start()]
+            start = token.end()
+            if not statement.strip() or statement.lstrip().startswith("#"):
+                kept.append(statement)
+                continue
+            if statement.lstrip().startswith("["):
+                header = statement + "\n"
+                parsed = tomllib.loads(header)
+            else:
+                parsed = tomllib.loads(header + statement)
+            servers = toml_get(parsed, keys)
+            if isinstance(servers, dict) and len(servers) == 1 and next(iter(servers)) in names:
+                kept.extend(toml_comments([statement]))
+            else:
+                kept.append(statement)
+    if start != len(text) + 1:
+        return None
+    return kept
 
 
 def toml_value(value):
@@ -707,6 +784,75 @@ class DeclaredClient(Adapter):
             found += self.files(home, value, every=True)
         return found
 
+    def sync_forwarded(self, home, wanted):
+        config = self.spec["mcpConfig"]
+        scope = config.get("proxyScope", "global")
+        if scope == "off" or wanted is None:
+            return
+        entries = wanted.get(scope, {})
+        is_ours = ours_proxy(home, global_names=scope == "global")
+        active = set(self.config_files(home)) if entries else set()
+        # Clean inactive fallbacks as well when an upgrade moves the live file.
+        for path in dict.fromkeys(self.all_config_files(home)):
+            current = entries if path in active else {}
+            if scope == "project":
+                sync_project_servers(path, current, is_ours, home=home, app=self.app, keys=config["key"])
+            elif config["format"] == "toml":
+                self.sync_forwarded_toml(path, config["table"], current, is_ours)
+            else:
+                data = read_json_object(path)
+                servers = None if data is None else json_servers(data, config["key"], bool(current))
+                if servers is None:
+                    continue
+                before = servers.copy()
+                for name, entry in before.items():
+                    if name not in current and is_ours(entry, name):
+                        del servers[name]
+                for name, entry in current.items():
+                    if name not in servers or is_ours(servers[name], name):
+                        servers[name] = entry
+                if servers != before:
+                    write_client(home, self.app, path, json.dumps(data, indent=2) + "\n")
+
+    def sync_forwarded_toml(self, path, table, entries, is_ours):
+        # One backup and atomic replacement for the whole project list.
+        text, data = read_toml(path)
+        if text is None:
+            return
+        keys = table.split(".")
+        servers = json_servers(data, keys, True)
+        if servers is None:
+            return
+        remove = {name for name, entry in servers.items() if is_ours(entry, name) and entries.get(name) != entry}
+        expected = {name: entry for name, entry in servers.items() if name not in remove}
+        try:
+            lines = without_toml_servers(text, keys, remove) if remove else text.splitlines()
+        except tomllib.TOMLDecodeError:
+            return
+        if lines is None:
+            return
+        for name, entry in entries.items():
+            if name not in expected:
+                if lines and lines[-1].strip():
+                    lines.append("")
+                lines += ["[%s.%s]" % (table, name), "command = " + toml_value(entry["command"]),
+                          "args = " + toml_value(entry["args"])]
+                expected[name] = entry
+        if expected == servers:
+            return
+        result = "\n".join(lines).rstrip() + "\n"
+        try:
+            checked = tomllib.loads(result)
+        except tomllib.TOMLDecodeError:
+            return
+        # Compare the entire document, allowing an implicit parent table
+        # to disappear when its last server is removed.
+        servers.clear()
+        servers.update(expected)
+        if json_servers(checked, keys, True) is None or checked != data:
+            return
+        write_client(self.real_home, self.app, path, result)
+
     # The MCP server entry.
 
     def register(self, home, server, local, is_ours):
@@ -731,7 +877,7 @@ class DeclaredClient(Adapter):
         if servers is None:
             return False
         current = servers.get(server)
-        if current == local or current is not None and not is_ours(current):
+        if current == local or server in servers and not is_ours(current):
             return False
         reason = entry_state(path, servers, server)
         servers[server] = local
@@ -761,6 +907,7 @@ class DeclaredClient(Adapter):
         section = toml_section(lines, header)
         body = [header, "command = " + toml_value(local["command"]), "args = " + toml_value(local["args"])]
         if section:
+            body += toml_comments(lines[section[0]:section[1]])
             lines[section[0]:section[1]] = body + ([""] if section[1] < len(lines) else [])
         elif current is None:
             lines += ([""] if lines and lines[-1].strip() else []) + body
@@ -790,7 +937,7 @@ class DeclaredClient(Adapter):
         start, end = section
         while end > start + 1 and not lines[end - 1].strip():
             end -= 1
-        del lines[start:end]
+        lines[start:end] = toml_comments(lines[start:end])
         while lines and not lines[-1].strip():
             lines.pop()
         result = "\n".join(lines) + ("\n" if lines else "")
@@ -934,7 +1081,7 @@ class DeclaredClient(Adapter):
         write_private(state_dir(self.real_home) / CLIENT_RECORD, json.dumps(record, indent=2))
 
 
-def configure_clients(home, server, local, is_ours, clients, routed, managed=""):
+def configure_clients(home, server, local, is_ours, clients, routed, managed="", projects=None):
     """Brings the declared clients in line with clients (None leaves them
     as they are): registers and routes those wanted, in every home, and
     takes back what was written for clients no longer declared."""
@@ -952,9 +1099,11 @@ def configure_clients(home, server, local, is_ours, clients, routed, managed="")
             old = DeclaredClient(spec, home)
             old.unroute(home, managed)
             old.unregister(home, server, is_ours)
+            old.sync_forwarded(home, {})
     for spec in wanted.values():
         client = DeclaredClient(spec, home)
         client.register(home, server, local, is_ours)
+        client.sync_forwarded(home, projects)
         if routed:
             client.route(home, server, managed)
     record = read_json_object(path) or {}
@@ -979,15 +1128,19 @@ def configure_proxies(home, entry, proxies):
     if proxies is None:
         return
     status = str(status_file(home, "computer"))
-    wanted, files = {}, set()
+    wanted, flat, projects, files = {}, {}, {}, set()
     for proxy in proxies:
         name, key, project, url = proxy.get("name"), proxy.get("key"), proxy.get("project"), proxy.get("url")
-        if not all(isinstance(v, str) and v for v in (name, key, project, url)) or "/" in name or "/" in key:
+        if not all(isinstance(v, str) and v for v in (name, key, project, url)) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) or not re.fullmatch(r"[A-Za-z0-9_-]+", key):
             continue
         endpoint = proxy_endpoint(home, name, key)
         write_private(endpoint, json.dumps({"url": url, "headers": entry.get("headers", {}), "status": status}))
         files.add(endpoint.name)
-        wanted.setdefault(project, {})[name] = proxy_entry(home, name, key)
+        relay = proxy_entry(home, name, key)
+        wanted.setdefault(project, {})[name] = relay
+        local = {"command": relay["command"], "args": relay["args"]}
+        flat[name + "-" + key] = local
+        projects.setdefault(project, {})[name] = local
     is_ours = ours_proxy(home)
     for adapter in ADAPTERS:
         adapter.sync_projects(home, wanted, is_ours)
@@ -995,6 +1148,7 @@ def configure_proxies(home, entry, proxies):
     for stale in folder.glob("proxy.*.json") if folder.is_dir() else []:
         if stale.name not in files:
             stale.unlink()
+    return {"global": flat, "project": projects}
 
 
 def configure(home, name, entry, relay, search=None, route=None, managed="", proxies=None, clients=None):
@@ -1013,8 +1167,8 @@ def configure(home, name, entry, relay, search=None, route=None, managed="", pro
         adapter.register(home, name, local, is_ours)
         if route is not None:
             adapter.route(home, name, managed)
-    configure_proxies(home, entry, proxies)
-    configure_clients(home, name, local, is_ours, clients, route is not None, managed)
+    projects = configure_proxies(home, entry, proxies)
+    configure_clients(home, name, local, is_ours, clients, route is not None, managed, projects)
 
 
 def unconfigure(home, name, entry, managed=""):
