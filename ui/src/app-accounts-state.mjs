@@ -69,7 +69,13 @@ export function refreshDue(last, now) {
 }
 
 // moved is the account order with id moved by delta places.
-export function moved(accounts, id, delta) {
+export function moved(accounts, id, delta, pinned) {
+  // A shortcut must not implicitly change the sequential scheduler's order.
+  if (pinned) {
+    const rest = moved(accounts.filter(a => a.id !== pinned), id, delta);
+    let i = 0;
+    return rest && accounts.map(a => a.id === pinned ? pinned : rest[i++]);
+  }
   const ids = (accounts || []).map((a) => a.id);
   const from = ids.indexOf(id);
   const to = from + delta;
@@ -98,6 +104,42 @@ export function privateAppAccounts(apps, tr) {
 // Only an unqualified application open follows this preference.
 export function preferredDesktop(app) {
   return app?.accounts?.find(a => a.id === app.preferred_desktop && a.enabled && a.source !== "default");
+}
+
+// Project the same window order in the sidebar and the account cards. A null
+// row represents the original window before it has a managed account ID.
+// Never add that placeholder to the account registry or send it to the host.
+export function desktopAccountRows(app, includeOriginal = false) {
+  const accounts = app.accounts || [];
+  if (!app.desktop || app.builtin) return accounts;
+  const original = accounts.find(a => a.source === "default");
+  const first = preferredDesktop(app) || original;
+  return [
+    ...(first ? [first] : []),
+    ...(includeOriginal && !original ? [null] : []),
+    ...accounts.filter(a => a !== first),
+  ];
+}
+
+export function detectedLogin(app) {
+  return app.default?.status === "ready" && !app.default.listed &&
+    !app.accounts?.some(a => a.source === "default") ? app.default : null;
+}
+
+export function originalAccountEdit(app, view, fields) {
+  return { app: app.app, action: "configure_default", identity: view.email,
+    ...(view.label ? { label: view.label } : {}), ...fields };
+}
+
+// Detected logins have no host-side ID until the user explicitly joins.
+// Partition their local labels by environment, plugin and identity without
+// putting the account's email address in a storage key.
+export async function detectedLabelKey(app, storageScope) {
+  const email = detectedLogin(app)?.email;
+  if (!app.desktop || !storageScope || !email || !globalThis.crypto?.subtle) return "";
+  const identity = JSON.stringify([storageScope, app.app, desktopPageKey(app), email]);
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity));
+  return "cage-desktop-label:" + Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
 }
 
 // desktopPageKey is the key of the plugin page that shows an app's default

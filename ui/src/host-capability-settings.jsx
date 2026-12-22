@@ -246,7 +246,8 @@ export function HostCapabilitySettings() {
             <ul>
               {view.assigned.map((row) => (
                 <li key={row.program}>
-                  <code>{row.program}</code> → {labels[row.capability]}
+                  <code dir="ltr">{row.program}</code>
+                  <span className="host-program-category">{labels[row.capability]}</span>
                   <button
                     type="button"
                     disabled={disabled}

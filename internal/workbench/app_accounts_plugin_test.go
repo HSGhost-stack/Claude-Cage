@@ -15,6 +15,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/accounts"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
 // fakeAdapter answers the accounts role from a state file the test writes:
@@ -756,7 +757,7 @@ func TestPluginAppDefaultWindowJoins(t *testing.T) {
 }
 
 // An account's egress node works as a Claude account's: it is checked, it
-// changes only while the window is closed, the default window has none, and
+// changes only while the window is closed, including the original, and
 // the window it opens starts in the account's network.
 func TestPluginAppAccountEgress(t *testing.T) {
 	f := newAppAccountsFixture(t, false)
@@ -804,7 +805,7 @@ func TestPluginAppAccountEgress(t *testing.T) {
 	if got := f.list(t)["example"].Accounts[0]; got.ProxyNodeID != node {
 		t.Fatalf("view: %+v", got)
 	}
-	// The default window's sign-in, joined, follows the environment.
+	// The joined original also refuses to use an unavailable node.
 	f.answer(t, map[string]any{appDefaultID: map[string]any{"identity": map[string]any{"logged_in": true, "email": "me@example.com"}}})
 	s.appAccounts.refreshed = nil
 	f.post(t, `{"app":"example","action":"refresh","id":"default"}`, 200)
@@ -816,10 +817,100 @@ func TestPluginAppAccountEgress(t *testing.T) {
 		}
 	}
 	if err := s.setAppAccountNode(context.Background(), p, joined, node); err == nil {
-		t.Fatal("the default window got a node")
+		t.Fatal("the default window accepted a missing node")
 	}
-	if script, err := s.routeAppAccountScript(context.Background(), appAccountRecord{ID: joined, Source: "default", ProxyNodeID: node}, "exec true"); err != nil || script != "exec true" {
-		t.Fatalf("default window routed: %q %v", script, err)
+	if script, err := s.routeAppAccountScript(context.Background(), appAccountRecord{ID: joined, Source: "default", ProxyNodeID: node}, "exec true"); err == nil || script != "" {
+		t.Fatalf("missing node fell back to the environment: %q %v", script, err)
+	}
+}
+
+func TestOriginalAppAccountSettingsAndNetwork(t *testing.T) {
+	f := newAppAccountsFixture(t, false)
+	s := f.s
+	p, _ := s.pluginApp("example")
+	node := strings.Repeat("e", 24)
+	store, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Sources = []managedproxy.Source{{ID: strings.Repeat("a", 24), Name: "fixture", Nodes: []managedproxy.Node{{
+		ID: node, Name: "fixture", Type: "socks5", Config: map[string]any{"name": "fixture", "type": "socks5", "server": "203.0.113.10", "port": 1080},
+	}}}}
+	if err := store.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	f.answer(t, map[string]any{appDefaultID: map[string]any{"identity": map[string]any{"logged_in": true, "email": "home@example.com"}}})
+	f.post(t, `{"app":"example","action":"refresh","id":"default"}`, 200)
+	if !f.list(t)["example"].DefaultAccountSettings {
+		t.Fatal("missing capability")
+	}
+	edit := `{"app":"example","action":"configure_default","identity":"home@example.com","label":"Home","name":"original","handoff_group":"A","proxy_node_id":"` + node + `","launch_args":["--test"]}`
+	f.post(t, strings.Replace(edit, "home@example.com", "other@example.com", 1), 400)
+	f.post(t, strings.Replace(edit, "original", "not valid", 1), 400)
+	s.appAccounts.units = func(context.Context) (map[string]bool, error) {
+		return map[string]bool{"desktop-" + p.desktop.id + ".service": true}, nil
+	}
+	f.post(t, edit, 400)
+	if len(f.list(t)["example"].Accounts) != 0 {
+		t.Fatal("failed edits registered a login")
+	}
+	s.appAccounts.units = func(context.Context) (map[string]bool, error) { return map[string]bool{}, nil }
+	id := f.post(t, edit, 200)["id"].(string)
+	entry := f.list(t)["example"]
+	if !entry.Default.Listed || len(entry.Accounts) != 1 {
+		t.Fatalf("not one login: %+v", entry)
+	}
+	a := entry.Accounts[0]
+	if a.Enabled || a.ID != id || a.Label != "Home" || a.Name != "original" || a.Source != appDefaultID || a.HandoffGroup != "A" || a.ProxyNodeID != node || !slices.Equal(a.LaunchArgs, []string{"--test"}) {
+		t.Fatalf("lost settings: %+v", a)
+	}
+	for _, selector := range []string{"", appDefaultID, id} {
+		rec, picked, err := s.agentTerminalAccount(p, selector)
+		if err != nil || picked || rec.ID != id || rec.ProxyNodeID != node || rec.roleAccount() != "" {
+			t.Fatalf("selection %q: %+v %v", selector, rec, err)
+		}
+		if home, err := s.appAccountTerminalHome(t.Context(), p, rec); err != nil || strings.Contains(home, "/accounts/") {
+			t.Fatalf("home changed %s %v", home, err)
+		}
+	}
+	if rec, _, err := s.appCLIAccount(p, []string{"original"}); err != nil || rec.ID != id {
+		t.Fatalf("command name: %+v %v", rec, err)
+	}
+	route, err := s.desktopAppRoute(*p.desktop)
+	if err != nil || route.id != id || route.node != node {
+		t.Fatalf("desktop: %+v %v", route, err)
+	}
+	target, err := s.appAccountDesktopTarget(p, id)
+	if err != nil || target.id != p.desktop.id || target.account != nil {
+		t.Fatal("real home replaced")
+	}
+	target.originalRoute = route
+	if env := s.appAccountNetworkEnv(target, "start"); !strings.Contains(env, "CAGE_APP_ORIGINAL="+target.id+":"+id) || !strings.Contains(env, "CAGE_APP_NETWORK="+id) {
+		t.Fatal(env)
+	}
+	var adapterID string
+	s.appAccounts.routedSpawn = func(_ context.Context, _ pluginApp, account, n string) (*exec.Cmd, error) {
+		adapterID = account
+		cmd := exec.Command("python3", "-c", fakeAdapter)
+		cmd.Env = append(os.Environ(), "ADAPTER_STATE="+f.state, "ADAPTER_LOG="+f.log, "ADAPTER_ROUTE="+n)
+		return cmd, nil
+	}
+	if err := s.refreshAppDefault(t.Context(), p, time.Now()); err != nil || adapterID != id {
+		t.Fatalf("adapter route %s %v", adapterID, err)
+	}
+	calls := f.calls(t)
+	last := calls[len(calls)-1]
+	if last["route"] != node || last["account"].(map[string]any)["default"] != true {
+		t.Fatalf("wrong route or home: %+v", last)
+	}
+	s.appAccounts.units = func(context.Context) (map[string]bool, error) {
+		return map[string]bool{"desktop-" + p.desktop.id + ".service": true}, nil
+	}
+	f.post(t, `{"app":"example","action":"update","id":"`+id+`","proxy_node_id":""}`, 400)
+	f.post(t, `{"app":"example","action":"delete","id":"`+id+`"}`, 400)
+	f.post(t, `{"app":"example","action":"update","id":"`+id+`","enabled":true}`, 200)
+	if a, picked, err := s.agentTerminalAccount(p, ""); err != nil || !picked || a.ID != id {
+		t.Fatalf("schedule %+v %v", a, err)
 	}
 }
 
@@ -850,7 +941,7 @@ func TestAppDesktopScriptNeedsTheAccountNetwork(t *testing.T) {
 	for _, c := range []struct{ route, home string }{
 		{strings.Repeat("e", 24), good}, // another account's network
 		{"net-" + account, good},
-		{account, ""}, // the default window has no network
+		{account, ""}, // no explicit binding to the original window
 	} {
 		args := []string{installed, c.home, "e30="}
 		if c.home == "" {
@@ -863,6 +954,11 @@ func TestAppDesktopScriptNeedsTheAccountNetwork(t *testing.T) {
 	// The right account without its network up stops before starting.
 	if _, err := os.Stat("/run/netns/net-" + account); err == nil {
 		t.Skip("a namespace of that name exists here")
+	}
+	cmd := exec.Command("bash", "-c", linuxAppDesktop, "--", id, "start")
+	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "CAGE_APP_NETWORK=" + account, "CAGE_APP_ORIGINAL=" + id + ":" + account}
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "专属网络尚未就绪") {
+		t.Fatalf("original did not require network: %s %v", out, err)
 	}
 	if out := run(account, installed, good, "e30="); !strings.Contains(out, "专属网络尚未就绪") {
 		t.Fatalf("started without the network: %s", out)

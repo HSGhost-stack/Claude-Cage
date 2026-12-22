@@ -49,12 +49,15 @@ type appAccountRecord struct {
 	// Source is "default" for the default window's sign-in, joined to the
 	// list as Claude's default login is: it keeps the real home and the
 	// default instance, and has no home or window of its own.
-	Source       string `json:"source,omitempty"`
-	Email        string `json:"email,omitempty"`
-	Organization string `json:"organization,omitempty"`
-	Plan         string `json:"plan,omitempty"`
-	Subject      string `json:"subject,omitempty"`
-	HandoffGroup string `json:"handoff_group,omitempty"`
+	Source string `json:"source,omitempty"`
+	// Editing the only sign-in should not change the previous no-roster
+	// CLI fallback. An explicit scheduling decision ends this exception.
+	ManualDefault bool   `json:"manual_default,omitempty"`
+	Email         string `json:"email,omitempty"`
+	Organization  string `json:"organization,omitempty"`
+	Plan          string `json:"plan,omitempty"`
+	Subject       string `json:"subject,omitempty"`
+	HandoffGroup  string `json:"handoff_group,omitempty"`
 	// ProxyNodeID is the account's egress node, as a Claude account's: its
 	// window and terminals run in net-<id>, bound to that node, and never
 	// fall back to the environment's egress. Empty follows the environment.
@@ -178,6 +181,10 @@ func (l *appAccountList) defaultAccount() *appAccountRecord {
 	return nil
 }
 
+func (l *appAccountList) onlyManualDefault() bool {
+	return len(l.Accounts) == 1 && l.Accounts[0].isDefault() && l.Accounts[0].ManualDefault && !l.Accounts[0].Enabled
+}
+
 func (l *appAccountList) find(id string) *appAccountRecord {
 	for i := range l.Accounts {
 		if l.Accounts[i].ID == id {
@@ -190,6 +197,9 @@ func (l *appAccountList) find(id string) *appAccountRecord {
 // appAccountsState serializes changes to the apps' files.
 type appAccountsState struct {
 	mu sync.Mutex
+	// Desktop starts run outside s.op. Serialize route changes with the
+	// interval between resolving a route and the unit becoming visible.
+	routeMu sync.RWMutex
 	// refreshed is when each account's quota was last read, for the limit
 	// of one reading a minute; refreshing bounds readings to two at once.
 	refreshed  map[string]int64

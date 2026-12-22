@@ -94,7 +94,7 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		agentProfile = agentLoginProfile(p, record)
-		if !record.isDefault() {
+		if !record.isDefault() || record.ProxyNodeID != "" {
 			a.ID, a.ProxyNodeID, a.Source = record.ID, record.ProxyNodeID, "agent"
 		}
 		reuse = preferences.AgentPreferences.values()[agent].ReuseLogin

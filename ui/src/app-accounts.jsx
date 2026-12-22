@@ -18,21 +18,21 @@ import { resetDisplaySizeWarning } from "./display-size-warnings.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
-import { accountTitle, appAccountActions, appAccountDesktopPath, appDesktopAccess, appDesktopGroups, canAddAppAccount, commandLine, moved, pluginApps, privateAppAccounts, refreshDue, windowRows } from "./app-accounts-state.mjs";
+import { accountTitle, appAccountActions, appAccountDesktopPath, appDesktopAccess, appDesktopGroups, canAddAppAccount, commandLine, desktopAccountRows, detectedLabelKey, detectedLogin, moved, originalAccountEdit, pluginApps, privateAppAccounts, refreshDue, windowRows } from "./app-accounts-state.mjs";
 import "./claude-accounts.css";
 import "./app-accounts.css";
 
 // Item 7: the accounts of apps that plugins add (Codex, Antigravity, ...).
 // Claude's accounts keep their own panel; these use the generic one, fed
-// by /api/app-accounts. Every account runs with a home folder of its own;
-// the app's default window keeps its own sign-in and is not listed here.
+// by /api/app-accounts. The original window retains its own home and sign-in
+// regardless of which account the application shortcut opens.
 
-export function useAppAccounts(running, scope) {
+export function useAppAccounts(running, scope, storageScope) {
   const [snapshot, setSnapshot] = useState(null);
   const revision = useRef(0);
   // A save from a previous connection can finish after a new scope has
   // loaded. Its follow-up read must not supersede the new snapshot.
-  const owner = React.useMemo(() => ({ scope }), [scope]);
+  const owner = React.useMemo(() => ({ scope, storageScope }), [scope, storageScope]);
   const current = useRef(null);
   useLayoutEffect(() => {
     current.current = owner;
@@ -47,6 +47,16 @@ export function useAppAccounts(running, scope) {
       const value = await api("/app-accounts");
       if (request !== revision.current) return null;
       if (!Array.isArray(value?.apps)) throw new Error("账号不存在，请刷新后重试");
+      const keys = await Promise.all(value.apps.map(app => detectedLabelKey(app, owner.storageScope).catch(() => "")));
+      if (request !== revision.current) return null;
+      value.apps.forEach((app, index) => {
+        if (!app.default) return;
+        const key = keys[index];
+        app.default.labelKey = key;
+        app.default.label = "";
+        try { if (key) app.default.label = localStorage.getItem(key) || ""; }
+        catch { /* A storage error must never hide the account list. */ }
+      });
       setSnapshot({ owner, apps: value.apps });
       return value.apps;
     } catch (e) {
@@ -56,10 +66,40 @@ export function useAppAccounts(running, scope) {
       return null;
     }
   }, [owner]);
-  const change = useCallback(async (body) => {
+  const tr = useTranslation();
+  const renameDetected = async (appId, key, label) => {
+    const app = apps?.find(a => a.app === appId);
+    if (current.current !== owner || !key || !app || detectedLogin(app)?.labelKey !== key) {
+      throw new Error(localizeBackendMessage("默认窗口的登录已变化，请刷新后重试"));
+    }
+    if (app.default_account_settings) {
+      return change(originalAccountEdit(app, app.default, { label }), app.default);
+    }
+    try {
+      if (label) localStorage.setItem(key, label);
+      else localStorage.removeItem(key);
+    } catch { throw new Error(tr("保存失败")); }
+    setSnapshot(old => old?.owner !== owner ? old : { ...old, apps: old.apps.map(a =>
+      a.default?.labelKey === key ? { ...a, default: { ...a.default, label } } : a) });
+  };
+  const change = useCallback(async (body, detected) => {
     if (current.current !== owner) return null;
     const reply = await api("/app-accounts", body);
-    await load();
+    if (body.action === "configure_default" && reply?.id && detected?.labelKey) {
+      try { localStorage.removeItem(detected.labelKey); } catch { /* Host settings now own the label. */ }
+    }
+    const next = await load();
+    // Only an explicit join creates an account. Carry its local display name
+    // over to the verified new ID without changing an existing host label.
+    if (body.action === "join" && detected?.label && next && current.current === owner) {
+      const app = next.find(a => a.app === body.app);
+      const joined = app?.accounts?.find(a => a.source === "default" && a.email === body.identity);
+      if (joined && !joined.label && app.desktop && detected.email === body.identity) {
+        await api("/app-accounts", { app: app.app, action: "update", id: joined.id, label: detected.label });
+        await load();
+        try { localStorage.removeItem(detected.labelKey); } catch { /* The host copy is authoritative. */ }
+      }
+    }
     return current.current === owner ? reply : null;
   }, [load, owner]);
   useEffect(() => {
@@ -68,12 +108,11 @@ export function useAppAccounts(running, scope) {
     return () => { revision.current++; clearInterval(timer); };
   }, [load, running]);
   const hideNames = useAccountPrivacy();
-  const tr = useTranslation();
   const visible = React.useMemo(() => hideNames ? privateAppAccounts(apps, tr) : apps, [apps, hideNames, tr]);
   const redact = React.useMemo(() => hideNames ? accountRedactor({
-    accounts: apps?.flatMap(app => app.accounts || []),
+    accounts: apps?.flatMap(app => app.default ? [...(app.accounts || []), app.default] : app.accounts || []),
   }, tr) : showText, [apps, hideNames, tr]);
-  return { apps: visible, plugins: pluginApps(visible), error, load, change, hideNames, redact };
+  return { apps: visible, plugins: pluginApps(visible), error, load, change, renameDetected, hideNames, redact };
 }
 
 // AppAccountsNav lists, after Claude's, each plugin app as Claude is
@@ -105,8 +144,8 @@ function AppDesktopList({ app, page, selection, pageOpen, defaultRunning = {}, p
   onEntry, onDefault, onDefaultStop, onAccount, onAccountStop, onAdd, onRename }) {
   const tr = useTranslation();
   const hidden = useAccountPrivacy();
-  // The default window's sign-in, joined, is the default row itself.
-  const accounts = (app.accounts || []).filter((a) => a.source !== "default");
+  const rows = desktopAccountRows(app, true);
+  const detected = detectedLogin(app);
   const [expanded, setExpanded] = useState(false);
   const defaultSelected = pageOpen === page.key;
   const accountSelected = selection?.app === app.app ? selection.id : "";
@@ -118,7 +157,7 @@ function AppDesktopList({ app, page, selection, pageOpen, defaultRunning = {}, p
   const access = appDesktopAccess(app, desktopStatus, !page.unsupported);
   const canAdd = !app.problem;
   const addLabel = tr("新建 {0} 窗口", app.title);
-  const defaultLabel = tr("默认 {0}", app.title);
+  const defaultLabel = app.preferred_desktop ? `${app.title} · ${tr("内置")}` : tr("默认 {0}", app.title);
   const defaultSize = desktopAppPath(page.plugin, page.app.id);
   const status = (mark) => mark ? <span className="account-desktop-status" aria-hidden="true">{mark}</span> : null;
   const focusRowActions = (event) => {
@@ -128,7 +167,7 @@ function AppDesktopList({ app, page, selection, pageOpen, defaultRunning = {}, p
   const rowKeys = (event) => {
     if (event.key === "F10" && event.shiftKey) focusRowActions(event);
   };
-  if (!accounts.length) {
+  if (rows.length === 1 && !rows[0] && !detected) {
     return (
       <div className="account-desktop-nav app-desktop-nav">
         <div className={`account-desktop-row ${defaultSelected ? "active" : ""}`}>
@@ -166,44 +205,35 @@ function AppDesktopList({ app, page, selection, pageOpen, defaultRunning = {}, p
       </div>
       {!expanded && (
         <DisplaySizeWarning className="display-size-warning-heading" label={app.title}
-          keys={[defaultSize, ...accounts.map((a) => appAccountDesktopPath(app.app, a.id))]} />
+          keys={rows.map(a => !a || a.source === "default" ? defaultSize : appAccountDesktopPath(app.app, a.id))} />
       )}
       {expanded && (
         <div className="account-desktop-list">
-          <div className={`account-desktop-row ${defaultSelected ? "active" : ""}`}>
-            <button type="button" className="sidebar-link" title={tr("应用默认窗口，用它自己的登录")} aria-pressed={defaultSelected}
-              disabled={busy || !access.view} onClick={() => onDefault(page)} onContextMenu={focusRowActions} onKeyDown={rowKeys}>
-              <DesktopAccountLabel account={{ number: 0, label: defaultLabel }} />
-              {status(isDefaultRunning && "●")}
-            </button>
-            <DisplaySizeWarning keys={[defaultSize]} label={defaultLabel} />
-            {isDefaultRunning && (
-              <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", defaultLabel)}>
-                <DesktopRowAction label={tr("关闭")} icon={Power} disabled={busy || !access.stop}
-                  onClick={(event) => onDefaultStop(page, event.currentTarget)} />
-              </div>
-            )}
-          </div>
-          {accounts.map((account) => {
-            const name = accountTitle(account);
-            const active = accountSelected === account.id;
-            const working = pending === `${app.app}/${account.id}`;
-            const state = working ? tr("· 处理中") : account.desktop_running ? tr("· 运行中") : tr("· 未启动");
+          {rows.map((row) => {
+            const original = !row || row.source === "default";
+            const account = row || detected;
+            const name = !account ? defaultLabel : !row && hidden ? tr("{0} 账号", app.title) : accountTitle(account);
+            const active = original ? defaultSelected : accountSelected === row.id;
+            const running = original ? isDefaultRunning : row.desktop_running;
+            const working = !original && pending === `${app.app}/${row.id}`;
+            const state = working ? tr("· 处理中") : running ? tr("· 运行中") : tr("· 未启动");
+            const email = !hidden && account?.email;
+            const canRename = !hidden && (row || detected?.labelKey);
             return (
-              <div className={`account-desktop-row ${active ? "active" : ""}`} key={account.id}>
+              <div className={`account-desktop-row ${active ? "active" : ""}`} key={row?.id || "default"}>
                 <button type="button" className="sidebar-link" aria-pressed={active}
-                  title={`${name} ${state}${account.email && account.email !== name ? "\n" + account.email : ""}`}
-                  aria-label={`${name} ${state}`} disabled={busy || !(account.desktop_running ? access.view : access.start) || Boolean(app.problem)}
-                  onClick={() => onAccount(app, account)} onContextMenu={focusRowActions} onKeyDown={rowKeys}>
-                  <DesktopAccountLabel account={{ number: account.number, label: name }} />
-                  {status(working ? "…" : account.desktop_running && "●")}
+                  title={!account ? tr("应用默认窗口，用它自己的登录") : `${name} ${state}${email && email !== name ? "\n" + email : ""}`}
+                  aria-label={`${name} ${state}`} disabled={busy || (original ? !access.view : !(running ? access.view : access.start) || Boolean(app.problem))}
+                  onClick={() => original ? onDefault(page) : onAccount(app, row)} onContextMenu={focusRowActions} onKeyDown={rowKeys}>
+                  <DesktopAccountLabel account={{ number: account?.number, label: name }} />
+                  {status(working ? "…" : running && "●")}
                 </button>
-                <DisplaySizeWarning keys={[appAccountDesktopPath(app.app, account.id)]} label={name} />
-                <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", name)}>
-                  {account.desktop_running && <DesktopRowAction label={tr("关闭")} icon={Power} disabled={busy || !access.stop}
-                    onClick={(event) => onAccountStop(app, account, event.currentTarget)} />}
-                  {!hidden && <DesktopRowAction label={tr("重命名")} icon={Pencil} disabled={busy} onClick={() => onRename(app, account)} />}
-                </div>
+                <DisplaySizeWarning keys={[original ? defaultSize : appAccountDesktopPath(app.app, row.id)]} label={name} />
+                {(running || canRename) && <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", name)}>
+                  {running && <DesktopRowAction label={tr("关闭")} icon={Power} disabled={busy || !access.stop}
+                    onClick={(event) => original ? onDefaultStop(page, event.currentTarget) : onAccountStop(app, row, event.currentTarget)} />}
+                  {canRename && <DesktopRowAction label={tr("重命名")} icon={Pencil} disabled={busy} onClick={() => onRename(app, account)} />}
+                </div>}
               </div>
             );
           })}
@@ -307,46 +337,89 @@ function Readings({ account }) {
   );
 }
 
-function DefaultWindowArgs({ app, busy, perform, change }) {
+function DefaultWindowArgs({ app, busy, perform, change, title }) {
   const tr = useTranslation();
   return (
     <DesktopLaunchArgsForm
-      args={app.default_launch_args || []} label={tr("应用默认窗口")}
-      ariaLabel={tr("{0} 的启动参数", tr("应用默认窗口"))}
+      args={app.default_launch_args || []} label={title ? undefined : tr("应用默认窗口")}
+      ariaLabel={tr("{0} 的启动参数", title || tr("应用默认窗口"))}
       hint={tr("仅附加到此账号窗口，修改后需重启该窗口生效。")} busy={busy}
       onSave={launch_args => perform(() => change({ app: app.app, action: "default_launch_args", launch_args }))}
     />
   );
 }
 
+function DesktopPreference({ app, account, busy, perform, change }) {
+  const tr = useTranslation();
+  const original = !account || account.source === "default";
+  const preferred = !original && account.id === app.preferred_desktop;
+  // If the original window has no card, keep a way back to that window.
+  if (original && !app.preferred_desktop) return null;
+  if (preferred && (detectedLogin(app) || app.accounts.some(a => a.source === "default"))) return null;
+  const id = original || preferred ? "" : account.id;
+  return <button type="button" className="quiet-button" disabled={busy || Boolean(id && !account.enabled)}
+    onClick={() => perform(() => change({ app: app.app, action: "prefer_desktop", id }))}>
+    {preferred ? tr("恢复默认窗口") : tr("设为默认")}
+  </button>;
+}
+
+function AccountOrderButtons({ app, account, busy, perform, change, pinned }) {
+  const tr = useTranslation();
+  const list = pinned ? app.accounts.filter(a => a.id !== pinned) : app.accounts;
+  const index = list.indexOf(account);
+  if (list.length < 2 || index < 0) return null;
+  const move = delta => {
+    const order = moved(app.accounts, account.id, delta, pinned);
+    if (order) perform(() => change({ app: app.app, action: "update", order }));
+  };
+  return <>
+    <button type="button" className="icon-button" disabled={busy || index === 0} aria-label={tr("上移")} title={tr("上移")} onClick={() => move(-1)}><ArrowUp size={14} /></button>
+    <button type="button" className="icon-button" disabled={busy || index === list.length - 1} aria-label={tr("下移")} title={tr("下移")} onClick={() => move(1)}><ArrowDown size={14} /></button>
+  </>;
+}
+
 // DetectedCard is the default window's sign-in before it joins the list,
 // as Claude's panel shows the default login: who it is and what is left,
 // with "加入调度" to make it an account that takes part in picks.
-function DetectedCard({ app, view, busy, perform, change, onOpen, configureDesktop }) {
+function DetectedCard({ app, view, busy, perform, change, onOpen, configureDesktop, renameDetected }) {
   const tr = useTranslation();
   const [configOpen, setConfigOpen] = useState(false);
-  const title = useAccountPrivacy() ? tr("{0} 账号", app.title) : view.email;
+  const hidden = useAccountPrivacy();
+  const title = hidden ? tr("{0} 账号", app.title) : accountTitle(view);
+  const rename = !hidden && view.labelKey && { initial: view.label || "", placeholder: view.email, allowEmpty: true, maxLength: 40,
+    onSave: label => perform(async () => { await renameDetected(app.app, view.labelKey, label); return true; }).then(ok => ok === true) };
   return (
     <article className="claude-profile claude-detected app-account-profile" aria-label={title}>
       <AccountHeading
         avatar={<Monitor size={18} />}
         caption={title}
         plan={view.plan}
-        meta={<span className="claude-profile-status">{app.desktop ? tr("默认窗口 · 已发现，未加入") : tr("普通终端 · 已发现，未加入")}</span>}
+        meta={app.desktop ? <>
+          <span className="claude-status-pill" data-ready="true">{tr("已登录")}</span>
+          {configureDesktop && !app.preferred_desktop && <span className="claude-status-pill" data-ready="true">{tr("默认打开")}</span>}
+          <span className="claude-status-pill">{tr("仅手动选择")}</span>
+          {!hidden && view.email !== title && <span className="claude-profile-email" title={view.email}>{view.email}</span>}
+        </> : <span className="claude-profile-status">{tr("普通终端 · 已发现，未加入")}</span>}
         displayName={title}
         busy={busy}
+        key={String(hidden)}
+        rename={rename}
       />
       <Readings account={view} />
-      {configureDesktop && configOpen && <div className="claude-profile-config">
-        <DefaultWindowArgs app={app} busy={busy} perform={perform} change={change} />
+      {configureDesktop && !configOpen && <AccountConfigChips launchArgs={app.default_launch_args} onOpen={() => setConfigOpen(true)} />}
+      {configOpen && <div className="claude-profile-config">
+        {rename && <AccountNameForm key={view.label} remark name={view.label} busy={busy} onSave={rename.onSave} />}
+        {rename && <small className="field-help">{tr("仅修改工作台中显示的名称")}</small>}
+        {configureDesktop && <DefaultWindowArgs app={app} title={title} busy={busy} perform={perform} change={change} />}
       </div>}
       <div className="claude-profile-actions">
+        {onOpen && <button className="quiet-button" disabled={busy} onClick={onOpen}><Monitor size={14} />{tr("打开应用")}</button>}
+        {configureDesktop && <DesktopPreference app={app} busy={busy} perform={perform} change={change} />}
         <button className="quiet-button" disabled={busy || !!app.problem} onClick={() => perform(async () => {
           try { await change({ app: app.app, action: "join", identity: view.email }); }
           catch (e) { await change({ app: app.app, action: "refresh", id: "default" }).catch(() => {}); throw e; }
         })}><Plus size={14} />{tr("加入调度")}</button>
-        {onOpen && <button className="quiet-button" disabled={busy} onClick={onOpen}><Monitor size={14} />{tr("打开应用")}</button>}
-        {configureDesktop && <AccountConfigToggle open={configOpen} marked={Boolean(app.default_launch_args?.length)} onToggle={() => setConfigOpen(!configOpen)} />}
+        {(configureDesktop || rename) && <AccountConfigToggle open={configOpen} marked={Boolean(app.default_launch_args?.length)} onToggle={() => setConfigOpen(!configOpen)} />}
         <button className="icon-button" disabled={busy || !!app.problem} aria-label={tr("刷新")} title={tr("刷新")}
           onClick={() => perform(() => change({ app: app.app, action: "refresh", id: "default" }))}><RefreshCw size={14} /></button>
       </div>
@@ -357,26 +430,26 @@ function DetectedCard({ app, view, busy, perform, change, onOpen, configureDeskt
 // AccountCard is one account of a plugin app, made of the same parts as a
 // Claude account's card (account-card.jsx): what differs is only what the
 // app has, its window or terminal program and its readings.
-function AccountCard({ app, access, actions, account, index, total, busy, perform, change, proxySources, onBrowser, onDesktop, onTerminal, onDelete }) {
+function AccountCard({ app, access, actions, account, pinned, busy, perform, change, proxySources, onBrowser, onDesktop, onTerminal, onDelete }) {
   const tr = useTranslation();
   const [configOpen, setConfigOpen] = useState(false);
   const hidden = useAccountPrivacy();
   const title = accountTitle(account);
   const fromDefault = account.source === "default";
-  // The default window follows the environment's egress: it is the user's own.
-  const egress = Boolean(app.egress) && !fromDefault;
+  const unregistered = fromDefault && account.id === "default";
+  const egress = Boolean(app.egress) && (!fromDefault || app.default_account_settings);
   const accountLaunch = access.configure;
   const preferred = fromDefault ? !app.preferred_desktop : app.preferred_desktop === account.id;
   const nodeName = useNodeName(proxySources, account.proxy_node_id);
   const group = actions.autoSwitch ? account.handoff_group : "";
   const marked = Boolean((egress && nodeName) || group || (accountLaunch && account.launch_args?.length));
   const update = (fields) => perform(() => change({ app: app.app, action: "update", id: account.id, ...fields }));
+  const openBrowser = async () => {
+    const id = unregistered ? (await update({}))?.id : account.id;
+    if (id) onBrowser(app.app, id);
+  };
   // saving reports whether the change went through, so a form closes only then.
   const saving = (fields) => perform(async () => { await change({ app: app.app, action: "update", id: account.id, ...fields }); return true; }).then((ok) => ok === true);
-  const move = (delta) => {
-    const order = moved(app.accounts, account.id, delta);
-    if (order) perform(() => change({ app: app.app, action: "update", order }));
-  };
   const caption = !hidden && account.number ? `${accountNumber(account.number)} ${title}` : title;
   return (
     <article className="claude-profile app-account-profile" aria-label={caption} data-enabled={account.enabled}>
@@ -403,7 +476,8 @@ function AccountCard({ app, access, actions, account, index, total, busy, perfor
       {!configOpen && <AccountConfigChips nodeName={egress ? nodeName : ""} group={group} launchArgs={accountLaunch ? account.launch_args : null} onOpen={() => setConfigOpen(true)} />}
       {configOpen && (
         <div className="claude-profile-config">
-          {!hidden && <AccountDetails number={account.number} id={account.id} email={account.email} emailLabel={tr("{0} 邮箱", app.title)} />}
+          {!hidden && !unregistered && <AccountDetails number={account.number} id={account.id} email={account.email} emailLabel={tr("{0} 邮箱", app.title)} />}
+          {!hidden && app.desktop && <AccountNameForm key={account.label} remark name={account.label} busy={busy} onSave={label => saving({ label })} />}
           {!hidden && <AccountNameForm name={account.name} busy={busy} onSave={(name) => saving({ name })} />}
           {egress && <AccountEgressSelect proxySources={proxySources} nodeId={account.proxy_node_id} displayName={title} busy={busy}
             onChange={(node) => update({ proxy_node_id: node })} />}
@@ -422,21 +496,16 @@ function AccountCard({ app, access, actions, account, index, total, busy, perfor
       {account.status === "duplicate" && <p className="field-help">{tr("同一订阅只参与一次分配。请在此位置登录另一个账号。")}</p>}
       {!hidden && (account.notices || []).map((notice, i) => <p key={i} className="field-help claude-profile-notice" role="status">{noticeText(notice, tr)}</p>)}
       <div className="claude-profile-actions">
-        {fromDefault && <span className="claude-profile-source">{app.desktop ? tr("应用默认窗口，用它自己的登录") : tr("普通终端账号")}</span>}
+        {fromDefault && !app.desktop && <span className="claude-profile-source">{tr("普通终端账号")}</span>}
         {accountLaunch && <button className="quiet-button" disabled={busy || !!app.problem || !(account.desktop_running ? access.view : access.start)} onClick={() => onDesktop(account)}><Monitor size={14} />{account.desktop_running ? tr("切换到窗口") : tr("打开应用")}</button>}
-        {accountLaunch && !fromDefault && <button type="button" className="quiet-button"
-          disabled={busy || (!preferred && !account.enabled)}
-          onClick={() => perform(() => change({ app: app.app, action: "prefer_desktop", id: preferred ? "" : account.id }))}>
-          {preferred ? tr("恢复默认窗口") : tr("设为默认")}
-        </button>}
-        {onBrowser && <button className="quiet-button" disabled={busy || !!app.problem} onClick={() => onBrowser(app.app, account.id)}><Globe2 size={14} />{tr("打开账号浏览器")}</button>}
+        {accountLaunch && <DesktopPreference app={app} account={account} busy={busy} perform={perform} change={change} />}
+        {onBrowser && <button className="quiet-button" disabled={busy || !!app.problem} onClick={openBrowser}><Globe2 size={14} />{tr("打开账号浏览器")}</button>}
         {actions.terminal && <button className="quiet-button" disabled={busy || !!app.problem} onClick={() => onTerminal(account)}><TerminalSquare size={14} />{tr("打开终端")}</button>}
         <AccountConfigToggle open={configOpen} marked={marked} onToggle={() => setConfigOpen(!configOpen)} />
         <button className="icon-button" disabled={busy || !!app.problem} aria-label={tr("刷新")} title={tr("刷新")}
           onClick={() => perform(() => change({ app: app.app, action: "refresh", id: account.id }))}><RefreshCw size={14} /></button>
-        <button className="icon-button" disabled={busy || index === 0} aria-label={tr("上移")} title={tr("上移")} onClick={() => move(-1)}><ArrowUp size={14} /></button>
-        <button className="icon-button" disabled={busy || index === total - 1} aria-label={tr("下移")} title={tr("下移")} onClick={() => move(1)}><ArrowDown size={14} /></button>
-        <AccountDeleteButton disabled={busy} onClick={(e) => onDelete(account, e.currentTarget)} />
+        {!unregistered && <AccountOrderButtons app={app} account={account} pinned={pinned} busy={busy} perform={perform} change={change} />}
+        {!unregistered && <AccountDeleteButton disabled={busy} onClick={(e) => onDelete(account, e.currentTarget)} />}
       </div>
     </article>
   );
@@ -558,7 +627,7 @@ export function AppAccountWindow({ app, account, titleId, sidebarCollapsed = fal
       <div className="desktop-screen">
         {state?.running && running && access.view ? (
           <div className="account-desktop-panes">
-            <DesktopPane account={{ id: state.id, label: title }} path={path} heading={title} showHeader={false}
+            <DesktopPane desktopApp account={{ id: state.id, label: title }} path={path} heading={title} showHeader={false}
               inputLabel={tr("{0} 输入", title)} closeLabel="关闭应用" visible={visible} windowVisible={windowVisible} focused onFocus={() => {}}
               keyboard={keyboard} systemClipboard={systemClipboard} onStatus={onStatus} onFallback={onFallback} onControl={() => {}}
               busy={busy || !access.stop} close={() => run("stop")} />
@@ -621,9 +690,22 @@ export function AppAccountsPanel({ appId, registry, store, status, running, desk
   }, [app?.app, app?.problem, running, visible]);
   if (!app) return <p role="status">{store.apps === null ? tr("正在读取账号…") : tr("没有这个应用，或提供它的插件没有启用")}</p>;
   const accounts = app.accounts || [];
+  const detected = detectedLogin(app);
+  const rows = desktopAccountRows(app, Boolean(detected));
+  // An old host only supports "join". New hosts atomically save the first
+  // edit without enabling scheduling. Never create accounts just by viewing.
+  const original = app.default_account_settings && detected ? {
+    ...detected, id: "default", source: "default", enabled: false, launch_args: app.default_launch_args,
+    ...(store.hideNames ? { label: tr("{0} 账号", app.title), email: "", organization: "" } : {}),
+  } : null;
+  const pinned = app.desktop && (rows[0]?.source === "default" || rows[0]?.id === app.preferred_desktop) ? rows[0]?.id : undefined;
   const redact = store.redact || showText;
   const change = async body => {
-    const result = await store.change(body);
+    if (original && body.id === "default" && body.action === "update") {
+      const { app: _app, id: _id, action: _action, ...fields } = body;
+      body = originalAccountEdit(app, detected, fields);
+    }
+    const result = await store.change(body, ["join", "configure_default"].includes(body.action) ? detected : undefined);
     if (body.id === app.preferred_desktop && (body.action === "delete" || body.enabled === false)) {
       setNotice(tr("首选账号已停用或移除，已恢复应用默认窗口。"));
     } else if (body.launch_args) {
@@ -660,15 +742,13 @@ export function AppAccountsPanel({ appId, registry, store, status, running, desk
   const scheduling = app.scheduling || { mode: "balanced", switch_policy: "ask" };
   const setScheduling = (next) => perform(() => store.change({ app: app.app, action: "scheduling", scheduling: { ...scheduling, ...next } }));
   const lastSwitch = app.last_switch;
-  // The default window's sign-in, until it joins the list, as Claude's.
-  const detected = app.default?.status === "ready" && !app.default.listed;
   const openDefault = app.desktop && access.view && onDefaultDesktop ? () => onDefaultDesktop(app.app) : null;
   const named = (id) => accountTitle(accounts.find((a) => a.id === id)) || (store.hideNames ? tr("{0} 账号", app.title) : id);
   return (
     <section key={JSON.stringify([app.desktop_plugin, app.desktop_app_id])} className="claude-profiles app-accounts" aria-label={tr("{0} 账号", app.title)}>
       <div className="claude-toolbar">
         <div className="claude-toolbar-title">
-          <h4>{tr("账号列表")}<span>{accounts.length}</span></h4>
+          <h4>{tr("账号列表")}<span>{rows.length}</span></h4>
           {accounts.length > 0 && <small className="claude-toolbar-status">{accounts.filter((a) => a.enabled).length}{" " + tr("个启用调度")}</small>}
         </div>
         <div className="claude-toolbar-actions">
@@ -689,6 +769,14 @@ export function AppAccountsPanel({ appId, registry, store, status, running, desk
               <option value="ask">{tr("每次询问")}</option><option value="allow">{tr("额度耗尽后自动接续")}</option><option value="wait">{tr("始终等待原账号")}</option>
             </InlineSelect></label>}
           </div>
+          {pinned && accounts.length > 1 && <div className="app-account-priority">
+            <strong>{tr("账号优先顺序")}</strong>
+            {accounts.map((account, index) => <div key={account.id} role="group" aria-label={accountTitle(account)}>
+              <span className="claude-rank-badge">{index + 1}</span>
+              <bdi>{accountTitle(account)}</bdi>
+              <AccountOrderButtons app={app} account={account} busy={busy} perform={perform} change={change} />
+            </div>)}
+          </div>}
           {actions.autoSwitch && <>
             <label className="app-account-toggle"><input type="checkbox" checked={Boolean(scheduling.close_exhausted)} disabled={busy}
               onChange={(e) => setScheduling({ close_exhausted: e.target.checked })} />{tr("接续后关闭额度用完的账号窗口")}</label>
@@ -727,12 +815,17 @@ export function AppAccountsPanel({ appId, registry, store, status, running, desk
       {app.command && <p className="claude-profile-note">{tr("终端命令")}: <code>{commandLine(app, `<${tr("账号名称")}>`)}</code>
         {app.command_shadowed && <> {tr("同名的 {0} 账号优先，所以这里要加 --app。", nativeProvider(registry?.agents).title)}</>}</p>}
       <div className="claude-profile-list" role="region" aria-label={tr("账号列表")} tabIndex={0}>
-        {detected && <DetectedCard app={app} view={app.default} busy={busy} perform={perform} change={change} onOpen={openDefault} configureDesktop={access.configure} />}
+        {!app.desktop && detected && <DetectedCard app={app} view={detected} busy={busy} perform={perform} change={change} />}
         {accounts.length === 0 && !detected && <div className="claude-profile-empty"><p>{tr("尚未添加账号")}</p><small>{tr("每个账号用自己的窗口和目录，应用默认窗口的登录不受影响。")}</small></div>}
-        {accounts.map((account, index) => (
-          <AccountCard key={account.id} onBrowser={onBrowser} access={access} actions={actions} app={app} account={account} index={index} total={accounts.length} busy={busy} perform={perform} change={change} proxySources={proxySources}
-            onDesktop={(a) => a.source === "default" ? openDefault?.() : onDesktop?.(app.app, a.id)} onTerminal={openTerminal} onDelete={remove} />
-        ))}
+        {rows.map(row => {
+          const account = row || original;
+          if (!account) return (
+          <DetectedCard key={detected.labelKey || detected.email} app={app} view={detected} busy={busy} perform={perform} change={change}
+            onOpen={openDefault} configureDesktop={access.configure} renameDetected={store.renameDetected} />);
+          return <AccountCard key={account.source === "default" ? "original" : account.id}
+            onBrowser={onBrowser} access={access} actions={actions} app={app} account={account} pinned={pinned} busy={busy} perform={perform} change={change} proxySources={proxySources}
+            onDesktop={(a) => a.source === "default" ? openDefault?.() : onDesktop?.(app.app, a.id)} onTerminal={openTerminal} onDelete={remove} />;
+        })}
       </div>
     </section>
   );

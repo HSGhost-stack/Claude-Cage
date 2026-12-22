@@ -81,8 +81,10 @@ func (s *Server) mutateAppAccounts(w http.ResponseWriter, r *http.Request) {
 		err = s.changeAppAccounts(p.app.App, func(list *appAccountList) error { return input.apply(list) })
 	case "refresh":
 		err = s.refreshAppAccounts(r.Context(), p, input.ID, true)
-	case "join":
-		err = s.joinAppDefault(p, input.Identity)
+	case "join", "configure_default":
+		var id string
+		id, err = s.joinAppDefault(r.Context(), p, input)
+		reply = map[string]any{"ok": true, "id": id}
 	case "delete":
 		err = s.deleteAppAccount(r.Context(), p, input.ID)
 	case "open", "stop":
@@ -209,6 +211,7 @@ func (in appAccountInput) apply(list *appAccountList) error {
 	}
 	if in.Enabled != nil {
 		a.Enabled = *in.Enabled
+		a.ManualDefault = false
 	}
 	if in.HandoffGroup != nil {
 		group := strings.TrimSpace(*in.HandoffGroup)
@@ -297,6 +300,15 @@ func (s *Server) deleteAppAccount(ctx context.Context, p pluginApp, id string) e
 		}
 	}
 	if a.isDefault() {
+		if !s.appAccounts.routeMu.TryLock() {
+			return errBrowserBusy
+		}
+		defer s.appAccounts.routeMu.Unlock()
+		if a.ProxyNodeID != "" {
+			if err := s.checkAppRouteChange(ctx, p, *a); err != nil {
+				return err
+			}
+		}
 		return s.forgetAppAccount(p, id)
 	}
 	if p.desktop != nil {

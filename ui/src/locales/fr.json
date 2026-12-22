@@ -4186,5 +4186,12 @@
   "扩展、密码库、插件凭据授权和网页分屏使用 Chromium 共享浏览器。": "Les extensions, le coffre de mots de passe, l’autorisation des identifiants des modules et la vue partagée des pages utilisent Chromium partagé.",
   "打开共享浏览器": "Ouvrir le navigateur partagé",
   "仅保存默认内核": "Enregistrer uniquement le moteur par défaut",
-  "切换浏览器": "Changer de navigateur"
+  "切换浏览器": "Changer de navigateur",
+  "网络尚未就绪，请先应用配置并通过联网检查。": "Le réseau n’est pas encore prêt. Appliquez les paramètres et validez la vérification de connexion.",
+  "配置导入环境的网络": "Configurer le réseau de l’environnement importé",
+  "中转默认沿用当前配置，可在这里调整。应用网络后，当前环境的所有账号都会使用这条线路。": "Les relais actuels sont utilisés par défaut ; vous pouvez les modifier ici. Après application, tous les comptes de l’environnement actuel utiliseront ce chemin.",
+  "网络已就绪，可以继续导入账号数据。": "Le réseau est prêt. Vous pouvez poursuivre l’importation des données du compte.",
+  "请先配置并应用网络，通过检查后再继续。": "Configurez et appliquez le réseau, puis continuez après une vérification réussie.",
+  "返回导入预览": "Revenir à l’aperçu de l’importation",
+  "下一步：导入账号数据": "Suivant : importer les données du compte"
 }

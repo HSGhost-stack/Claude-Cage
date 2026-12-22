@@ -117,21 +117,23 @@ export function AccountDetails({ number, id, email, emailLabel }) {
 }
 
 // AccountNameForm edits the name after `cage`; onSave gets the new name.
-export function AccountNameForm({ name, busy, onSave }) {
+export function AccountNameForm({ name, busy, onSave, remark = false }) {
   const tr = useTranslation();
   const [draft, setDraft] = useState(null);
   const saved = name || "";
   const value = draft ?? saved;
+  const next = remark ? value.trim() : value;
+  const changed = next !== saved && (remark || Boolean(next.trim()));
   return <form className="claude-account-setting-form" onSubmit={(event) => {
     event.preventDefault();
-    if (!busy && value.trim() && value !== saved) void onSave(value).then((ok) => { if (ok !== false) setDraft(null); });
+    if (!busy && changed) void onSave(next).then((ok) => { if (ok !== false) setDraft(null); });
   }}>
-    <label><span>{tr("账号命令名")}</span>
-      <input dir="auto" autoCapitalize="none" autoComplete="off" spellCheck={false} required
-        placeholder="sarah" value={value} readOnly={busy} onChange={(event) => setDraft(event.target.value)}
+    <label><span>{remark ? tr("账号备注") : tr("账号命令名")}</span>
+      <input dir="auto" autoCapitalize="none" autoComplete="off" spellCheck={false} required={!remark} maxLength={remark ? 40 : undefined}
+        placeholder={remark ? tr("账号名称") : "sarah"} value={value} readOnly={busy} onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Escape" && !busy && !event.nativeEvent.isComposing) { event.preventDefault(); setDraft(null); } }} />
     </label>
-    <button type="submit" aria-label={tr("保存名称")} disabled={busy || !value.trim() || value === saved}>{tr("保存")}</button>
+    <button type="submit" aria-label={remark ? tr("保存备注") : tr("保存名称")} disabled={busy || !changed}>{tr("保存")}</button>
   </form>;
 }
 

@@ -261,9 +261,9 @@ func accountDesktopCredentials(b []byte) (map[string]any, bool) {
 	return map[string]any{"browser_wheel_divisor": divisor, "password": string(b[:8]), "native_input": b[8] == '1', "display_scale": density, "dynamic_scale": dynamic}, true
 }
 
-// The instance's X display is in its private /tmp and, with a dedicated
-// network, in its own network namespace: the mode commands run in both, as
-// the workspace user. id is a validated instance ID.
+// A rootless container may not be able to re-enter its own namespaces.
+// With PrivateTmp the abstract X socket is still reachable on a shared
+// network. Never infer reachability from a display number across networks.
 func accountDesktopResizeScript(id string, wid, hei int, scale string) string {
 	return instanceResizeScript(id, wid, hei, scale, "")
 }
@@ -276,8 +276,17 @@ func instanceResizeScript(id string, wid, hei int, scale, hold string) string {
 test "${pid:-0}" -gt 1
 display=$(cat ` + run + `/display)
 case $display in ''|*[!0-9]*) exit 1 ;; esac
+on_display() {
+  if test "/proc/$pid/ns/net" -ef /proc/self/ns/net &&
+     { test "/proc/$pid/ns/mnt" -ef /proc/self/ns/mnt ||
+       grep -q " @/tmp/[.]X11-unix/X$display$" /proc/net/unix 2>/dev/null; }; then
+    "$@"
+  else
+    sudo -n nsenter --target "$pid" --mount --net --setuid "$(id -u)" --setgid "$(id -g)" -- "$@"
+  fi
+}
 `
-	enter := `sudo -n nsenter --target "$pid" --mount --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/env DISPLAY=":$display" XAUTHORITY=` + run + `/Xauthority /bin/bash -se`
+	enter := `on_display /usr/bin/env DISPLAY=":$display" XAUTHORITY=` + run + `/Xauthority /bin/bash -se`
 	return displayResizeScript(run, prelude, hold, enter, wid, hei, scale)
 }
 
@@ -286,6 +295,18 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 }
 func (s *Server) changeAccountDesktopFor(parent context.Context, e *jobExecution, instance string, account claudeAccount, action string) error {
 	return s.runAccountDisplay(parent, e, instance, account, action, false, "")
+}
+
+// Only the managed Claude account that owns this persistent display may
+// consume its pending import. Standalone agent browsers share this launcher.
+func desktopImportOwner(instance string, account claudeAccount, action string, standalone bool) string {
+	if action == "start" && !standalone && account.Source == "managed" && account.BrowserProfile &&
+		validClaudeID(account.ID) && validClaudeID(account.guestID()) && validClaudeID(instance) &&
+		account.DesktopInstanceID == instance && !account.DesktopDedicatedNetwork && account.ProxyNodeID == "" &&
+		!account.CodeUnlinked && account.DesktopStatus != "identity_conflict" {
+		return account.ID
+	}
+	return "none"
 }
 
 func (s *Server) runAccountDisplay(parent context.Context, e *jobExecution, instance string, account claudeAccount, action string, standalone bool, engine string) error {
@@ -315,6 +336,7 @@ func (s *Server) runAccountDisplay(parent context.Context, e *jobExecution, inst
 		scope = "delete"
 	}
 	starting := action == "start" || action == "browser"
+	importOwner := desktopImportOwner(instance, account, action, standalone)
 	var key []byte
 	if starting {
 		if account.BrowserProfile && engine == "chrome" && !s.chromeAvailable(parent) {
@@ -349,6 +371,9 @@ func (s *Server) runAccountDisplay(parent context.Context, e *jobExecution, inst
 		}
 		defer clear(key)
 		support := cage.DesktopFileSupportScript() + cage.AccountBrowserSupportScript()
+		if importOwner != "none" {
+			support += cage.DesktopAuthorizationImportScript()
+		}
 		if err = s.runDesktopScriptFor(parent, e, "set -euo pipefail\n"+support, 20*time.Second); err != nil {
 			return err
 		}
@@ -389,7 +414,7 @@ func (s *Server) runAccountDisplay(parent context.Context, e *jobExecution, inst
 			profile, code = "standalone", "default"
 		}
 	}
-	command := fmt.Sprintf("exec env %s/bin/bash -c %s -- %s %s %s %s %s %s %s", envPrefix, shellescape.Quote(linuxAccountDesktop), instance, code, scope, profile, action, engine, policy)
+	command := fmt.Sprintf("exec env %s/bin/bash -c %s -- %s %s %s %s %s %s %s %s", envPrefix, shellescape.Quote(linuxAccountDesktop), instance, code, scope, profile, action, engine, policy, importOwner)
 	cmd := s.sshProgram(ctx, sshExecutable(), "-oLogLevel=ERROR", false, "-T", s.sshTarget(), "--", command)
 	cmd.Stdin = bytes.NewReader(key)
 	// Node checks and guest preparation can take tens of seconds.

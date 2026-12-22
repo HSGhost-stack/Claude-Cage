@@ -946,6 +946,17 @@ Claude 的多账号功能（多个账号并排登录、编号、命令名、额�
 | `ui/requestSecret` | 与 `POST /v1/secrets/request` 相同的对象，见「密钥与节点出口」 | `{"handle","created"}`。Cage 弹出自己的「添加密钥」窗口，值只在这个窗口里输入，页面拿不到。用户取消返回 -32001，超出清单范围等返回 -32002，`error.data.code` 是平台错误码。需要清单声明 `platform.secrets` |
 | `ui/setState` | `{"state":<任意 JSON>}` | `{}`。序列化后不超过 64 KiB，超过时返回 -32002。下次 `ui/initialize` 时在 `state` 里取回。状态保存在当前窗口，不跨设备同步 |
 | `ui/resize` | `{"width"?,"height"?}` | 调整 `floating` 浮窗的宽高（宽度钳位到 `220`–`720`，高度钳位到 `80`–`720`，并返回生效的尺寸）；非浮窗视图仅校验并返回钳位值 |
+| `ui/configureNetwork` | `{}` 或 `{"exitNodeID":"24 位小写十六进制节点 ID"}` | 仅对可见的整页插件开放，由工作台显示网络配置。可选单节点或链式代理。提供出口 ID 时固定该出口，默认沿用当前中转。通过联网检查并由用户确认后返回 `{"configured":true}`，返回预览时为 `false`。不接受节点凭据 |
+
+插件应先检查 `ui/initialize` 返回的 `capabilities.configureNetwork`。每个页面同时只能发起一次配置。应用网络会影响当前环境的所有账号，返回预览不会撤销已应用的配置。插件在继续写入账号数据前仍应核实当前出口和联网状态。工作台不会将节点详情、凭据或代理配置返回插件页。
+
+用户开启隐藏账号名和邮箱时，`ui/initialize` 返回 `privacy.accountNamesHidden` 为 `true`。插件应在预览、确认、结果和历史记录中隐藏这些信息，并通过 `ui/privacyChanged` 的 `params.accountNamesHidden` 跟随偏好变更。
+
+`environment-import` 0.6.0 需要支持 `ui/configureNetwork` 的 Cage 0.2.16 修订版或更高版本。早期 0.2.16 缺少此接口，插件会在打开环境包前提示更新。原地导入先验证网络，再经用户确认创建独立的 Claude 账号。中断后重试会核对原账号、浏览器实例和 Code 配置目录的归属。新建独立环境只初始化空白配置，在新窗口安装插件并再次选择环境包、验证网络后才能导入。默认目录、其他 Agent、共享账号和 Chromium 登录数据保持原样。
+
+浏览器登录态仅恢复到目标账号的 Firefox 配置。Claude Code 的 `claudeAiOauth` 写入该账号的独立配置，由官方 CLI 核验。Claude Desktop 首次启动时再次校验账号归属，只在目标账号的私有会话中恢复应用存储、密钥环和 Cookie。已解绑或身份冲突的账号会跳过恢复并保留待处理数据。恢复 Cookie 使用本地调试管道，无需开放调试端口。
+
+Desktop 的可迁移密钥支持带 `label`、字符串映射 `attributes`、`secretBase64` 和 `contentType` 的 Secret Service 记录，也支持带 `service`、`account` 和 `secret` 的密码记录。Cookie 来自 `portableDesktopState.cookies`，应用存储仅接受 `.config/Claude/` 下允许的登录文件。插件分别显示缺少授权、已写入、等待首次启动恢复和恢复失败等状态。实际登录状态由相应客户端确认。
 
 `theme.tokens` 是工作台当前主题的颜色，名称为 `paper`、`ink`、`strong`、`muted`、`line`、`chrome`、`hover`、`selected`、`accent`、`link`、`focus`、`input`、`button`、`button-ink`、`success`、`danger`。值是 CSS 颜色，主题未定义的名称不会出现。
 

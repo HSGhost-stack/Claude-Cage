@@ -206,7 +206,7 @@ func (s *Server) resolveAgentBrowser(ctx context.Context, app, id string, create
 			a = &list.Accounts[i]
 		}
 	}
-	if a == nil || a.isDefault() && a.ProxyNodeID != "" {
+	if a == nil {
 		return none, errBrowserOwner
 	}
 	return independentBrowser(p.plugin, app, id, a.ProxyNodeID), nil

@@ -1,6 +1,13 @@
 /* Item 7: accounts of apps that plugins add. Built on the Claude panel's look. */
 /* Cards are Claude's (account-card.jsx); only the readings are the app's. */
 .app-account-profile .claude-profile-avatar { color: var(--ink); background: var(--chrome); }
+.app-account-profile.claude-detected { border-style: solid; }
+.app-account-profile > .claude-profile-config { margin-top: 10px; }
+.app-account-profile > .claude-profile-config > .field-help { align-self: center; margin: 0; }
+.app-account-profile > .claude-profile-note { display: block; margin: 8px 0; }
+.app-account-priority { display: grid; gap: 4px; max-height: 170px; overflow-y: auto; font-size: .85rem; }
+.app-account-priority > div { display: flex; gap: 6px; align-items: center; }
+.app-account-priority bdi { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-account-readings-block { display: grid; gap: 4px; margin-top: 10px; }
 .app-account-readings { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 /* One line per window: name, bar, what is left, when it resets. */

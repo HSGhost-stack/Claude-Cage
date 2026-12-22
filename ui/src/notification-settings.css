@@ -134,21 +134,61 @@
   min-width: 180px;
 }
 
+.settings-page .host-capability-programs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  container-type: inline-size;
+}
+
 .settings-page .host-capability-programs ul {
-  margin: 6px 0 0;
+  margin: 12px 0 0;
   padding: 0;
   list-style: none;
 }
 
 .settings-page .host-capability-programs li {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content) auto;
   align-items: center;
-  gap: 6px;
+  gap: 6px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.settings-page .host-capability-programs code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--s-xs);
+}
+
+.settings-page .host-program-category {
+  padding: 3px 8px;
+  background: var(--chrome);
+  border-radius: 6px;
+  font-size: var(--s-xs);
+  overflow-wrap: anywhere;
 }
 
 .settings-page .host-capability-programs .notification-row-control {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(10em, 32%) auto;
   gap: 8px;
-  justify-content: flex-end;
+  min-width: 0;
+}
+
+.settings-page .host-capability-programs .notification-row-control > * {
+  min-width: 0;
+}
+
+@container (max-width: 520px) {
+  .settings-page .host-capability-programs li,
+  .settings-page .host-capability-programs .notification-row-control {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .settings-page .host-capability-programs li button {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+  .settings-page .host-program-category { justify-self: start; }
+  .settings-page .host-capability-programs input { grid-column: 1 / -1; }
 }

@@ -40,10 +40,12 @@ type appAccountInfo struct {
 	ProblemDetail   string `json:"problem_detail,omitempty"`
 	CommandShadowed bool   `json:"command_shadowed,omitempty"`
 	// DesktopPlugin and DesktopAppID name the app's own desktop
-	// application, whose default window is not an account: the sidebar
-	// shows it at the head of the app's windows.
+	// application. Its original window retains the environment home.
 	DesktopPlugin string `json:"desktop_plugin,omitempty"`
 	DesktopAppID  string `json:"desktop_app_id,omitempty"`
+	// Allows the desktop UI to save the original sign-in without opting
+	// it into automatic scheduling, including binding its own egress.
+	DefaultAccountSettings bool `json:"default_account_settings,omitempty"`
 }
 
 // appAccountView is one account in the framework's common form.

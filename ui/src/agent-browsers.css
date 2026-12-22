@@ -10,15 +10,37 @@
   font-size: .857rem;
 }
 .sidebar-browser-row .engine-choice:hover { background: var(--hover); color: var(--strong); }
-.engine-picker { display: grid; gap: 12px; min-height: 0; overflow: auto; }
+.modal:has(> .engine-picker) { width: min(560px, 100%); }
+.engine-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 18px 22px;
+  gap: 14px;
+  min-height: 0;
+  overflow: auto;
+}
 .engine-picker p { margin: 0; font-size: .9286rem; line-height: 1.55; color: var(--muted); }
 .engine-picker p[role="alert"] { color: var(--danger); }
-.engine-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.engine-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.engine-options button { min-height: 40px; min-width: 0; padding-inline: 5px; gap: 5px; flex-wrap: wrap; }
+.engine-options small { color: var(--muted); font-size: .7857rem; }
+.engine-settings small { display: none; }
 .engine-options button[aria-pressed="true"] { background: var(--selected); color: var(--strong); border-color: var(--accent); }
-.engine-accounts { max-height: 38vh; overflow-y: auto; }
+.engine-accounts { border-top: 1px solid var(--line); padding-top: 10px; }
 .engine-accounts:empty { display: none; }
-.engine-accounts strong { display: block; padding: 8px; color: var(--muted); font-size: .857rem; }
-.engine-accounts button { width: 100%; justify-content: space-between; border: none; gap: 12px; }
+.engine-accounts section { display: grid; grid-template-columns: minmax(0, 22%) minmax(0, 1fr); gap: 8px; }
+.engine-accounts section + section { margin-top: 6px; }
+.engine-accounts strong { color: var(--muted); font-size: .89rem; padding-block: 11px; line-height: 18px; overflow-wrap: anywhere; }
+.engine-accounts button { width: 100%; min-height: 40px; justify-content: space-between; border: none; gap: 12px; padding-inline: 10px; }
 .engine-accounts button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.engine-accounts small { color: var(--muted); flex-shrink: 0; }
+.engine-accounts small { color: var(--muted); max-width: 45%; white-space: normal; text-align: end; }
+.engine-picker + .modal-footer { justify-content: flex-end; }
+@media (max-width: 520px) {
+  .engine-picker { padding: 14px; gap: 12px; }
+  .engine-options { gap: 5px; }
+  .engine-options button { flex-direction: column; font-size: .857rem; gap: 2px; }
+  .engine-accounts section { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .engine-accounts strong { padding-block: 4px; }
+  .engine-accounts button { padding-inline: 4px; }
+}
 .management-content:has(> .agent-browser-window) { padding: 0; overflow: hidden; }

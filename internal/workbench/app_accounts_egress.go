@@ -16,8 +16,8 @@ import (
 // relay, with no fallback to the environment's egress. Its window and its
 // terminals run inside that network, and so do the readings of who is
 // signed in and what is left: the plugin's adapter is asked in a copy of it
-// started there. The default window, the user's own, always follows the
-// environment's egress.
+// started there. A real-home login keeps its home and desktop instance,
+// but uses its own registry ID for the network like any other account.
 
 // setAppAccountNode changes an account's egress node. As for a Claude
 // account, the window must be closed and nothing may still run in the old
@@ -27,6 +27,10 @@ func (s *Server) setAppAccountNode(ctx context.Context, p pluginApp, id, node st
 		return errBrowserBusy
 	}
 	defer s.op.Unlock()
+	if !s.appAccounts.routeMu.TryLock() {
+		return errBrowserBusy
+	}
+	defer s.appAccounts.routeMu.Unlock()
 	if !s.accountDesktopsSupported() {
 		return errors.New("当前环境不支持账号出口")
 	}
@@ -40,9 +44,6 @@ func (s *Server) setAppAccountNode(ctx context.Context, p pluginApp, id, node st
 	if a == nil {
 		return errors.New("账号不存在，请刷新后重试")
 	}
-	if a.isDefault() {
-		return errors.New("应用默认窗口跟随环境出口，不能单独设置")
-	}
 	if node == a.ProxyNodeID {
 		return nil
 	}
@@ -51,22 +52,8 @@ func (s *Server) setAppAccountNode(ctx context.Context, p pluginApp, id, node st
 			return err
 		}
 	}
-	if s.vmRunning() {
-		units, err := s.busyDesktopUnits(ctx)
-		if err != nil {
-			return errors.New("无法确认账号窗口状态，暂未更改出口")
-		}
-		if units["desktop-"+agentBrowserInstance(p.plugin, p.app.App, id)+".service"] {
-			return errors.New("请先关闭该账号的浏览器，再切换出口")
-		}
-		if p.desktop != nil && units["desktop-"+appAccountInstanceOf(p, *a)+".service"] {
-			return errors.New("请先关闭该账号的窗口，再切换出口")
-		}
-		if a.ProxyNodeID != "" {
-			if err := s.checkAccountNetworkIdle(ctx, a.ID, "无法确认账号进程状态，暂未更改出口", "该账号仍有后台进程，请结束后再切换出口"); err != nil {
-				return err
-			}
-		}
+	if err := s.checkAppRouteChange(ctx, p, *a); err != nil {
+		return err
 	}
 	if err := s.changeAppAccounts(p.app.App, func(list *appAccountList) error {
 		a := list.find(id)
@@ -84,15 +71,70 @@ func (s *Server) setAppAccountNode(ctx context.Context, p pluginApp, id, node st
 	return nil
 }
 
+func (s *Server) checkAppRouteChange(ctx context.Context, p pluginApp, a appAccountRecord) error {
+	if !s.vmRunning() {
+		return nil
+	}
+	units, err := s.busyDesktopUnits(ctx)
+	if err != nil {
+		return errors.New("无法确认账号窗口状态，暂未更改出口")
+	}
+	if units["desktop-"+agentBrowserInstance(p.plugin, p.app.App, a.ID)+".service"] ||
+		a.isDefault() && units["desktop-"+agentBrowserInstance(p.plugin, p.app.App, appDefaultID)+".service"] {
+		return errors.New("请先关闭该账号的浏览器，再切换出口")
+	}
+	if p.desktop != nil && units["desktop-"+appAccountInstanceOf(p, a)+".service"] {
+		return errors.New("请先关闭该账号的窗口，再切换出口")
+	}
+	if a.ProxyNodeID != "" {
+		return s.checkAccountNetworkIdle(ctx, a.ID, "无法确认账号进程状态，暂未更改出口", "该账号仍有后台进程，请结束后再切换出口")
+	}
+	return nil
+}
+
+type appNetworkRoute struct{ id, node string }
+
+// An original window can be opened directly, from the account list, or
+// after an app update. Resolve it at start time, never via preferred_desktop.
+func (s *Server) desktopAppRoute(t desktopAppTarget) (appNetworkRoute, error) {
+	if t.account != nil {
+		return appNetworkRoute{t.account.id, t.account.node}, nil
+	}
+	var route appNetworkRoute
+	for _, p := range s.agentApps() {
+		if p.desktop == nil || desktopAppTargetKey(*p.desktop) != desktopAppTargetKey(t) {
+			continue
+		}
+		a, err := s.originalAgentAccount(p)
+		if err != nil {
+			return appNetworkRoute{}, err
+		}
+		if a.ProxyNodeID != "" {
+			if route.node != "" || !validClaudeID(a.ID) || !validClaudeID(a.ProxyNodeID) {
+				return appNetworkRoute{}, errUnsupportedAccountNetwork
+			}
+			route = appNetworkRoute{a.ID, a.ProxyNodeID}
+		}
+	}
+	return route, nil
+}
+
 // appAccountNetworkEnv is what linux-app-desktop.sh needs to start an
 // account's window in its network: the account (net-<id>), and the time
 // zone of the node's region, as a Claude account's Desktop gets.
 func (s *Server) appAccountNetworkEnv(t desktopAppTarget, action string) string {
-	if action != "start" || t.account == nil || t.account.node == "" {
+	route := t.originalRoute
+	if t.account != nil {
+		route = appNetworkRoute{t.account.id, t.account.node}
+	}
+	if action != "start" || route.node == "" {
 		return ""
 	}
-	words := []string{"env", "CAGE_APP_NETWORK=" + t.account.id}
-	if tz, _ := s.accountRegionOverrides(t.account.node); tz != "" {
+	words := []string{"env", "CAGE_APP_NETWORK=" + route.id}
+	if t.account == nil {
+		words = append(words, "CAGE_APP_ORIGINAL="+t.id+":"+route.id)
+	}
+	if tz, _ := s.accountRegionOverrides(route.node); tz != "" {
 		words = append(words, "CAGE_ACCOUNT_TZ="+tz)
 	}
 	return shellescape.QuoteCommand(words) + " "
@@ -102,7 +144,7 @@ func (s *Server) appAccountNetworkEnv(t desktopAppTarget, action string) string 
 // network, as a Claude account's terminal runs: the network comes up first,
 // and a program whose network cannot is not started.
 func (s *Server) routeAppAccountScript(ctx context.Context, a appAccountRecord, script string) (string, error) {
-	if a.ProxyNodeID == "" || a.isDefault() {
+	if a.ProxyNodeID == "" {
 		return script, nil
 	}
 	if !s.accountDesktopsSupported() {
@@ -111,22 +153,25 @@ func (s *Server) routeAppAccountScript(ctx context.Context, a appAccountRecord, 
 	return s.routeSelected(ctx, claudeAccount{ID: a.ID, ProxyNodeID: a.ProxyNodeID}, script)
 }
 
-// appAccountNode is the egress node of an account ("" is the default
-// instance, which has none).
-func (s *Server) appAccountNode(app, account string) string {
-	if account == "" {
-		return ""
-	}
+// The adapter sees "" for the real home. Only its network needs a real ID.
+func (s *Server) appAccountRoute(app, account string) (appNetworkRoute, error) {
 	s.appAccounts.mu.Lock()
+	defer s.appAccounts.mu.Unlock()
 	list, err := s.loadAppAccounts(app)
-	s.appAccounts.mu.Unlock()
 	if err != nil {
-		return ""
+		return appNetworkRoute{}, err
 	}
-	if a := list.find(account); a != nil && !a.isDefault() {
-		return a.ProxyNodeID
+	a := list.find(account)
+	if account == "" || account == appDefaultID {
+		a = list.defaultAccount()
 	}
-	return ""
+	if a == nil || a.ProxyNodeID == "" {
+		return appNetworkRoute{}, nil
+	}
+	if !validClaudeID(a.ID) || !validClaudeID(a.ProxyNodeID) {
+		return appNetworkRoute{}, errUnsupportedAccountNetwork
+	}
+	return appNetworkRoute{a.ID, a.ProxyNodeID}, nil
 }
 
 // accountAdapter is the adapter a role call for account goes to: the
@@ -139,7 +184,11 @@ func (s *Server) accountAdapter(ctx context.Context, p pluginApp, account string
 	if p.adapter == nil {
 		return nil, nil, errors.New("账号插件尚未运行")
 	}
-	node := s.appAccountNode(p.app.App, account)
+	route, err := s.appAccountRoute(p.app.App, account)
+	if err != nil {
+		return nil, nil, err
+	}
+	account, node := route.id, route.node
 	if node == "" {
 		return p.adapter, func() {}, nil
 	}

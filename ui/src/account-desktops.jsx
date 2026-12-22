@@ -737,6 +737,7 @@ export function DesktopList({ model, desktopLabel, access, selected, defaultRunn
 export function DesktopPane({
   account, isBrowser = account.browser_only,
   claudeDesktop = false,
+  desktopApp = false,
   path: instancePath = entry(account.id),
   heading,
   headerActions,
@@ -922,10 +923,10 @@ export function DesktopPane({
           if (!live) return;
           setMessage("正在连接画面");
           stopSizing();
-          // A session started by an earlier version keeps 96 DPI and reports
-          // display_scale 1: its pane is sized in CSS pixels as before.
+          // Earlier sessions keep their initial density. For those guests,
+          // followDisplaySize adjusts the framebuffer to apply the same zoom.
           sizing = followDisplaySize({
-            client, container, desktop: true, density: display_scale ?? 1, follow: dynamic_scale === true,
+            client, container, desktop: true, desktopApp, density: display_scale ?? 1, follow: dynamic_scale === true,
             resize: (size) => api(path + "/resize", size),
             onError: () => { if (live) setSizeError(true); },
             onSuccess: () => { if (live) setSizeError(false); },
@@ -1041,7 +1042,7 @@ export function DesktopPane({
         client?.disconnect();
       }
     };
-  }, [account.id, account.generation, screenVisible, attempt, instancePath, claudeDesktop, browserInput, paceFrames]);
+  }, [account.id, account.generation, screenVisible, attempt, instancePath, claudeDesktop, desktopApp, browserInput, paceFrames]);
   // The display is frameless, so a resize failure is shown on the sidebar row
   // (display-size-warning.jsx), keyed by this display's API path.
   const sizeFailed = sizeError && !message && screenVisible;

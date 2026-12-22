@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accountTitle, appAccountActions, appAccountDesktopPath, appDesktopAccess, appDesktopGroups, appEntryTarget, canAddAppAccount, commandLine, desktopPageKey, moved, pluginApps, preferredDesktop, privateAppAccounts, refreshDue, windowRows } from "./app-accounts-state.mjs";
+import { accountTitle, appAccountActions, appAccountDesktopPath, appDesktopAccess, appDesktopGroups, appEntryTarget, canAddAppAccount, commandLine, desktopAccountRows, desktopPageKey, detectedLabelKey, detectedLogin, moved, pluginApps, preferredDesktop, privateAppAccounts, refreshDue, windowRows } from "./app-accounts-state.mjs";
 
 test("Claude keeps its own panel; plugin apps are listed", () => {
   assert.deepEqual(pluginApps([{ app: "claude", builtin: true }, { app: "example" }]).map((a) => a.app), ["example"]);
@@ -55,6 +55,40 @@ test("account titles", () => {
   assert.equal(accountTitle({ label: "Work", name: "w" }), "Work");
   assert.equal(accountTitle({ name: "w", email: "a@b.c" }), "w");
   assert.equal(accountTitle({ number: 3 }), "#3");
+});
+
+test("desktop preference pins one row without changing account identities, settings or scheduling order", () => {
+  const work = Object.freeze({ id: "work", enabled: true, label: "Work", proxy_node_id: "egress" });
+  const home = Object.freeze({ id: "home", enabled: true, source: "default", launch_args: ["--home"] });
+  const other = Object.freeze({ id: "other", enabled: true });
+  const accounts = Object.freeze([other, work, home]);
+  const app = { desktop: true, accounts, preferred_desktop: "work" };
+  assert.deepEqual(desktopAccountRows(app, true), [work, other, home]);
+  assert.deepEqual(desktopAccountRows(app), [work, other, home]);
+  assert.deepEqual(desktopAccountRows({ ...app, preferred_desktop: "" }, true), [home, other, work]);
+  assert.deepEqual(desktopAccountRows({ ...app, accounts: [other, work] }, true), [work, null, other]);
+  assert.deepEqual(desktopAccountRows({ ...app, accounts: [other, work] }), [work, other]);
+  assert.deepEqual(desktopAccountRows({ ...app, desktop: false }), accounts);
+  assert.deepEqual(desktopAccountRows({ ...app, builtin: true }), accounts);
+  assert.deepEqual(moved(accounts, "other", 1, "work"), ["home", "work", "other"]);
+  assert.equal(moved(accounts, "work", -1, "work"), null);
+  assert.equal(moved(accounts, "other", -1, "work"), null);
+  assert.deepEqual(accounts, [other, work, home]);
+});
+
+test("unjoined desktop display names are isolated by environment, app, plugin and login", async () => {
+  const login = { status: "ready", email: "alice@example.invalid" };
+  const app = { app: "studio", desktop: true, desktop_plugin: "tools", desktop_app_id: "editor", default: login };
+  const key = await detectedLabelKey(app, "a");
+  assert.ok(key && !key.includes(login.email));
+  assert.equal(await detectedLabelKey({ ...app, preferred_desktop: "other" }, "a"), key);
+  assert.notEqual(await detectedLabelKey(app, "b"), key);
+  for (const patch of [{ app: "other" }, { desktop_plugin: "other" }, { default: { ...login, email: "different" } }]) {
+    assert.notEqual(await detectedLabelKey({ ...app, ...patch }, "a"), key);
+  }
+  assert.equal(await detectedLabelKey(app, ""), "");
+  assert.equal(detectedLogin({ ...app, default: { ...login, listed: true } }), null);
+  assert.equal(detectedLogin({ ...app, accounts: [{ source: "default" }] }), null);
 });
 
 test("apps with a desktop app list their windows beside Claude's; others keep the plugin pages", () => {

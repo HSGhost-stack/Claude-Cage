@@ -54,7 +54,7 @@ const text = (value, limit = 2000) => typeof value === "string" && value.length 
 // use the workbench's own dialogs, browser, clipboard and storage.
 export function createPluginViewHost({
   plugin, view, openUrls = [], hasServer = true, presentation = "page",
-  call, confirm, openUrl, copy, notify, loadState, saveState, resize, theme, locale = "zh-CN", requestSecret,
+  call, confirm, openUrl, copy, notify, loadState, saveState, resize, configureNetwork, accountNamesHidden, theme, locale = "zh-CN", requestSecret,
 }) {
   let initialized = false, running = 0;
   const methods = {
@@ -63,7 +63,9 @@ export function createPluginViewHost({
       initialized = true;
       // media: the page may play audio and video it builds itself, from data:
       // or blob: addresses made from its own data; never from elsewhere.
-      return { protocolVersion: PROTOCOL_VERSION, plugin, view, presentation, theme: theme(), locale, state: loadState() ?? null, capabilities: { media: true } };
+      return { protocolVersion: PROTOCOL_VERSION, plugin, view, presentation, theme: theme(), locale, state: loadState() ?? null,
+        ...(accountNamesHidden?.() ? { privacy: { accountNamesHidden: true } } : {}),
+        capabilities: { media: true, ...(configureNetwork ? { configureNetwork: true } : {}) } };
     },
     "tools/list": async () => {
       if (!hasServer) throw new ProtocolError(ERRORS.unavailable, "this page has no server");
@@ -86,6 +88,14 @@ export function createPluginViewHost({
       if (!text(params?.title, 200) || !text(params?.message) || params.confirmLabel !== undefined && !text(params.confirmLabel, 40))
         throw new ProtocolError(ERRORS.invalidParams, "title and message are expected");
       return { confirmed: Boolean(await confirm({ title: params.title, message: params.message, confirmLabel: params.confirmLabel, danger: Boolean(params.danger) })) };
+    },
+    "ui/configureNetwork": async params => {
+      if (!object(params) || Object.keys(params).some(key => key !== "exitNodeID") ||
+          params.exitNodeID !== undefined && (typeof params.exitNodeID !== "string" || !/^[a-f0-9]{24}$/.test(params.exitNodeID)))
+        throw new ProtocolError(ERRORS.invalidParams, "an imported exitNodeID or an empty object is expected");
+      if (!configureNetwork) throw new ProtocolError(ERRORS.unavailable, "network configuration is unavailable");
+      const result = await configureNetwork(params.exitNodeID || "");
+      return { configured: result?.configured === true };
     },
     "ui/copy": async params => {
       if (typeof params?.text !== "string" || params.text.length > COPY_LIMIT) throw new ProtocolError(ERRORS.invalidParams, "text up to 64 KiB is expected");

@@ -52,6 +52,25 @@ func defaultAppRecord() appAccountRecord {
 	return appAccountRecord{ID: appDefaultID, Source: appDefaultID, Enabled: true, Status: "ready"}
 }
 
+func (l *appAccountList) originalAgentAccount() appAccountRecord {
+	if a := l.defaultAccount(); a != nil {
+		return *a
+	}
+	return defaultAppRecord()
+}
+
+// The account adapter may be offline while an independent CLI is available.
+// Keep the real home's saved network in that case too.
+func (s *Server) originalAgentAccount(p pluginApp) (appAccountRecord, error) {
+	s.appAccounts.mu.Lock()
+	defer s.appAccounts.mu.Unlock()
+	list, err := s.loadAppAccounts(p.app.App)
+	if err != nil {
+		return appAccountRecord{}, err
+	}
+	return list.originalAgentAccount(), nil
+}
+
 // agentLoad counts the live terminals of each account of an app, for the
 // balanced scheduling to prefer the idle ones.
 func (m *terminalManager) agentLoad(app string) map[string]int {
@@ -76,7 +95,8 @@ func (s *Server) agentTerminalAccount(p pluginApp, requested string) (account ap
 		if requested != "" && requested != agentAccountAuto && requested != appDefaultID {
 			return appAccountRecord{}, false, errors.New(p.app.Title + " 没有多账号，请不要指定账号")
 		}
-		return defaultAppRecord(), false, nil
+		a, err := s.originalAgentAccount(p)
+		return a, false, err
 	}
 	s.appAccounts.mu.Lock()
 	list, err := s.loadAppAccounts(p.app.App)
@@ -86,11 +106,11 @@ func (s *Server) agentTerminalAccount(p pluginApp, requested string) (account ap
 	}
 	switch requested {
 	case appDefaultID:
-		if joined := list.defaultAccount(); joined != nil {
-			return *joined, false, nil
-		}
-		return defaultAppRecord(), false, nil
+		return list.originalAgentAccount(), false, nil
 	case "", agentAccountAuto:
+		if list.onlyManualDefault() {
+			return list.Accounts[0], false, nil
+		}
 		if len(list.Accounts) == 0 {
 			// As Claude with no account added: the real home's sign-in.
 			return defaultAppRecord(), false, nil

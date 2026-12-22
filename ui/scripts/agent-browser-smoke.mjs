@@ -4,7 +4,7 @@ import { startDisplay } from "./rfb-wire-fixture.mjs";
 
 const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5198");
 const id = "1234567890abcdef12345678", actions = [];
-let installed = false, credentials = 200;
+let installed = false, credentials = 200, reported = "", engineCalls = 0;
 const { page, browser, errors, state } = await createWorkbench({
   mockWebSockets: false, url: display.url,
   beforeNavigate: async (page, state) => {
@@ -15,7 +15,11 @@ const { page, browser, errors, state } = await createWorkbench({
     await page.route("**/api/app-accounts", route => route.fulfill({ json: { apps: [
       { app: "example", plugin: "example-agent", title: "Example", accounts: [{ id, number: 1, label: "测试账号", status: "ready" }] },
     ] } }));
+    await page.route("**/api/environment/versions", route => route.fulfill({
+      json: { vm_running: true, tools: { firefox: { current: reported } } },
+    }));
     await page.route("**/api/browser/engine", route => {
+      engineCalls++;
       const { engine } = route.request().postDataJSON();
       if (engine === "firefox" && !installed) return route.fulfill({ status: 409, contentType: "text/plain; charset=utf-8", body: "此环境尚未安装 Firefox ESR，请更新环境工具。" });
       state.settings.browser_engine = engine;
@@ -41,6 +45,15 @@ page.setDefaultTimeout(9000);
 try {
   await choose.click();
   assert.equal(await button("Chromium").getAttribute("aria-pressed"), "true");
+  await dialog.getByText("未安装", { exact: true }).waitFor();
+  assert.equal(await button("Firefox").isDisabled(), true);
+  assert.equal(await button("Chrome").isDisabled(), true);
+  assert.equal(await button("打开共享浏览器 · Chromium").isEnabled(), true);
+  assert.equal(engineCalls, 0);
+  await button("关闭面板").click();
+  reported = "Mozilla Firefox 140 ESR";
+  await choose.click();
+  // An engine can disappear after probing. Keep the backend check.
   await button("Firefox").click();
   await button("打开共享浏览器 · Firefox").click();
   await dialog.getByRole("alert").filter({ hasText: "尚未安装 Firefox ESR" }).waitFor();

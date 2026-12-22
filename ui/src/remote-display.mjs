@@ -13,6 +13,15 @@ export function limitDisplayHandshake(client) {
   return clear;
 }
 
+// Keep desktop applications readable without forcing narrow layouts. Match
+// the 800×600 logical workspace used when a phone releases a plugin display.
+// Apply the extra zoom through guest DPI, never a transform on the canvas.
+export function desktopAppZoom({ width, height }, hostScale = 1) {
+  // X11 may already supply a readability multiplier independently of DPR.
+  const target = Math.min(1.25, width / 800, height / 600) / hostScale;
+  return Math.max(1, Math.floor(target * 16) / 16);
+}
+
 // The guest reports its running pixel density. Zoom changes its logical workspace size,
 // while noVNC fits the resulting framebuffer into the available CSS area.
 // A guest that follows its viewer is given pixelRatio, the density of the
@@ -140,7 +149,7 @@ export function hostDisplayScale(view = window) {
 // three seconds, so two viewers never take turns. Returns update, retry and
 // dispose.
 export function followDisplaySize({
-  client, container, resize, desktop = false, zoom = () => 1, density, follow = false,
+  client, container, resize, desktop = false, desktopApp = false, zoom = () => 1, density, follow = false,
   onError = () => {}, onSuccess = () => {}, view = window, verifyDelay = 1500,
 }) {
   let followScreen = follow, disposed = false, verifyTimer, reasserted = -Infinity;
@@ -153,9 +162,10 @@ export function followDisplaySize({
   };
   const update = () => {
     if (disposed) return;
-    sizeSync.update(displayGeometry(container.getBoundingClientRect(), {
-      desktop, zoom: zoom(), density,
-      hostScale: followScreen ? hostDisplayScale(view) : 1,
+    const bounds = container.getBoundingClientRect();
+    const hostScale = followScreen ? hostDisplayScale(view) : 1;
+    sizeSync.update(displayGeometry(bounds, {
+      desktop, zoom: desktopApp ? desktopAppZoom(bounds, hostScale) : zoom(), density, hostScale,
       pixelRatio: followScreen ? view.devicePixelRatio : undefined,
     }));
   };

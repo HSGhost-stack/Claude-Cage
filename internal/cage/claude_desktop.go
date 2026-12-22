@@ -74,6 +74,9 @@ var desktopHistory string
 //go:embed desktop-auth-browser.py
 var desktopAuthBrowser string
 
+//go:embed desktop-auth-import.py
+var desktopAuthImport string
+
 // Older account displays use ten Firefox wheel steps per notch.
 const BrowserWheelDivisor = 10
 
@@ -81,6 +84,12 @@ const BrowserWheelDivisor = 10
 func AccountBrowserSupportScript() string {
 	return "sudo tee /usr/local/lib/desktop-finish.sh >/dev/null <<'DESKTOP_FINISH'\n" + desktopFinish + "\nDESKTOP_FINISH\n" +
 		"sudo tee /usr/local/lib/desktop-auth-browser.py >/dev/null <<'DESKTOP_AUTH_BROWSER'\n" + desktopAuthBrowser + "\nDESKTOP_AUTH_BROWSER\nsudo chmod 0755 /usr/local/lib/desktop-auth-browser.py\n"
+}
+
+// DesktopAuthorizationImportScript installs the local application import helper
+// only when opening the owning account’s Desktop.
+func DesktopAuthorizationImportScript() string {
+	return "sudo tee /usr/local/lib/desktop-auth-import.py >/dev/null <<'DESKTOP_AUTH_IMPORT'\n" + desktopAuthImport + "\nDESKTOP_AUTH_IMPORT\nsudo chmod 0644 /usr/local/lib/desktop-auth-import.py\n"
 }
 
 func guestOpenScript() string {

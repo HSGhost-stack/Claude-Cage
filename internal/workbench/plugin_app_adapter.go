@@ -288,6 +288,7 @@ func (a pluginAppAdapter) info() appAccountInfo {
 		Problem: a.p.problem, ProblemCode: a.p.problemCode, ProblemDetail: a.p.problemDetail, Egress: a.s.accountDesktopsSupported()}
 	if a.p.desktop != nil {
 		info.DesktopPlugin, info.DesktopAppID = a.p.desktop.plugin, a.p.desktop.app.ID
+		info.DefaultAccountSettings = true
 	}
 	if roster, err := a.s.cliAccountRoster(); err == nil {
 		_, shadowed := roster.byCLIName(info.Command)

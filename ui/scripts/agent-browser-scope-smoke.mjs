@@ -33,6 +33,9 @@ const { page, browser, errors, state } = await createWorkbench({
         return fetch(url, options);
       };
     });
+    await page.route("**/api/environment/versions", route => route.fulfill({
+      json: { vm_running: true, tools: { firefox: { current: "Mozilla Firefox ESR" } } },
+    }));
     await page.route("**/api/status", route => offline ? route.fulfill(failure) : route.fallback());
     await page.route("**/api/app-accounts", route => route.fulfill({ json: { apps: [
       { app: "example", plugin: "plugin", title: "Example", accounts: [account] },

@@ -15,6 +15,8 @@ import {
 } from "./plugin-floating-state.mjs";
 import "./plugin-view.css";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
+import { accountNamesHidden, useAccountPrivacy } from "./account-privacy";
+import { PluginNetworkSetup } from "./plugin-network-setup";
 
 // Theme tokens a page may use to match the workbench, without the app's name.
 const TOKENS = ["paper", "ink", "strong", "muted", "line", "chrome", "hover", "selected", "accent", "link", "focus", "input", "button", "button-ink", "success", "danger"];
@@ -49,6 +51,20 @@ const currentViewport = () => ({ width: window.innerWidth, height: window.innerH
 export function PluginView({ plugin, view, visible = true, presentation, onResize, onConfirm, onOpenUrl, onNotify }) {
   const tr = useTranslation();
   const frame = useRef(null);
+  const [networkSetup, setNetworkSetup] = useState(null);
+  const networkRequest = useRef(null);
+  const hideAccounts = useAccountPrivacy();
+  useEffect(() => {
+    frame.current?.contentWindow?.postMessage({
+      jsonrpc: "2.0", method: "ui/privacyChanged", params: { accountNamesHidden: hideAccounts },
+    }, "*");
+  }, [hideAccounts]);
+  const finishNetwork = result => {
+    if (!networkSetup || networkRequest.current !== networkSetup) return;
+    networkSetup.resolve(result);
+    networkRequest.current = null;
+    setNetworkSetup(null);
+  };
   const actions = useRef({});
   const mode = presentation || (view.presentation === "floating" ? "floating" : "page");
   actions.current = { onConfirm, onOpenUrl, onNotify, onResize, visible };
@@ -75,7 +91,13 @@ export function PluginView({ plugin, view, visible = true, presentation, onResiz
       loadState: () => loadState(key),
       saveState: state => saveState(key, state),
       resize: next => actions.current.onResize?.(next),
-      theme: currentTheme,
+      configureNetwork: mode !== "page" ? undefined : exitNodeID => new Promise((resolve, reject) => {
+        if (!actions.current.visible || document.hidden) return reject(new ProtocolError(ERRORS.notAllowed, "open the plugin page first"));
+        if (networkRequest.current) return reject(new ProtocolError(ERRORS.notAllowed, "network configuration is already open"));
+        networkRequest.current = { exitNodeID, resolve };
+        setNetworkSetup(networkRequest.current);
+      }),
+      theme: currentTheme, accountNamesHidden,
       requestSecret: secret => api("/plugin-vault/view-request", { plugin, secret }),
     });
     const receive = event => {
@@ -101,6 +123,9 @@ export function PluginView({ plugin, view, visible = true, presentation, onResiz
       window.removeEventListener("message", receive);
       document.removeEventListener("visibilitychange", visibility);
       observer.disconnect();
+      networkRequest.current?.resolve({ configured: false });
+      networkRequest.current = null;
+      setNetworkSetup(null);
     };
   }, [plugin, view.id, view.url, openUrls, mode]);
   useEffect(() => {
@@ -116,10 +141,13 @@ export function PluginView({ plugin, view, visible = true, presentation, onResiz
       <p>{tr("插件可能已停用或无法运行。可以在插件页查看它的状态。")}</p>
     </div>
   );
-  return <iframe ref={frame} key={view.url}
+  return <div className="plugin-view-layout">
+    {networkSetup && <PluginNetworkSetup exitNodeID={networkSetup.exitNodeID} onConfirm={onConfirm} onFinish={finishNetwork} />}
+    <iframe ref={frame} key={view.url} hidden={Boolean(networkSetup)}
     className={`plugin-view-frame${mode === "floating" ? " plugin-view-frame-floating" : ""}`}
     src={view.url} title={view.title || view.id}
-    sandbox="allow-scripts" referrerPolicy="no-referrer" />;
+    sandbox="allow-scripts" referrerPolicy="no-referrer" />
+  </div>;
 }
 
 function FloatingIcon({ src }) {

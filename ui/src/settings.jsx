@@ -145,8 +145,8 @@ export function SettingsPanel({
     [jobId, setJobId] = useState(""),
     [submitting, setSubmitting] = useState(false);
   useEffect(() => {
-    if (section === "keyboard") browsers?.checkChrome();
-  }, [section, browsers?.checkChrome]);
+    if (section === "keyboard") browsers?.checkEngines();
+  }, [section, browsers?.checkEngines]);
   const localMacVM = Boolean(status.local_vm_storage) && !isRemoteClient() && getClientContext().server_platform === "darwin";
   const settingsSnapshot = (value) => {
     const copy = {

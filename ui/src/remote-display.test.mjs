@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
-import { displayGeometry, displaySizeSync, followDisplaySize, hostDisplayScale, watchPixelRatio } from "./remote-display.mjs";
+import { desktopAppZoom, displayGeometry, displaySizeSync, followDisplaySize, hostDisplayScale, watchPixelRatio } from "./remote-display.mjs";
 
 test("normal size preserves logical pixels; zoom changes workspace, large displays retain aspect ratio", () => {
   assert.deepEqual(displayGeometry({ width: 1000, height: 700 }, { desktop: true }), { width: 2000, height: 1400 });
@@ -407,5 +407,42 @@ test("Linux fractional DPI follows short and narrow browser panes without enlarg
     sizing.update();
     await pause(200);
     assert.deepEqual(requests.at(-1), {width: 171, height: 800, scale: 1.0625});
+  } finally { sizing.dispose(); }
+});
+
+test("desktop apps gain readable DPI while retaining their layout and physical pixels", async () => {
+  const pane = { width: 1112, height: 880 };
+  assert.equal(desktopAppZoom(pane), 1.25);
+  assert.equal(desktopAppZoom({ width: 800, height: 600 }), 1);
+  assert.equal(desktopAppZoom({ width: 790, height: 560 }), 1);
+  assert.equal(desktopAppZoom(pane, 1.5), 1);
+  assert.equal(desktopAppZoom({ width: 1920, height: 1080 }, 1.25), 1);
+  assert.equal(desktopAppZoom({ width: 900, height: 720 }), 1.125);
+  assert.deepEqual(displayGeometry(pane, { desktop: true, density: 1, zoom: desktopAppZoom(pane) }),
+    { width: 889, height: 704 });
+  for (const pixelRatio of [1, 1.25, 1.5, 2]) {
+    const size = displayGeometry(pane, { desktop: true, zoom: desktopAppZoom(pane), pixelRatio });
+    assert.equal(size.width, 1112 * pixelRatio);
+    assert.equal(size.height, 880 * pixelRatio);
+    assert.equal(size.scale, pixelRatio * 1.25);
+  }
+  const fixture = displayFixture({ ratio: 1 });
+  fixture.container.getBoundingClientRect = () => pane;
+  const requests = [];
+  const sizing = followDisplaySize({
+    ...fixture, desktop: true, desktopApp: true, follow: true, density: 2,
+    resize: async size => { requests.push(size); return { scale: size.scale }; },
+  });
+  try {
+    await pause(220);
+    assert.deepEqual(requests.at(-1), { width: 1112, height: 880, scale: 1.25 });
+    pane.height = 600;
+    sizing.update();
+    await pause(220);
+    assert.deepEqual(requests.at(-1), { width: 1112, height: 600, scale: 1 });
+    pane.height = 880;
+    sizing.update();
+    await pause(220);
+    assert.deepEqual(requests.at(-1), requests[0]);
   } finally { sizing.dispose(); }
 });

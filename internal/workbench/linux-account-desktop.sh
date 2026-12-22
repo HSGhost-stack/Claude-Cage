@@ -9,6 +9,7 @@ profile=${4:-legacy}
 action=${5:-start}
 engine=${6:-chromium}
 policy=${7:-exact}
+import_owner=${8:-none}
 [[ $engine == chromium || $engine == firefox || $engine == chrome || ( $engine == unavailable && $policy == reuse ) ]]
 [[ $policy == exact || ( $policy == reuse && $action == browser && $profile == persistent ) ]]
 if [[ $id == default && $action == restore-default ]]; then
@@ -179,6 +180,7 @@ profile=${3:-legacy}
 action=${4:-start}
 engine=${5:-chromium}
 scope=${6:-shared}
+import_owner=${7:-none}
 if [[ $profile != standalone ]]; then
   if [[ $code == default ]]; then
     config="$base/code"
@@ -431,8 +433,21 @@ if [[ -r /usr/local/bin/client_runtime.py ]]; then client_runtime=(/usr/bin/pyth
 if [[ $action == browser ]]; then
   app=$browser_pid
 else
-  DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='*current-account*' ${input_session[@]+"${input_session[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} claude-desktop "--user-data-dir=$base/data" ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json") &
+  import_runtime=()
+  if [[ $action == start && $profile == persistent && $import_owner =~ ^[0-9a-f]{24}$ &&
+        $code =~ ^[0-9a-f]{24}$ && -s "$base/authorization.json" ]]; then
+    import_runtime=(/usr/bin/python3 -I /usr/local/lib/desktop-auth-import.py "$base" "$import_owner" "$code")
+  fi
+  DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='*current-account*' ${input_session[@]+"${input_session[@]}"} ${import_runtime[@]+"${import_runtime[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} claude-desktop "--user-data-dir=$base/data" ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json") &
   app=$!
+  if [[ ${#import_runtime[@]} -gt 0 ]]; then
+    # The temporary import window must not make the normal app look ready.
+    # The service's existing startup deadline still owns cancellation.
+    while [[ -s "$base/authorization.json" ]]; do
+      kill -0 "$app" 2>/dev/null || { wait "$app"; exit 1; }
+      sleep .1
+    done
+  fi
 fi
 printf '%s\n' "$app" > "$XDG_RUNTIME_DIR/app-pid"
 . /usr/local/lib/desktop-start.sh
@@ -451,5 +466,5 @@ desktop_start "$runtime" "$unit.service" sudo systemd-run --quiet --collect --un
   --property=NotifyAccess=all --property="TimeoutStartSec=$start_timeout" --property=TimeoutStopSec=8 \
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \
   --property=KillMode=control-group --property=PrivateTmp=yes ${props[@]+"${props[@]}"} \
-  /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$code" "$profile" "$action" "$engine" "$scope"
+  /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$code" "$profile" "$action" "$engine" "$scope" "$import_owner"
 ok=1

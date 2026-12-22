@@ -65,7 +65,8 @@ func (s *Server) appCLIAccount(p pluginApp, args []string) (appAccountRecord, []
 	// become a prompt in the default home. "--" forces literal arguments.
 	selector := !separator && len(args) > 0 && !strings.HasPrefix(args[0], "-")
 	if p.accountless && (!selector || p.providers[agentCapAccounts] == "") {
-		return defaultAppRecord(), args, nil
+		a, err := s.originalAgentAccount(p)
+		return a, args, err
 	}
 	s.appAccounts.mu.Lock()
 	list, err := s.loadAppAccounts(p.app.App)
@@ -86,7 +87,7 @@ func (s *Server) appCLIAccount(p pluginApp, args []string) (appAccountRecord, []
 			if !errors.Is(err, errAppAccountUnknown) {
 				return appAccountRecord{}, nil, errors.New(p.app.Title + " 的账号插件暂不可用，无法指定账号")
 			}
-			return defaultAppRecord(), args, nil
+			return list.originalAgentAccount(), args, nil
 		}
 		switch {
 		case err == nil:
@@ -94,6 +95,9 @@ func (s *Server) appCLIAccount(p pluginApp, args []string) (appAccountRecord, []
 		case p.app.CLI == nil || !errors.Is(err, errAppAccountUnknown):
 			return appAccountRecord{}, nil, fmt.Errorf("%s：%w", p.app.Title, err)
 		}
+	}
+	if list.onlyManualDefault() {
+		return list.Accounts[0], args, nil
 	}
 	id := pickAppAccount(list, "", s.terminals.agentLoad(p.app.App), time.Now())
 	if id == "" {
@@ -193,7 +197,7 @@ func (s *Server) hostCLIStartApp(ctx context.Context, c *hostCLIConn, in hostCLI
 	if err != nil {
 		return nil, false, err
 	}
-	request := terminalRequest{hostInput: true, Agent: p.app.App, agentAccount: account.ID, title: p.app.Title}
+	request := terminalRequest{hostInput: true, Agent: p.app.App, agentAccount: account.ID, agentDefault: account.isDefault(), title: p.app.Title}
 	if in.TTY && s.supportsAgentAwake() {
 		request.programStatusID = randomToken()[:32]
 	}

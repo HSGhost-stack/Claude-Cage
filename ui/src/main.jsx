@@ -291,7 +291,7 @@ function App() {
   // like a standalone browser, without changing ordinary Desktop navigation.
   const desktopOpen = desktopView === true || desktopView === accountVisit;
   const transfer = transferRequest?.visit && transferRequest.visit !== accountVisit ? null : transferRequest;
-  const appAccounts = useAppAccounts(running, accountVisit);
+  const appAccounts = useAppAccounts(running, accountVisit, layoutScope);
   const toast = typeof notice === "string" ? notice
     : notice?.visit === accountVisit ? appAccounts.redact(notice.message) : "";
   const layoutScopeRef = useRef(layoutScope);
@@ -2474,7 +2474,7 @@ function App() {
                 onEntry: openAppEntry, onDefault: openPluginView, onDefaultStop: stopPluginDesktopApp,
                 onAccount: (app, account) => openAppDesktop(app.app, account.id),
                 onAccountStop: stopAppDesktop, onAdd: addAppDesktop,
-                onRename: (app, account) => setRename({ id: account.id, app: app.app, title: account.label || accountTitle(account), appAccount: true }),
+                onRename: (app, account) => setRename({ id: account.id, app: app.app, labelKey: account.labelKey, title: account.label || accountTitle(account), appAccount: true }),
               } }}
             tailscaleOpen={managementPage === "tailscale"}
             plugins={pluginsAvailable ? { model: hostPlugins, open: pluginSidebar, page: managementPage === "plugins" ? pluginPage : null,
@@ -3197,7 +3197,8 @@ function App() {
               if (rename.appAccount) {
                 setRename((current) => current && { ...current, saving: true, error: "" });
                 try {
-                  await appAccounts.change({ app: rename.app, action: "update", id: rename.id, label: rename.title.trim() });
+                  if (rename.labelKey) await appAccounts.renameDetected(rename.app, rename.labelKey, rename.title.trim());
+                  else await appAccounts.change({ app: rename.app, action: "update", id: rename.id, label: rename.title.trim() });
                   setRename(null);
                 } catch (error) {
                   setRename((current) => current && { ...current, saving: false, error: error.message });

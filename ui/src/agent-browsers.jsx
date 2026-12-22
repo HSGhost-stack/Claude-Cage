@@ -3,7 +3,7 @@ import { ChevronDown, Globe2, Plus } from "lucide-react";
 import { api, nativeAvailable } from "./api";
 import { Modal } from "./modal";
 import { DesktopPane } from "./account-desktops";
-import { accountTitle } from "./app-accounts-state.mjs";
+import { accountTitle, desktopAccountRows } from "./app-accounts-state.mjs";
 import { BrowserFavorites } from "./browser-favorites";
 import { BrowserUploads } from "./browser-uploads";
 import { useTranslation } from "./interface-language.mjs";
@@ -73,19 +73,35 @@ export function useAgentBrowsers({ visit, settings, setSettings, accounts, deskt
   }, [source, initialized, loaded, visit]);
   const engine = settings?.browser_engine || "chromium";
   const [availability, setAvailability] = useState(null);
-  const checkChrome = useCallback(() => {
+  const independent = Boolean(status?.account_desktops_supported);
+  const checkEngines = useCallback(() => {
     const operation = current.current;
-    if (!operation || operation.visit !== visit || !visit.ready || visit.disconnected) return;
-    const check = operation.check = {};
-    api("/browser/preferences", undefined, "GET", {}, { signal: operation.signal })
-      .then(value => {
-        if (!operation.signal.aborted && check === operation.check)
-          setAvailability({ visit, chrome: value?.chrome_available === true });
-      }).catch(() => {
-        if (!operation.signal.aborted && check === operation.check) setAvailability(null);
-      });
-  }, [visit]);
-  const chrome = availability?.visit === visit && availability.chrome;
+    if (!operation || operation.visit !== visit || !independent || !visit.ready || visit.disconnected || operation.checking) return;
+    const { signal } = operation;
+    const read = path => api(path, undefined, "GET", {}, { signal });
+    const record = patch => {
+      if (!signal.aborted) setAvailability(old => old?.visit === visit ? { ...old, ...patch } : old);
+    };
+    // Version lookup runs guest commands. Only probe on explicit picker/settings
+    // visits, and never make Chromium or Chrome wait for the Firefox result.
+    operation.checking = true;
+    setAvailability({ visit, firefox: "checking", chrome: false });
+    const chrome = read("/browser/preferences")
+      .then(value => record({ chrome: value?.chrome_available === true }))
+      .catch(() => record({ chrome: false }));
+    const firefox = read("/environment/versions").then(value => {
+      // Account windows launch /usr/bin/firefox-esr, not the sidebar app.
+      const version = value?.tools?.firefox?.current;
+      const unknown = !value?.vm_running || value.error || typeof version !== "string";
+      record({ firefox: unknown ? "unknown" : version.trim() ? "ready" : "missing" });
+    }).catch(() => record({ firefox: "unknown" }));
+    Promise.all([chrome, firefox]).finally(() => { operation.checking = false; });
+  }, [visit, independent]);
+  const checked = availability?.visit === visit ? availability : null;
+  const chrome = checked?.chrome === true;
+  const firefox = checked?.firefox;
+  const available = value => value === "chromium" ||
+    (independent && (value === "firefox" ? firefox === "ready" : value === "chrome" && chrome));
   const owner = accounts.apps?.find(app => app.app === active?.app);
   const account = owner?.accounts?.find(item => item.id === active?.account_id);
   const title = active?.app === "shared" && active.account_id === "default" ? tr("共享浏览器")
@@ -93,7 +109,7 @@ export function useAgentBrowsers({ visit, settings, setSettings, accounts, deskt
   const choose = () => {
     if (current.current?.visit !== visit || current.current.busy || visit.disconnected || loading) return;
     update({ error: "", picker: engine });
-    checkChrome();
+    checkEngines();
     void accounts.load();
   };
   const run = async action => {
@@ -154,40 +170,58 @@ export function useAgentBrowsers({ visit, settings, setSettings, accounts, deskt
     update({ active: null });
     onHide();
   });
-  const independent = Boolean(status?.account_desktops_supported);
-  const choices = (selected, select) => ["chromium", "firefox", "chrome"].map(value =>
-    <button key={value} type="button" aria-pressed={selected === value}
-      disabled={pending || loading || visit.disconnected || (!independent && value !== "chromium") || (value === "chrome" && !chrome)}
-      title={value === "chrome" && !chrome ? tr("启用 Google Chrome 插件并安装应用后可切换。") : undefined}
-      onClick={() => select(value)}>{engineName(value)}</button>);
+  const firefoxHint = firefox === "checking" ? tr("正在检查…")
+    : firefox === "missing" ? `Firefox ESR · ${tr("未安装")}　${tr("设置")} → ${tr("版本与组件")} → ${tr("更新环境工具")}`
+    : firefox === "ready" ? "Firefox ESR" : tr("暂时无法确认");
+  const choices = (selected, select) => ["chromium", "firefox", "chrome"].map(value => {
+    const enabled = available(value);
+    const hint = value === "firefox" ? firefoxHint
+      : value === "chrome" && !chrome ? tr("启用 Google Chrome 插件并安装应用后可切换。") : undefined;
+    return <button key={value} type="button" aria-label={engineName(value)}
+      aria-pressed={selected === value && enabled}
+      disabled={pending || loading || visit.disconnected || !enabled}
+      title={hint} onClick={() => select(value)}>
+      {engineName(value)}
+      {value === "firefox" && independent && <small aria-hidden="true">{
+        firefox === "ready" ? "ESR" : firefox === "missing" ? tr("未安装") : firefox === "checking" ? "…" : "?"
+      }</small>}
+    </button>;
+  });
   return {
-    checkChrome,
+    checkEngines,
     focusLogin: result => run(signal => desktops.focusBrowser(result.desktop_instance_id, result.account_id, signal)),
     settings: <div className="settings-row">
       <div className="settings-row-copy"><strong>{tr("浏览器内核")}</strong>
         <small>{tr(chrome ? "打开时记住内核。各账号和内核分别保存登录状态。切换前请先关闭该账号的窗口。" : "启用 Google Chrome 插件并安装应用后可切换。")}</small>
       </div>
-      <div className="settings-segmented" role="group" aria-label={tr("账号浏览器")}>
+      <div className="settings-segmented engine-settings" role="group" aria-label={tr("账号浏览器")}>
         {choices(engine, next => run(signal => save(next, signal)))}
       </div>
     </div>,
     active, engine, control, setControl, title, pending, choose, open, stop, stopped, report, redact: accounts.redact,
-    openDefault: chromium => engine !== "chromium" ? open(shared.app, shared.account_id) : openChromium(chromium),
+    openDefault: chromium => {
+      if (engine === "chromium") return openChromium(chromium);
+      if (checked && !available(engine)) return choose();
+      return open(shared.app, shared.account_id);
+    },
     button: <button type="button" className="engine-choice" aria-haspopup="dialog"
       disabled={pending || !settings || visit.disconnected || loading} onClick={choose} aria-label={tr("选择浏览器内核和账号")}
       title={tr("选择浏览器内核和账号")}>
       {pending || loading ? tr("正在处理…") : engineName(engine)} <ChevronDown size={13} />
     </button>,
-    picker: chromium => picker && <Modal title={tr("浏览器内核和账号")} onClose={pending ? undefined : () => update({ picker: null })}>
+    picker: chromium => picker && <Modal title={tr("浏览器内核和账号")} onClose={pending ? undefined : () => update({ picker: null })}
+      footer={<button disabled={pending || picker === engine || !available(picker)}
+        onClick={() => run(async signal => { await save(picker, signal); if (!signal.aborted) update({ picker: null }); })}>{tr("仅保存默认内核")}</button>}>
       <div className="engine-picker" data-browser-dialog="">
         <div className="engine-options" role="group" aria-label={tr("浏览器内核")}>
           {choices(picker, value => update({ error: "", picker: value }))}
         </div>
-        <p>{independent
-          ? tr("打开时记住内核。各账号和内核分别保存登录状态。切换前请先关闭该账号的窗口。")
-          : tr("此环境仅支持 Chromium 共享浏览器。")}</p>
-        <p>{tr("扩展、密码库、插件凭据授权和网页分屏使用 Chromium 共享浏览器。")}</p>
-        <button className="primary" disabled={pending || !canOpen || (picker === "chrome" && !chrome)}
+        <p>{!independent ? tr("此环境仅支持 Chromium 共享浏览器。")
+          : picker === "firefox" && !available(picker) ? firefoxHint
+          : picker === "chrome" && !chrome ? tr("启用 Google Chrome 插件并安装应用后可切换。")
+          : picker === "chromium" ? tr("扩展、密码库、插件凭据授权和网页分屏使用 Chromium 共享浏览器。")
+          : tr("打开时记住内核。各账号和内核分别保存登录状态。切换前请先关闭该账号的窗口。")}</p>
+        <button className="primary" disabled={pending || !canOpen || !available(picker)}
           onClick={() => picker !== "chromium" ? open(shared.app, shared.account_id, picker)
             : openChromium(chromium)}>
           <Globe2 size={15} />{tr("打开共享浏览器")} · {engineName(picker)}
@@ -195,19 +229,17 @@ export function useAgentBrowsers({ visit, settings, setSettings, accounts, deskt
         {independent && <div className="engine-accounts">
           {accounts.apps?.map(app => app.accounts?.length > 0 && <section key={app.app}>
             <strong>{app.title}</strong>
-            {app.accounts.map(item => <button type="button" key={item.id}
-              disabled={pending || !canOpen || (picker === "chrome" && !chrome) || Boolean(app.problem || app.error)}
+            <div>{desktopAccountRows(app).map(item => <button type="button" key={item.id}
+              disabled={pending || !canOpen || !available(picker) || Boolean(app.problem || app.error)}
               title={accounts.redact(app.problem || app.error) || undefined}
               onClick={() => open(app.app, item.id, picker)}>
               <span>{accountTitle(item) || tr("账号 {0}", item.number)}</span>
               <small>{item.proxy_node_id ? tr("账号出口") : tr("跟随环境出口")}</small>
-            </button>)}
+            </button>)}</div>
           </section>)}
         </div>}
         {pending && <p role="status">{tr("正在连接…")}</p>}
         {(error || accounts.error) && <p className="error" role="alert">{accounts.redact(error || accounts.error)}</p>}
-        <button disabled={pending || picker === engine}
-          onClick={() => run(async signal => { await save(picker, signal); if (!signal.aborted) update({ picker: null }); })}>{tr("仅保存默认内核")}</button>
       </div>
     </Modal>,
   };

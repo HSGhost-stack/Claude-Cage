@@ -201,29 +201,56 @@ func (s *Server) noteDefaultReading(app string, identity appIdentity, reading ap
 	m.defaults[app] = view
 }
 
-// joinAppDefault adds the default window's sign-in to the list, as Claude
-// joins its default login: an account that keeps the real home and the
-// default window, and takes part in picks. expected is the address the
-// user saw, so a sign-in that changed since is not joined in its place.
-func (s *Server) joinAppDefault(p pluginApp, expected string) error {
+// Register the existing sign-in under a stable ID. A first edit and the
+// account record are one write. Only an explicit opt-in enables scheduling.
+func (s *Server) joinAppDefault(ctx context.Context, p pluginApp, in appAccountInput) (string, error) {
 	if p.problem != "" {
-		return errors.New(p.problem)
+		return "", errors.New(p.problem)
 	}
-	s.appAccounts.mu.Lock()
-	view, read := s.appAccounts.defaults[p.app.App]
-	s.appAccounts.mu.Unlock()
-	if !read || view.Status != "ready" || view.Error != "" || expected == "" || accounts.NormalizeEmail(expected) != view.Email {
-		return errors.New("默认窗口的登录已变化，请刷新后重试")
+	edit := in.Action == "configure_default"
+	if edit && (p.desktop == nil || in.Order != nil || in.ID != "") {
+		return "", errors.New("未知的操作")
 	}
-	return s.changeAppAccounts(p.app.App, func(list *appAccountList) error {
+	var node, id string
+	if edit && in.ProxyNodeID != nil && *in.ProxyNodeID != "" {
+		if !s.op.TryLock() {
+			return "", errBrowserBusy
+		}
+		defer s.op.Unlock()
+		if !s.appAccounts.routeMu.TryLock() {
+			return "", errBrowserBusy
+		}
+		defer s.appAccounts.routeMu.Unlock()
+		if !s.accountDesktopsSupported() {
+			return "", errUnsupportedAccountNetwork
+		}
+		node = *in.ProxyNodeID
+		if err := s.validateAccountNode(node); err != nil {
+			return "", err
+		}
+		if err := s.checkAppRouteChange(ctx, p, defaultAppRecord()); err != nil {
+			return "", err
+		}
+	}
+	err := s.changeAppAccounts(p.app.App, func(list *appAccountList) error {
+		view, read := s.appAccounts.defaults[p.app.App]
+		if !read || view.Status != "ready" || view.Error != "" || in.Identity == "" || accounts.NormalizeEmail(in.Identity) != view.Email {
+			return errors.New("默认窗口的登录已变化，请刷新后重试")
+		}
 		if list.bySubject(view.subject) != nil || list.defaultAccount() != nil {
 			return errors.New("账号已在列表中")
 		}
-		list.Accounts = append(list.Accounts, appAccountRecord{ID: newAppAccountID(*list), Source: appDefaultID, Status: "ready", Enabled: true,
+		id = newAppAccountID(*list)
+		list.Accounts = append(list.Accounts, appAccountRecord{ID: id, Source: appDefaultID, Status: "ready", Enabled: !edit, ManualDefault: edit, ProxyNodeID: node,
 			Email: view.Email, Organization: view.Organization, Plan: view.Plan, Subject: view.subject,
 			Windows: slices.Clone(view.Windows), Scope: view.Scope, CheckedAt: view.CheckedAt, UsageStatus: view.UsageStatus, UsageCheckedAt: view.UsageCheckedAt})
+		if edit {
+			in.ID = id
+			return in.apply(list)
+		}
 		return nil
 	})
+	return id, err
 }
 
 func (s *Server) noteAppReading(app, id string, identity appIdentity, reading appQuota, now time.Time) error {

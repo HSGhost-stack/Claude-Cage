@@ -54,7 +54,8 @@ type desktopAppTarget struct {
 	// account, if set, makes this an account's own instance of the
 	// application (item 7): it runs the default instance's installation
 	// with the account's home folder.
-	account *appAccountLaunch
+	account       *appAccountLaunch
+	originalRoute appNetworkRoute // the real home can also have a bound node
 }
 
 // appAccountLaunch is what an account's instance runs with.
@@ -532,9 +533,8 @@ func (s *Server) serveDesktopApp(w http.ResponseWriter, r *http.Request, target 
 	case "resize":
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		// The application's unit has the runtime directory and display record
-		// of a Desktop instance. It shares the environment's namespaces, so
-		// entering those of its main process changes nothing.
+		// Application units share the instance display layout and are
+		// reachable in the environment's own namespaces.
 		output, err := s.guestQuick(ctx, desktopAppResizeScript(target.id, size.Width, size.Height, scale))
 		if err != nil {
 			http.Error(w, "应用画面尺寸未能调整", 502)
@@ -660,12 +660,19 @@ func (s *Server) runDesktopAppSession(ctx context.Context, t desktopAppTarget, a
 			if err := s.prepareAppAccountHome(ctx, t.account.spec, t.account.id); err != nil {
 				return err
 			}
-			// As a Claude account's: the network comes up first, and a
-			// window whose network cannot is not started at all.
-			if t.account.node != "" {
-				if err := s.ensureAccountNetwork(ctx, t.account.id, t.account.node); err != nil {
-					return err
-				}
+		}
+		s.appAccounts.routeMu.RLock()
+		defer s.appAccounts.routeMu.RUnlock()
+		route, err := s.desktopAppRoute(t)
+		if err != nil {
+			return err
+		}
+		if route.node != "" {
+			if err := s.ensureAccountNetwork(ctx, route.id, route.node); err != nil {
+				return err
+			}
+			if t.account == nil {
+				t.originalRoute = route
 			}
 		}
 		key, err := s.account.desktopKey()

@@ -27,7 +27,14 @@ fi
 route=${CAGE_APP_NETWORK:-}
 props=()
 if [[ -n $route ]]; then
-  [[ -n $account_home && $route =~ ^[0-9a-f]{24}$ && $account_home == */accounts/"$route"/home ]]
+  [[ $route =~ ^[0-9a-f]{24}$ ]]
+  if [[ -n $account_home ]]; then
+    [[ $account_home == */accounts/"$route"/home ]]
+  else
+    # The real home has no account directory. Require the host's explicit
+    # binding of this installation to the original login's network.
+    [[ $installed == "$id" && ${CAGE_APP_ORIGINAL:-} == "$id:$route" ]]
+  fi
   namespace="net-$route"
   test -e "/run/netns/$namespace" || { echo '专属网络尚未就绪' >&2; exit 1; }
   [[ -s /etc/netns/$namespace/resolv.conf && -x /usr/local/lib/account-routes/$route/open ]] || { echo '专属网络尚未就绪' >&2; exit 1; }
